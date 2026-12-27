@@ -55,6 +55,8 @@ def test_x11_windows(n):
     n.keys("super", "q")
     n.hears("b", "closing")
     n.until(lambda: len(n.settle()) == 1, "b to close")
+    # the focus and the keys reach Xwayland on two different ways; a key in the first few ms can overtake
+    time.sleep(.1)
     n.keys("z")
     n.hears("a", "down z")
 
