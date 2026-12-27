@@ -181,7 +181,7 @@ pub const PAGES: &[Page] = &[
         g("Day and night", &[
             s("night_theme", "Theme at night", Pick(List::Themes), "Takes turns with the theme above, by the clock").empty("the same"),
             s("night_wallpaper", "Wallpaper at night", Pick(List::Pictures), "Takes turns with the wallpaper of the day").empty("the same"),
-            s("night_hours", "Night is", Ideas(&["19:00-07:00", "18:00-06:00", "22:00-08:00"]), "When the night begins and ends").when("night_theme!=|night_wallpaper!="),
+            s("night_hours", "Night is", Ideas(&["19:00-07:00", "18:00-06:00", "22:00-08:00"]), "When the night begins and ends").when("night_theme!=||night_wallpaper!="),
         ]),
         g("Colors", &[
             s("accent", "Accent", Colour, "The active window, buttons and everything that is marked").note("your own colors, on top of the theme"),
@@ -1031,6 +1031,8 @@ mod tests {
             assert!(text_cols(s.about) <= 65, "{}: {} letters", s.key, text_cols(s.about));
             assert!(text_cols(s.name) <= 34, "{}: the name is too long", s.key);
             assert!(!s.about.ends_with('.') && !s.about.contains("  "), "{}: {:?}", s.key, s.about);
+            // one | is between values, two are between conditions
+            assert!(s.when.split("||").flat_map(|some| some.split('&')).all(|when| when.matches('=').count() <= 1), "{}: {}", s.key, s.when);
             for other in s.when.split("||").flat_map(|some| some.split('&')).map(|when| when.split(['!', '=']).next().unwrap_or("")) {
                 assert!(other.is_empty() || find(other).is_some(), "{} waits for {other:?}", s.key);
             }
