@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::Arc, thread::JoinHandle, time::Duration};
+use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -149,6 +149,22 @@ pub struct Glyph {
     pub note_stamp: u64,
 }
 
+/// How many files a program may have open, as it was when we started.
+static FILES: OnceLock<libc::rlimit> = OnceLock::new();
+
+/// Every window costs a few, and the usual 1024 run out. Apps get the old limit back: some break with a high one.
+pub fn raise_file_limit() {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: both calls only use the struct they are given
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+            let _ = FILES.set(limit);
+            limit.rlim_cur = limit.rlim_max;
+            libc::setrlimit(libc::RLIMIT_NOFILE, &limit);
+        }
+    }
+}
+
 impl Glyph {
     pub fn new(
         handle: LoopHandle<'static, Glyph>,
@@ -156,6 +172,8 @@ impl Glyph {
         backend: Backend,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dh = display.handle();
+        // an app that hangs for a while mustn't be thrown out because the mouse moved over it: its messages wait here
+        dh.set_default_max_buffer_size(8 << 20);
         let clock = Clock::new();
         let config = Config::load();
         let fonts = Fonts::load()?;
@@ -295,6 +313,10 @@ impl Glyph {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
         };
+        if let Some(limit) = FILES.get() {
+            // SAFETY: setrlimit may be called between fork and exec
+            unsafe { cmd.pre_exec(move || { libc::setrlimit(libc::RLIMIT_NOFILE, limit); Ok(()) }) };
+        }
         match cmd.spawn() {
             // someone has to collect the exit status, or it stays around as a zombie
             Ok(mut child) => { std::thread::spawn(move || child.wait()); }

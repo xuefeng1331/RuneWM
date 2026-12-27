@@ -138,6 +138,7 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
         log.with_writer(std::io::stderr).init();
     }
 
+    state::raise_file_limit();
     // asked before our own socket exists: it may get the name the last desktop left behind
     let announced = place == Place::Screen && !other_desktop();
     let mut events: EventLoop<'static, Glyph> = EventLoop::try_new()?;

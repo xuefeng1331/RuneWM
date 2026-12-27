@@ -13,6 +13,8 @@ serde = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-width = "0.2"
+# only for the size of an app's message queue; smithay brings the same version
+wayland-server = { version = "0.31", features = ["libwayland_1_23"] }
 xcursor = "0.3"
 zbus = "6"
 

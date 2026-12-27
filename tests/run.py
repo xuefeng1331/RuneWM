@@ -46,5 +46,7 @@ if __name__ == "__main__":
             if not ok:
                 failed += 1
                 print("    " + "\n    ".join(out[-6000:].splitlines()), flush=True)
+                # a long state can push the reason out of the part above
+                print("    why: " + next((l for l in out.splitlines() if "Error: " in l and "ERROR" not in l), "?"), flush=True)
     print(f"{len(tests) - failed} passed, {failed} failed")
     sys.exit(bool(failed))

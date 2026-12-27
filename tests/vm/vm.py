@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 Q = Path(os.environ.get("GLYPHWM_QEMU", "/")) / "usr"
-BIN = str(HERE.parents[1] / "target/debug/glyphwm")
+BIN = os.environ.get("GLYPHWM", str(HERE.parents[1] / "target/debug/glyphwm"))
 
 class VM:
     def __init__(self, gpu="virtio-vga,xres=1280,yres=800"):

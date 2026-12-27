@@ -635,6 +635,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width",
+ "wayland-server",
  "xcursor",
  "zbus",
 ]

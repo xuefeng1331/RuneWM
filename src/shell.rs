@@ -165,7 +165,9 @@ impl Wm {
 
     /// The window the keyboard belongs to on the current workspace.
     pub fn focused(&self) -> Option<u64> {
-        self.recent.iter().rev().copied().find(|id| self.get(*id).is_some_and(|w| w.ws == self.ws && !w.minimized && !self.bare))
+        // not one that is hidden behind a fullscreen window
+        let seen = self.visible();
+        self.recent.iter().rev().copied().find(|id| seen.iter().any(|w| w.id == *id))
     }
 
     pub fn by_last_use(&self) -> impl Iterator<Item = &Win> {

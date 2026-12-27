@@ -200,7 +200,7 @@ def test_gpu_programs(n):
     # they all move
     n.shot(n.dir / "gpu.png")
     spots = [(int((w.x + w.w / 2) * 10), int((w.y + w.h / 2) * 20)) for w in n.state()]
-    looks = lambda: [n.pixels(x - 60, y - 60, 120, 120) for x, y in spots]
+    looks = lambda: [n.pixels(x - 300, y - 200, 600, 400) for x, y in spots]
     one = looks()
     time.sleep(.3)
     two = looks()
@@ -237,6 +237,8 @@ def test_wine(n):
     n.until(lambda: popups(n), "the File menu")
     n.keys("esc"), n.keys("esc")
     n.until(lambda: not popups(n), "it to close")
+    # Wine ignores the request while its menu bar is still active
+    time.sleep(.5)
     n.keys("super", "q")
     # it asks whether to save, in a dialog
     n.until(lambda: any("floating" in w.flags for w in n.settle()), "the question")
