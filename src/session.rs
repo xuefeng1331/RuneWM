@@ -72,8 +72,6 @@ pub fn begin(state: &mut Rune, session: Session) -> Option<Child> {
 }
 
 /// Services on the usual bus belong to the desktop that was there first: OBS would be shown the wrong screen.
-// shortcut: files that programs in a box (Flatpak) open by dialog need the document portal, and there can only be one of
-// those per user; it stays with the other desktop
 fn own_bus(state: &mut Rune) -> Result<Child, Box<dyn Error>> {
     let path = runtime().join(format!("runewm-{}.bus", state.socket));
     let _ = std::fs::remove_file(&path);
@@ -89,6 +87,11 @@ fn own_bus(state: &mut Rune) -> Result<Child, Box<dyn Error>> {
         return Err("dbus-daemon did not start".into());
     }
     info!("another desktop is running, so programs get a message bus of their own");
+    if let Err(err) = crate::bridge::start(address.trim()) {
+        // better no bus of their own than another password store: that would cost the user every login
+        let _ = child.kill();
+        return Err(err.into());
+    }
     state.bus_address = Some(address.trim().into());
     Ok(child)
 }

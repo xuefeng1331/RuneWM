@@ -1,6 +1,7 @@
 mod apps;
 mod art;
 mod backend;
+mod bridge;
 mod canvas;
 mod cast;
 mod config;
