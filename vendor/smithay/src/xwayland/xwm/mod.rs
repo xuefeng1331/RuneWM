@@ -350,6 +350,11 @@ pub trait XwmHandler {
     fn minimize_request(&mut self, xwm: XwmId, window: X11Surface) {
         let _ = (xwm, window);
     }
+    /// glyphwm: window asks to be the active one.
+    fn active_window_request(&mut self, xwm: XwmId, window: X11Surface) {
+        let _ = (xwm, window);
+    }
+
     /// Window requests to be unminimized.
     fn unminimize_request(&mut self, xwm: XwmId, window: X11Surface) {
         let _ = (xwm, window);
@@ -2234,24 +2239,9 @@ where
                 }
             }
         }
-        Event::FocusIn(n) => {
-            conn.change_property32(
-                PropMode::REPLACE,
-                xwm.screen.root,
-                xwm.atoms._NET_ACTIVE_WINDOW,
-                AtomEnum::WINDOW,
-                &[n.event],
-            )?;
-        }
-        Event::FocusOut(n) => {
-            conn.change_property32(
-                PropMode::REPLACE,
-                xwm.screen.root,
-                xwm.atoms._NET_ACTIVE_WINDOW,
-                AtomEnum::WINDOW,
-                &[n.event],
-            )?;
-        }
+        // glyphwm: these are events of the root window, so writing `n.event` to _NET_ACTIVE_WINDOW made Wine think
+        // it had lost the foreground. X11Surface's KeyboardTarget sets it instead.
+        Event::FocusIn(_) | Event::FocusOut(_) => {}
         Event::ClientMessage(msg) => {
             if let Some(reply) = conn.get_atom_name(msg.type_)?.reply_unchecked()? {
                 debug!(
@@ -2326,6 +2316,13 @@ where
                             xwm.unpaired_surfaces.insert(serial, xsurface.window_id());
                             guard.wl_surface = None;
                         }
+                    }
+                }
+                // glyphwm: was not handled
+                x if x == xwm.atoms._NET_ACTIVE_WINDOW => {
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
+                        drop(_guard);
+                        state.active_window_request(xwm_id, surface);
                     }
                 }
                 x if x == xwm.atoms.WM_CHANGE_STATE => {

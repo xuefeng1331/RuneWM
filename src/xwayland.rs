@@ -244,6 +244,19 @@ impl XwmHandler for Glyph {
         }
     }
 
+    /// An app moves between its own windows; it can't take the keyboard from another app.
+    fn active_window_request(&mut self, _: XwmId, window: X11Surface) {
+        let front = self.wm.focused().and_then(|id| self.wm.get(id));
+        let same = match front.map(|w| w.window.x11_surface()) {
+            Some(Some(front)) => front.pid().is_some() && front.pid() == window.pid(),
+            Some(None) => false,
+            None => true,
+        };
+        if same && let Some(id) = self.x11_id(&window).filter(|id| self.wm.focused() != Some(*id)) {
+            self.show(id);
+        }
+    }
+
     fn move_request(&mut self, _: XwmId, window: X11Surface, _: u32) {
         if let Some(id) = self.x11_drag(&window) {
             self.start_move(id);

@@ -227,8 +227,6 @@ def test_idle(n):
 def test_wine(n):
     n.use_x11()
     n.env |= dict(WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
-    # smithay uploads a shrunk cursor with the size it had before; the driver refuses, the picture is right
-    n.expected.append("Size and/or offset out of range")
     n.spawn(["/usr/bin/wine", "notepad"])
     n.until(lambda: any("Notepad" in w.title for w in n.settle()), "notepad", 50)
     time.sleep(1)

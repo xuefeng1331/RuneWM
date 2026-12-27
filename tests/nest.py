@@ -148,7 +148,7 @@ class Nest:
         self.msg("screenshot", ppm)
         head, body = ppm.read_bytes().split(b"\n", 1)
         width = int(head.split()[1])
-        at = lambda x, y: tuple(body[(y * width + x) * 3:][:3])
+        at = lambda x, y: tuple(body[(y * width + x) * 3:(y * width + x) * 3 + 3])
         return [at(int(x) + i, int(y) + j) for j in range(h) for i in range(w)]
 
     def pixel(self, x, y):

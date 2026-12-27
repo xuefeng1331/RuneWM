@@ -609,6 +609,15 @@ impl X11Surface {
         Ok(())
     }
 
+    /// glyphwm: writes _NET_ACTIVE_WINDOW.
+    fn announce_active(&self, conn: &RustConnection, window: X11Window) {
+        let root = conn.setup().roots[0].root;
+        let property = self.atoms._NET_ACTIVE_WINDOW;
+        if let Err(err) = conn.change_property32(PropMode::REPLACE, root, property, AtomEnum::WINDOW, &[window]) {
+            warn!("Unable to announce the active window: {}", err);
+        }
+    }
+
     fn input_mode(&self) -> InputMode {
         let state = self.state.lock().unwrap();
         match (
@@ -1010,6 +1019,8 @@ impl<D: SeatHandler + 'static> KeyboardTarget<D> for X11Surface {
         };
 
         if let Some(conn) = self.conn.upgrade() {
+            // glyphwm: before the focus itself, Wine compares the two
+            self.announce_active(&conn, self.window);
             if set_input_focus {
                 if let Err(err) = conn.set_input_focus(InputFocus::NONE, self.window, x11rb::CURRENT_TIME) {
                     warn!("Unable to set focus for X11Surface ({:?}): {}", self.window, err);
@@ -1044,6 +1055,7 @@ impl<D: SeatHandler + 'static> KeyboardTarget<D> for X11Surface {
         if self.input_mode() == InputMode::None {
             return;
         } else if let Some(conn) = self.conn.upgrade() {
+            self.announce_active(&conn, x11rb::NONE);
             if let Err(err) = conn.set_input_focus(InputFocus::NONE, x11rb::NONE, x11rb::CURRENT_TIME) {
                 warn!("Unable to unfocus X11Surface ({:?}): {}", self.window, err);
             }

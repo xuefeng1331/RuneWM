@@ -1,3 +1,4 @@
+#![allow(warnings)] // glyphwm: newer Rust than it was written for
 #![cfg_attr(docsrs, feature(doc_auto_cfg))]
 #![warn(missing_docs, missing_debug_implementations, rust_2018_idioms)]
 // Allow acronyms like EGL

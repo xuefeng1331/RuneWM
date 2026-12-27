@@ -501,7 +501,12 @@ where
         let data = &mut *data_ref;
 
         let last_commit = data.renderer_seen.get(&context_id);
-        let buffer_damage = data.damage_since(last_commit.copied());
+        let mut buffer_damage = data.damage_since(last_commit.copied());
+        // glyphwm: the damage of older, bigger buffers doesn't fit into this one
+        if let Some(size) = data.buffer_dimensions {
+            let whole = Rectangle::from_size(size);
+            buffer_damage = buffer_damage.iter().filter_map(|d| d.intersection(whole)).collect();
+        }
         if let Entry::Vacant(e) = data.textures.entry(context_id.clone()) {
             if let Some(buffer) = data.buffer.as_ref() {
                 // There is no point in importing a single pixel buffer
