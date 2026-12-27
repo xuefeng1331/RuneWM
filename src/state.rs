@@ -447,6 +447,9 @@ impl Rune {
         }
         self.load_paper();
         self.refit();
+        if self.config.window_mode != old.window_mode {
+            self.change_mode();
+        }
         self.arrange();
         self.pointer_moved();
         self.queue_redraw();

@@ -50,6 +50,8 @@ pub struct Ui {
     pub bar: Picture,
     /// where on screen each part of the bar was drawn
     pub parts: Vec<(Px, BarPart)>,
+    /// the workspace a window has just been sent to
+    pub landed: Option<(usize, Run)>,
     /// the chip on the current workspace: where it came from, where it goes
     chip: (f32, usize, Option<Run>),
     pub wallpaper: Panel,
@@ -89,7 +91,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
+            bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, language: String::new(), mode: String::new(),
         }
@@ -218,7 +220,10 @@ impl Ui {
             self.chip = (self.chip_at(now), wm.ws, Some(Run::new(now, 260, look)));
         }
         let chip = self.chip_at(now);
-        let moving = self.chip.2.is_some_and(|run| !run.over(now));
+        self.landed.take_if(|(_, run)| run.over(now));
+        // it lights up as the window gets there
+        let glow = self.landed.map(|(ws, run)| (ws, ((run.at(now) * 1.25 - 0.25).clamp(0.0, 1.0) * std::f32::consts::PI).sin()));
+        let moving = self.landed.is_some() || self.chip.2.is_some_and(|run| !run.over(now));
 
         let slim = look.bar_style == BarStyle::Slim;
         let (pad, apart, high) = if slim { (8, 0, CH) } else { (11, 6, (strip.size.h - 12).max(CH)) };
@@ -297,7 +302,7 @@ impl Ui {
             Bit::Graph(all) => format!("{all:?}"),
             _ => String::new(),
         }).collect();
-        let what = (look.stamp, strip.size.w, &shown, wm.ws, (chip * SLOT as f32) as i32, used.as_slice(), hot);
+        let what = (look.stamp, strip.size.w, &shown, wm.ws, (chip * SLOT as f32) as i32, used.as_slice(), hot, glow.map(|(ws, g)| (ws, (g * 50.0) as i32)));
         self.bar.show(what, || {
             let mut c = Canvas::new(strip.size.w, strip.size.h);
             c.strength = look.bar_opacity as f32 / 100.0;
@@ -326,8 +331,12 @@ impl Ui {
                         Bit::Workspaces => {
                             let inset = if slim { 0 } else { 3 };
                             for ws in 0..slots {
+                                let slot = px(x + ws as i32 * SLOT, top + inset, SLOT, high - 2 * inset);
                                 if hot == Some(BarPart::Workspace(ws)) {
-                                    c.round(px(x + ws as i32 * SLOT, top + inset, SLOT, high - 2 * inset), 6, t.raised);
+                                    c.round(slot, 6, t.raised);
+                                }
+                                if let Some((_, much)) = glow.filter(|(at, _)| *at == ws) {
+                                    c.round(slot, 6, mix(t.surface, t.accent2, much));
                                 }
                             }
                             c.round(px(x + (chip * SLOT as f32).round() as i32, top + inset, SLOT, high - 2 * inset), 6, t.accent);

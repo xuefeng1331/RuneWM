@@ -47,7 +47,7 @@ use crate::{
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
-    motion::{Fx, Ghost, Moves, Run, Shown, ease, pose},
+    motion::{Fx, Ghost, Moves, Run, Shown, ease, lerp, pose},
     shapes::{self, Blend, Clip, Paint, Rounded, Shape, Trim, inset},
     shell::Win,
     snap::{self, Preview},
@@ -352,9 +352,13 @@ impl Pen<'_> {
 
     fn ghost(&mut self, ghost: &Ghost, offset: Point<i32, Logical>, out: &mut Vec<Elem>) {
         let look = ghost.look.as_deref().unwrap_or(self.look);
-        let (effect, left) = (look.close, 1.0 - ghost.run.at(self.now));
+        let left = 1.0 - ghost.run.at(self.now);
         let area = Px::new(ghost.area.loc + offset, ghost.area.size);
-        let (at, alpha) = pose(effect, area, 1.0 - look.close_curve.map_or(1.0 - left, |curve| curve.at(1.0 - left)));
+        let (effect, (at, alpha)) = match ghost.into {
+            // it gets faster on the way, as if something pulled it in
+            Some(to) => (Effect::Pop, (between(area, to, (1.0 - left).powi(2)), (left * 4.0).min(1.0))),
+            None => (look.close, pose(look.close, area, 1.0 - look.close_curve.map_or(1.0 - left, |curve| curve.at(1.0 - left)))),
+        };
         let shown = ghost.alpha * if effect.magic() { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha };
         let clip = self.frame(look, &ghost.trim, &ghost.frame, frame::paint(look, ghost.focused, 1.0, self.now), area, at, (shown, 1.0), out);
         let to = squeeze(px(ghost.content.loc.x - ghost.area.loc.x, ghost.content.loc.y - ghost.area.loc.y, ghost.content.size.w, ghost.content.size.h), area, at);
@@ -371,6 +375,12 @@ impl Pen<'_> {
         }
         self.shadow(look, &ghost.trim, whole, radius, ghost.focused as u8 as f32, shown, out);
     }
+}
+
+/// On the way from one place to another.
+fn between(a: Px, b: Px, t: f32) -> Px {
+    let on = |a: i32, b: i32| lerp(a as f64, b as f64, t).round() as i32;
+    px(on(a.loc.x, b.loc.x), on(a.loc.y, b.loc.y), on(a.size.w, b.size.w).max(1), on(a.size.h, b.size.h).max(1))
 }
 
 /// A part of `from`, given from its corner, as it lies on screen when all of it is drawn as `to`.
@@ -804,8 +814,8 @@ impl Rune {
     }
 
     /// Leaves a picture of a window behind, which goes away by itself.
-    pub fn leave(&mut self, id: u64) {
-        if !self.config.look.leaves() || self.lock.on || !self.wm.visible().iter().any(|w| w.id == id) {
+    pub fn leave(&mut self, id: u64, into: Option<Px>) {
+        if !(self.config.look.leaves() || into.is_some() && self.config.look.animations) || self.lock.on || !self.wm.visible().iter().any(|w| w.id == id) {
             return;
         }
         self.remember_window(id);
@@ -815,12 +825,12 @@ impl Rune {
         let area = win.moves.shown(now);
         let (ws, content, frame, focused, own) = (win.ws, win.geo.content(area), pieces(win), win.had_focus, win.look.clone());
         let look = own.as_deref().unwrap_or(&self.config.look);
-        if look.close == Effect::Off {
+        if look.close == Effect::Off && into.is_none() {
             return;
         }
         let alpha = look.seen(focused as u8 as f32, win.opacity).0;
-        let run = Run::new(now, look.close_time as u32, look);
-        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, focused, look: own, trim: Trim::default(), run });
+        let run = Run::new(now, if into.is_some() { 380 } else { look.close_time as u32 }, look);
+        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, focused, look: own, trim: Trim::default(), run, into });
     }
 
     /// Called when a surface is about to lose its picture.

@@ -66,7 +66,7 @@ named!(/// What shows where a window can be seen through.
 named!(/// How workspaces change.
     Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
 named!(/// What becomes of a window that has no wish of its own.
-    NewWindows { Tile = "tile", Float = "float" });
+    WindowMode { Tiles = "tiles", Free = "free" });
 named!(/// Which side of a tile the next one takes.
     NewTiles { Auto = "auto", Right = "right", Below = "below" });
 named!(/// What becomes of a picture on the wallpaper.
@@ -231,7 +231,7 @@ pub struct Config {
     pub cursor_size: i32,
     /// seconds without moving until it is gone; 0 is never
     pub cursor_hide: f32,
-    pub new_windows: NewWindows,
+    pub window_mode: WindowMode,
     pub new_tiles: NewTiles,
     pub follow_mouse: bool,
     pub rules: Vec<Rule>,
@@ -399,7 +399,7 @@ impl Default for Config {
             cursor: std::env::var("XCURSOR_THEME").ok().filter(|c| !c.is_empty()).unwrap_or("default".into()),
             cursor_size: std::env::var("XCURSOR_SIZE").ok().and_then(|n| n.parse().ok()).filter(|n| (8..=256).contains(n)).unwrap_or(24),
             cursor_hide: 0.0,
-            new_windows: NewWindows::Tile,
+            window_mode: WindowMode::Tiles,
             new_tiles: NewTiles::Auto,
             follow_mouse: true,
             rules: Vec::new(),
@@ -544,7 +544,7 @@ fields! {
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
-    "new_windows" => new_windows, "new_tiles" => new_tiles, "follow_mouse" => follow_mouse,
+    "window_mode" => window_mode, "new_tiles" => new_tiles, "follow_mouse" => follow_mouse,
     "snap" => snap.on, "snap_distance" => snap.reach,
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,

@@ -506,7 +506,7 @@ def test_mouse_settings(n):
     w = by(n.state())
     n.go(*w["a"].middle), n.settle()
     assert n.focus == w["a"].id
-    config(n).write_text(NEW + "follow_mouse = off\ncursor_hide = 0.3\nscroll_speed = 2\nnew_windows = float\n")
+    config(n).write_text(NEW + "follow_mouse = off\ncursor_hide = 0.3\nscroll_speed = 2\nwindow_mode = free\n")
     time.sleep(.2)
     n.go(*w["b"].middle), n.settle()
     assert n.focus == w["a"].id, "the mouse alone changes nothing"

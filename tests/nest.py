@@ -176,6 +176,9 @@ class Nest:
         x, y, w, h = map(int, self.raw[f"bar-{part}"])
         return x + w / 2, y + h / 2
 
+    def window(self, title):
+        return next(w for w in self.state() if w.title == title)
+
     def raw_line(self, start):
         """the words of the first line of the state that begins like this"""
         return next(l.split() for l in self.msg("state").splitlines() if l.startswith(start + " "))

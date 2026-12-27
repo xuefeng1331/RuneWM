@@ -433,6 +433,8 @@ pub struct Ghost {
     pub look: Option<Rc<Look>>,
     pub trim: Trim,
     pub run: Run,
+    /// flies into this place, instead of leaving as windows do
+    pub into: Option<Px>,
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, NewWindows, Paper, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, WindowMode, Paper, Side, Switch, Title},
 };
 
 /// What a setting can be.
@@ -175,6 +175,9 @@ pub const PAGES: &[Page] = &[
         ]),
     ]},
     Page { name: "Windows", icon: '\u{f05b2}', groups: &[
+        g("Window mode", &[
+            s("window_mode", "Window mode", Names(WindowMode::NAMES), "Tiles share the screen, free windows lie on top of each other"),
+        ]),
         g("Frame", &[
             s("frame", "Frame style", Names(Frame::NAMES), "The line around every window").note("own is drawn with the letters in frame_text"),
             s("frame_text", "Runeframe", Ideas(&["╔═╗║╝═╚║", "╭─╮│╯─╰│", "┏━┓┃┛━┗┃", "+-+|+-+|", "/~\\|/~\\|", "████████", "*·*·*·*·", "ᚠ᛫ᚱ᛬ᛟ᛫ᛏ᛬"]),
@@ -214,8 +217,7 @@ pub const PAGES: &[Page] = &[
             s("behind", "Behind see-through windows", Names(Behind::NAMES), "Clear shows what is there, color is only the background color"),
         ]),
         g("Behavior", &[
-            s("new_windows", "New windows", Names(NewWindows::NAMES), "Tiles fill the screen, floating windows lie on top"),
-            s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("new_windows=tile"),
+            s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("window_mode=tiles"),
             s("follow_mouse", "Mouse picks the window", ON, "The window under the mouse is active, without a click"),
         ]),
     ]},
@@ -419,8 +421,8 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("open" | "close", "own") => "own shader",
         ("switch", "runes") => "Runecast",
         ("wallpaper_as", "letters") => "letterscape",
-        ("new_windows", "tile") => "fill the screen",
-        ("new_windows", "float") => "float",
+        ("window_mode", "tiles") => "tiles, like Hyprland",
+        ("window_mode", "free") => "free, like Windows",
         ("new_tiles", "auto") => "where there is more room",
         ("behind", "color") => "background color",
         ("notes", "topright") => "top right",

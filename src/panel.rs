@@ -222,6 +222,9 @@ impl Panel {
         panel
     }
 
+    /// The room for the keys of a shortcut: three to hold, and one to press.
+    const KEYS: i32 = 4 * (5 * CW + 12) + 15;
+
     pub fn fits(room: Px) -> (i32, i32) {
         // whole letters, for the frames that are made of them
         let whole = |n: i32, one: i32| (n / one * one).max(1);
@@ -1708,14 +1711,17 @@ impl Pen<'_> {
     }
 
     /// Keys, each on its own cap, ending at `x`.
-    fn caps(&mut self, keys: &str, mut x: i32, y: i32, hot: bool) {
+    fn caps(&mut self, keys: &str, end: i32, y: i32, hot: bool) {
         let t = &self.look.theme;
-        for key in keys.split('+').rev() {
-            let wide = text_cols(key) * CW + 12;
-            x -= wide;
-            self.c.round(px(x, y - 1, wide, CH + 2), 6, if hot { t.accent } else { t.raised });
-            self.say(x + 6, y, key, if hot { ink(t.accent) } else { t.text }, false);
-            x -= 5;
+        // all as wide as the longest of super, shift, ctrl and alt, so they stand in columns
+        let wide = |key: &str| text_cols(key).max(5) * CW + 12;
+        let all = keys.split('+').map(|key| wide(key) + 5).sum::<i32>() - 5;
+        let mut x = end - all.max(Panel::KEYS);
+        for key in keys.split('+') {
+            let r = px(x, y - 1, wide(key), CH + 2);
+            self.c.round(r, 6, if hot { t.accent } else { t.raised });
+            self.say(x + (r.size.w - text_cols(key) * CW) / 2, y, key, if hot { ink(t.accent) } else { t.text }, false);
+            x += r.size.w + 5;
         }
     }
 
