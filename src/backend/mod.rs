@@ -132,6 +132,8 @@ impl Rune {
         self.pointer.set_location(self.clamp_to_output(self.pointer.current_location()));
         self.resize_lock();
         self.dress_x11();
+        self.wm.jump = true;
+        self.load_paper();
         self.arrange();
     }
 

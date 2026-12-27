@@ -100,7 +100,7 @@ fn parse_volume(text: &str) -> Option<(u32, bool)> {
 
 /// Local time, in the way of `date +format`.
 pub fn clock(format: &std::ffi::CStr) -> String {
-    let mut buffer = [0u8; 64];
+    let mut buffer = [0u8; 256];
     // SAFETY: plain libc calls on our own memory; strftime writes at most the buffer's length
     let len = unsafe {
         let now = libc::time(std::ptr::null_mut());

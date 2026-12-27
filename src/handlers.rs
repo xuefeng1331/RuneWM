@@ -41,7 +41,7 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState, SurfaceAttributes,
-            add_blocker, add_pre_commit_hook, get_parent, is_sync_subsurface, with_states,
+            SurfaceData, add_blocker, add_pre_commit_hook, get_parent, is_sync_subsurface, with_states,
         },
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf},
         drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState},
@@ -181,9 +181,20 @@ impl CompositorHandler for Rune {
         &client.get_data::<ClientState>().expect("every client is added with ClientState").compositor
     }
 
+    /// The last chance to see what a window looked like, if its app was killed. A destruction hook would come too late.
+    fn destroyed(&mut self, surface: &WlSurface) {
+        self.remember(surface);
+    }
+
     fn new_surface(&mut self, surface: &WlSurface) {
         // don't show a GPU buffer before the GPU has finished drawing it
         add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
+            let removed = |states: &SurfaceData| {
+                matches!(states.cached_state.get::<SurfaceAttributes>().pending().buffer, Some(BufferAssignment::Removed))
+            };
+            if with_states(surface, removed) {
+                state.remember(surface);
+            }
             let (acquire, dmabuf) = with_states(surface, |states| {
                 if let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>() {
                     let size = data.lock().unwrap().last_acked.as_ref().and_then(|s| s.size);

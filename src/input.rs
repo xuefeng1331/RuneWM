@@ -30,13 +30,17 @@ use smithay::{
 
 use crate::{
     apps::installed,
+    canvas::px,
+    config::{Bar, Config},
+    frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
+    motion::Run,
     notes::NotePart,
-    shell::{WORKSPACES, Win},
+    shell::WORKSPACES,
     state::Rune,
     text::{CH, CW},
-    ui::{BarPart, Part, cell_at, frame_part},
+    ui::{BarPart, bar_strip, cell_at},
 };
 
 /// milliseconds, and times a second
@@ -55,10 +59,10 @@ pub struct Edges {
     pub bottom: bool,
 }
 
-/// A window being moved or resized with the mouse. `cell` is where the pointer grabbed it.
+/// A window being moved or resized with the mouse. `cell` is where the pointer grabbed it, and `grab` the pixel.
 #[derive(Debug)]
 pub enum Drag {
-    Move { id: u64, cell: (i32, i32), from: Rect, tiled: bool, moved: bool },
+    Move { id: u64, cell: (i32, i32), grab: Point<i32, Logical>, from: Rect, tiled: bool, moved: bool },
     Resize { id: u64, cell: (i32, i32), from: Rect, edges: Edges },
 }
 
@@ -95,6 +99,9 @@ pub enum Action {
     Apps,
     Windows,
     Power,
+    Settings,
+    /// a command of the user's own
+    Run(String),
     Lock,
     /// change by percent
     Volume(i32),
@@ -123,73 +130,6 @@ enum Held {
 fn vt_key(sym: Keysym) -> Option<Action> {
     let first = keysyms::KEY_XF86Switch_VT_1;
     (first..=keysyms::KEY_XF86Switch_VT_12).contains(&sym.raw()).then(|| Action::Vt((sym.raw() - first + 1) as i32))
-}
-
-fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
-    use Action as A;
-    if mods.ctrl && mods.alt && sym == Keysym::BackSpace {
-        return Some(A::Quit);
-    }
-    if let Some(action) = match sym {
-        Keysym::XF86_AudioRaiseVolume => Some(A::Volume(5)),
-        Keysym::XF86_AudioLowerVolume => Some(A::Volume(-5)),
-        Keysym::XF86_AudioMute => Some(A::Mute),
-        Keysym::XF86_AudioMicMute => Some(A::MuteMic),
-        Keysym::XF86_AudioPlay | Keysym::XF86_AudioPause => Some(A::Player("play-pause")),
-        Keysym::XF86_AudioNext => Some(A::Player("next")),
-        Keysym::XF86_AudioPrev => Some(A::Player("previous")),
-        Keysym::XF86_AudioStop => Some(A::Player("stop")),
-        Keysym::Print if mods.shift => Some(A::Screenshot(Area::Screen)),
-        Keysym::Print if mods.ctrl => Some(A::Screenshot(Area::Window)),
-        Keysym::Print => Some(A::Screenshot(Area::Pick)),
-        Keysym::Delete if mods.ctrl && mods.alt => Some(A::Power),
-        Keysym::Tab if mods.alt && !mods.logo && !mods.ctrl => Some(A::Windows),
-        _ => None,
-    } {
-        return Some(action);
-    }
-    if !mods.logo || mods.ctrl {
-        return None;
-    }
-    let dir = match sym {
-        Keysym::Left => Some(Dir::Left),
-        Keysym::Right => Some(Dir::Right),
-        Keysym::Up => Some(Dir::Up),
-        Keysym::Down => Some(Dir::Down),
-        _ => None,
-    };
-    let digit = sym.key_char().and_then(|c| c.to_digit(10)).map(|d| (d as usize + 9) % 10);
-    Some(match (mods.shift, mods.alt, sym) {
-        (false, false, _) if dir.is_some() => A::Focus(dir?),
-        (true, false, _) if dir.is_some() => A::Push(dir?),
-        (false, false, _) if digit.is_some() => A::Go(digit?),
-        (true, false, _) if digit.is_some() => A::Send { ws: digit?, follow: true },
-        (false, true, _) if digit.is_some() => A::Send { ws: digit?, follow: false },
-        (false, false, Keysym::h) => A::Focus(Dir::Left),
-        (false, false, Keysym::k) => A::Focus(Dir::Up),
-        (false, false, Keysym::n) => A::Focus(Dir::Down),
-        (false, false, Keysym::Return) => A::Terminal,
-        (false, false, Keysym::e) => A::Files,
-        (false, false, Keysym::w) => A::Browser,
-        (false, false, Keysym::q) => A::Close,
-        (true, false, Keysym::q) => A::Kill,
-        (true, false, Keysym::s) => A::Screenshot(Area::Pick),
-        (false, false, Keysym::f) => A::Fullscreen,
-        (true, false, Keysym::f) => A::Maximize,
-        (false, true, Keysym::space) => A::Float,
-        (false, false, Keysym::j) => A::Flip,
-        (false, false, Keysym::c) => A::Centre,
-        (false, false, Keysym::m) => A::Minimize,
-        (true, false, Keysym::m) => A::RestoreAll,
-        (false, false, Keysym::d) => A::Desktop,
-        (false, true, Keysym::Escape) => A::Kill,
-        (false, false, Keysym::Tab) => A::Back,
-        (false, false, Keysym::space) => A::Apps,
-        (false, false, Keysym::l) => A::Lock,
-        (true, false, Keysym::Page_Up) => A::Step(-1),
-        (true, false, Keysym::Page_Down) => A::Step(1),
-        _ => return None,
-    })
 }
 
 /// What is under the pointer.
@@ -224,6 +164,8 @@ impl Rune {
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),
             (Action::Power, _) => self.open_menu(Kind::Power),
+            (Action::Settings, _) => self.open_menu(Kind::Settings),
+            (Action::Run(command), _) => self.spawn(&command),
             (Action::Screenshot(area), _) => self.take_picture(area),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
@@ -255,8 +197,10 @@ impl Rune {
             Area::Pick => "at=$(slurp -d) || exit; set -- -g \"$at\"".into(),
             Area::Screen => String::new(),
             Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
-                Some(Win { rect: r, .. }) => {
-                    format!("set -- -g '{},{} {}x{}'", r.x * CW, r.y * CH, r.w * CW, r.h * CH)
+                Some(win) => {
+                    // without the gap around it
+                    let (r, gap) = (win.area(self.output_size()), if win.geo.side == CW { 0 } else { self.config.look.gaps / 2 });
+                    format!("set -- -g '{},{} {}x{}'", r.loc.x + gap, r.loc.y, r.size.w - 2 * gap, r.size.h - gap)
                 }
                 None => String::new(),
             },
@@ -291,24 +235,39 @@ impl Rune {
 
     /// Opens a menu; the same one again closes it.
     pub fn open_menu(&mut self, kind: Kind) {
-        let open = self.ui.menu.take().map(|m| m.kind);
+        let open = self.ui.menu.as_ref().map(|m| m.kind);
+        self.drop_menu();
         if open != Some(kind) && self.output.is_some() {
-            let size = self.output_size();
-            let screen = Rect::new(0, 1, size.w / CW, size.h / CH - 1);
+            let (size, look) = (self.output_size(), &self.config.look);
+            let bar = bar_strip(look, (size.w, size.h));
+            let screen = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, size.w, size.h - bar.size.h);
+            let run = Run::new(self.time(), if kind == Kind::Windows { 120 } else { 260 }, look);
+            let menu = match kind {
+                Kind::Apps => Menu::apps(installed(&self.config.terminal), screen, run),
+                Kind::Windows => Menu::windows(&self.wm, screen, run),
+                Kind::Settings => Menu::settings(&self.config, screen, run),
+                Kind::Power => Menu::power(screen, run),
+            };
             self.end_drag();
-            self.ui.menu = Some(match kind {
-                Kind::Apps => Menu::apps(installed(&self.config.terminal), screen),
-                Kind::Windows => Menu::windows(&self.wm, screen),
-                Kind::Power => Menu::power(screen),
-            });
+            self.ui.menu = Some(menu);
         }
         self.refocus();
         self.pointer_moved();
     }
 
+    /// Takes the menu away; its picture goes slower.
+    fn drop_menu(&mut self) {
+        if let Some(menu) = self.ui.menu.take()
+            && self.config.look.leaves()
+        {
+            let run = Run::new(self.time(), if menu.kind == Kind::Windows { 90 } else { 170 }, &self.config.look);
+            self.ui.menu_gone = Some((menu, run));
+        }
+    }
+
     fn close_menu(&mut self) {
         self.stop_repeat();
-        self.ui.menu = None;
+        self.drop_menu();
         self.refocus();
         self.pointer_moved();
     }
@@ -327,8 +286,18 @@ impl Rune {
     }
 
     fn choose(&mut self, choice: Choice) {
+        if let Choice::Set(key, value) = choice {
+            // through the file, so what is in it and what is on screen can't be two things
+            match Config::save(key, value) {
+                Ok(()) => self.reload(),
+                Err(err) => self.say("The settings can't be saved", &format!("{}: {err}", Config::path().display())),
+            }
+            return;
+        }
         self.close_menu();
         match choice {
+            Choice::Set(..) => {}
+            Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
             Choice::Window(id) => self.show(id),
             Choice::Power(Power::Lock) => self.run(Action::Lock),
@@ -466,14 +435,14 @@ impl Rune {
             }
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
             let vt = vt_key(key.modified_sym());
-            let action = vt.or_else(|| shortcut(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
+            let action = vt.or_else(|| this.config.binds.find(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
             if this.lock.on && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
                 // the way out if the lock itself has died
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
                     return FilterResult::Forward;
                 }
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Quit)) {
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
@@ -511,7 +480,7 @@ impl Rune {
     pub fn hit(&self, at: Point<f64, Logical>) -> Hit {
         let Some(output) = &self.output else { return Hit::Nothing };
         let screen = self.output_size();
-        let (x, y) = cell_at(at);
+        let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
         if self.lock.on {
             let under = self.lock.surface.as_ref().and_then(|s| {
                 under_from_surface_tree(s.wl_surface(), at, (0, 0), WindowSurfaceType::ALL)
@@ -556,8 +525,8 @@ impl Rune {
             if let Some(hit) = on_layer(Layer::Top) {
                 return hit;
             }
-            if y == 0 {
-                return Hit::Bar(self.ui.bar_part(x));
+            if bar_strip(&self.config.look, (screen.w, screen.h)).contains((x, y)) {
+                return Hit::Bar(self.ui.bar_part((x, y)));
             }
         }
         for win in windows {
@@ -565,8 +534,9 @@ impl Rune {
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return in_window(win, main).unwrap_or(Hit::Frame(win.id, None));
             }
-            if win.rect.contains(x, y) {
-                let part = frame_part(win.rect, x, y);
+            let area = win.area(screen);
+            if area.contains((x, y)) {
+                let part = part_at(&self.config.look, (area.size.w, area.size.h), (x - area.loc.x, y - area.loc.y));
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
             }
@@ -638,7 +608,7 @@ impl Rune {
         let at = self.clamp_to_output(at);
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
-        self.drag_to(cell_at(at));
+        self.drag_to(at);
         let hit = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
         let focus = match &hit {
             Hit::App(surface, origin) => Some((surface.clone(), *origin)),
@@ -756,21 +726,25 @@ impl Rune {
                 BarPart::Workspace(ws) => self.go_to(*ws),
                 BarPart::Apps => self.open_menu(Kind::Apps),
                 BarPart::Power => self.open_menu(Kind::Power),
+                BarPart::Settings => self.open_menu(Kind::Settings),
                 BarPart::Volume => self.run(Action::Mute),
             },
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
             }
             (Hit::Menu(None), _) => {
-                let (x, y) = cell_at(self.pointer.current_location());
-                if self.ui.menu.as_ref().is_some_and(|m| !m.rect.contains(x, y)) {
+                let at = self.pointer.current_location().to_i32_floor();
+                if self.ui.menu.as_ref().is_some_and(|m| !m.rect.contains(at)) {
                     self.close_menu();
                 }
             }
             (Hit::Menu(Some(line)), _) if button == LEFT => {
+                let at = self.pointer.current_location();
                 if let Some(menu) = &mut self.ui.menu {
                     menu.point_at(*line);
-                    self.menu_key(Key::Choose);
+                    if let Some(choice) = menu.click(at.x as i32) {
+                        self.choose(choice);
+                    }
                 }
             }
             (Hit::Frame(id, Some(part)), _) if button == LEFT => match part {
@@ -827,9 +801,9 @@ impl Rune {
     pub fn start_move(&mut self, id: u64) {
         let Some(win) = self.wm.get(id).filter(|w| !w.fullscreen) else { return };
         let (from, tiled) = (win.rect, !win.floating);
-        let cell = cell_at(self.pointer.current_location());
+        let at = self.pointer.current_location();
         self.focus(id);
-        self.begin(Drag::Move { id, cell, from, tiled, moved: false });
+        self.begin(Drag::Move { id, cell: cell_at(at), grab: at.to_i32_floor(), from, tiled, moved: false });
     }
 
     pub fn start_resize(&mut self, id: u64, edges: Edges) {
@@ -840,12 +814,14 @@ impl Rune {
         self.begin(Drag::Resize { id, cell, from, edges });
     }
 
-    fn drag_to(&mut self, (x, y): (i32, i32)) {
+    fn drag_to(&mut self, at: Point<f64, Logical>) {
+        let ((x, y), at) = (cell_at(at), at.to_i32_floor::<i32>());
         let area = self.usable();
         let ws = self.wm.ws;
+        let carried = self.config.look.animations;
         match &mut self.drag {
             None => {}
-            Some(Drag::Move { id, cell, from, tiled, moved }) => {
+            Some(Drag::Move { id, cell, grab, from, tiled, moved }) => {
                 let (dx, dy) = (x - cell.0, y - cell.1);
                 if dx == 0 && dy == 0 && !*moved {
                     return;
@@ -861,12 +837,21 @@ impl Rune {
                     let (w, h) = (w.clamp(MIN_W, area.w), h.clamp(MIN_H, area.h));
                     let grip = ((cell.0 - from.x) * w / from.w.max(1)).clamp(0, w - 1);
                     *from = Rect::new(cell.0 - grip, cell.1, w, h);
+                    if win.float_rect.is_none() {
+                        win.slack = (0, 0);
+                    }
                     self.wm.trees[ws].remove(id);
                 }
                 let r = Rect::new(from.x + dx, from.y + dy, from.w, from.h);
                 // the title bar always stays reachable
                 let r = Rect { x: r.x.clamp(area.x + 4 - r.w, area.x + area.w - 4), y: r.y.clamp(area.y, area.y + area.h - 1), ..r };
                 let win = self.wm.get_mut(id).unwrap();
+                if carried {
+                    // on screen it follows the mouse exactly, and the cells only count when it is let go
+                    let to = Point::from((from.x * CW, from.y * CH)) + at - *grab;
+                    let (left, right) = ((area.x + 4 - from.w) * CW, (area.x + area.w - 4) * CW);
+                    win.moves.carry((to.x.clamp(left, right), to.y.clamp(area.y * CH, (area.y + area.h - 1) * CH)).into());
+                }
                 if win.float_rect != Some(r) || first {
                     win.float_rect = Some(r);
                     self.arrange();
@@ -891,7 +876,7 @@ impl Rune {
                     if win.float_rect == Some(r) {
                         return;
                     }
-                    win.float_rect = Some(r);
+                    (win.float_rect, win.slack) = (Some(r), (0, 0));
                 } else {
                     let tree = &mut self.wm.trees[ws];
                     if edges.right { tree.set_edge(id, Dir::Right, from.x + from.w + dx, area) }
@@ -904,8 +889,17 @@ impl Rune {
         }
     }
 
+    /// Forgets the drag; what was carried settles where it is.
+    pub fn drop_drag(&mut self) -> Option<Drag> {
+        let (drag, now) = (self.drag.take()?, self.time());
+        if let Some(win) = self.wm.get_mut(drag.id()) {
+            win.moves.drop(now, &self.config.look);
+        }
+        Some(drag)
+    }
+
     pub fn end_drag(&mut self) {
-        let Some(drag) = self.drag.take() else { return };
+        let Some(drag) = self.drop_drag() else { return };
         if let Drag::Move { id, tiled: true, moved: true, .. } = drag {
             self.drop_tile(id);
         }
@@ -915,10 +909,12 @@ impl Rune {
 
     /// A tile that was carried off goes back into the layout where it was let go.
     fn drop_tile(&mut self, id: u64) {
-        let (x, y) = cell_at(self.pointer.current_location());
+        let at = self.pointer.current_location();
+        let (x, y) = cell_at(at);
         let (area, ws) = (self.usable(), self.wm.ws);
         // dropped on a workspace number: it goes there
-        if y == 0 && let Some(BarPart::Workspace(to)) = self.ui.bar_part(x) && to != ws {
+        let on_bar = self.config.look.bar != Bar::Off && !self.wm.has_fullscreen();
+        if on_bar && let Some(BarPart::Workspace(to)) = self.ui.bar_part((at.x as i32, at.y as i32)) && to != ws {
             if let Some(win) = self.wm.get_mut(id) {
                 win.floating = false;
             }
@@ -944,19 +940,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn shortcuts() {
-        let logo = ModifiersState { logo: true, ..Default::default() };
-        let shift = ModifiersState { shift: true, ..logo };
-        assert_eq!(shortcut(logo, Keysym::_1), Some(Action::Go(0)));
-        assert_eq!(shortcut(logo, Keysym::_0), Some(Action::Go(9)));
-        assert_eq!(shortcut(shift, Keysym::_3), Some(Action::Send { ws: 2, follow: true }));
-        assert_eq!(shortcut(shift, Keysym::q), Some(Action::Kill));
-        assert_eq!(shortcut(logo, Keysym::x), None);
-        assert_eq!(shortcut(ModifiersState::default(), Keysym::q), None);
-        let only_shift = ModifiersState { shift: true, ..Default::default() };
-        assert_eq!(shortcut(only_shift, Keysym::Print), Some(Action::Screenshot(Area::Screen)));
+    fn screens_of_the_system() {
         assert_eq!(vt_key(Keysym::XF86_Switch_VT_3), Some(Action::Vt(3)));
-        // apps' own Ctrl+Super shortcuts are left alone
-        assert_eq!(shortcut(ModifiersState { ctrl: true, ..logo }, Keysym::q), None);
+        assert_eq!(vt_key(Keysym::F3), None);
     }
 }

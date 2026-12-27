@@ -10,16 +10,20 @@ use tracing::{info, warn};
 use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
-    layout::Rect,
+    canvas::{Canvas, Picture, Px, px},
+    config::Look,
+    motion::{Moves, Run},
     state::Rune,
-    text::{Fonts, Grid, Panel, Style, char_cols, fit, text_cols},
-    ui::theme::*,
+    text::{CH, CW, Fonts, char_cols, fit, text_cols},
+    theme::ink,
 };
 
 const PATH: &str = "/org/freedesktop/Notifications";
 const NAME: &str = "org.freedesktop.Notifications";
-const WIDTH: i32 = 46;
+const WIDTH: i32 = 400;
+const PAD: i32 = 16;
 const LINES: usize = 5;
+const BUTTON: i32 = 28;
 
 /// Why a card went away, as the specification counts.
 #[derive(Clone, Copy)]
@@ -184,13 +188,23 @@ pub struct Note {
     message: Message,
     /// told apart from the message it replaced, whose timer may still be running
     stamp: u64,
-    pub rect: Rect,
-    /// columns of each button in the last line
-    buttons: Vec<(i32, i32)>,
-    pub panel: Panel,
+    /// where it is on screen, in pixels
+    pub rect: Px,
+    /// where each button is on the card
+    buttons: Vec<Px>,
+    pub picture: Picture,
+    pub came: Run,
+    pub moves: Moves,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// A card on its way out.
+pub struct Leaving {
+    pub picture: Picture,
+    pub rect: Px,
+    pub run: Run,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum NotePart {
     Body,
     Close,
@@ -203,17 +217,27 @@ impl Note {
     }
 
     pub fn part_at(&self, x: i32, y: i32) -> Option<NotePart> {
-        let r = self.rect;
-        if !r.contains(x, y) {
+        if !self.rect.contains((x, y)) {
             return None;
         }
-        let (x, y) = (x - r.x, y - r.y);
-        let button = self.buttons.iter().position(|(from, to)| (*from..*to).contains(&x)).filter(|_| y == r.h - 2);
-        Some(match button {
+        let at = (x - self.rect.loc.x, y - self.rect.loc.y);
+        Some(match self.buttons.iter().position(|r| r.contains(at)) {
             Some(i) => NotePart::Action(i),
-            None if y == 0 && (r.w - 4..r.w - 1).contains(&x) => NotePart::Close,
+            None if close_button().contains(at) => NotePart::Close,
             None => NotePart::Body,
         })
+    }
+
+    /// What the card says, in one line.
+    pub fn says(&self) -> String {
+        let m = &self.message;
+        let buttons = self.actions().take(self.buttons.len()).map(|(_, label)| format!("[{label}]"));
+        [m.app.clone(), m.summary.clone(), m.body.replace('\n', " ")].into_iter().chain(buttons).collect::<Vec<_>>().join("|")
+    }
+
+    /// The middle of each button on screen.
+    pub fn button_spots(&self) -> impl Iterator<Item = (i32, i32)> {
+        self.buttons.iter().map(|r| (self.rect.loc.x + r.loc.x + r.size.w / 2, self.rect.loc.y + r.loc.y + r.size.h / 2))
     }
 
     /// The buttons that are shown; "default" is a click on the card itself.
@@ -221,55 +245,77 @@ impl Note {
         self.message.actions.iter().filter(|(key, label)| key != "default" && !label.is_empty())
     }
 
-    fn draw(&mut self, hot: Option<NotePart>, fonts: &mut Fonts) {
-        let m = &self.message;
-        let (plain, line) = (Style::new(TEXT, BAR), Style::new(if m.critical { WARM } else { ICE }, BAR));
-        let inner = WIDTH - 4;
-        let body = wrap(&m.body, inner);
-        let cut = body.len() > LINES;
-        let summary = wrap(&m.summary, inner);
-        let labels: Vec<String> = self.actions().map(|(_, label)| format!("[ {} ]", fit(label, 16))).collect();
-        let rows = summary.len().min(2) + body.len().min(LINES) + !labels.is_empty() as usize;
-        (self.rect.w, self.rect.h) = (WIDTH, rows.max(1) as i32 + 2);
-        let mut g = Grid::new(WIDTH, self.rect.h, plain);
-        g.frame(0, 0, WIDTH, self.rect.h, m.critical, line);
-        let app = if m.app.is_empty() { "message" } else { &m.app };
-        g.text(2, 0, &format!("[ {} ]", fit(app, WIDTH - 14)), line);
-        let lit = |on: bool, style| if on { Style::new(BG, ICE) } else { style };
-        g.text(WIDTH - 4, 0, "[x]", lit(hot == Some(NotePart::Close), line));
-        let mut y = 1;
-        for text in summary.iter().take(2) {
-            g.text(2, y, text, plain.bold());
-            y += 1;
+    fn draw(&mut self, hot: Option<NotePart>, look: &Look, fonts: &mut Fonts) {
+        let (m, t) = (&self.message, &look.theme);
+        let cols = (WIDTH - 2 * PAD) / CW;
+        let mut body = wrap(&m.body, cols);
+        if body.len() > LINES {
+            body.truncate(LINES);
+            body[LINES - 1] = fit(&format!("{}…", body[LINES - 1]), cols);
         }
-        for (i, text) in body.iter().take(LINES).enumerate() {
-            let last = cut && i == LINES - 1;
-            g.text(2, y, &if last { fit(&format!("{text}…"), inner) } else { text.clone() }, plain);
-            y += 1;
-        }
+        let mut summary = wrap(&m.summary, cols);
+        summary.truncate(2);
+        let labels: Vec<String> = self.actions().map(|(_, label)| fit(label, 16)).collect();
+        // the app's name, the text, the buttons
+        let text = 12 + CH + 4;
+        let mut h = text + (summary.len() + body.len()) as i32 * CH + 14;
         self.buttons.clear();
-        let mut x = 2;
-        for (i, label) in labels.iter().enumerate() {
-            let end = x + text_cols(label);
-            if end > WIDTH - 2 {
+        let mut x = PAD;
+        for label in &labels {
+            let wide = text_cols(label) * CW + 24;
+            if x + wide > WIDTH - PAD {
                 break;
             }
-            g.text(x, y, label, lit(hot == Some(NotePart::Action(i)), line));
-            self.buttons.push((x, end));
-            x = end + 1;
+            self.buttons.push(px(x, h - 4, wide, BUTTON));
+            x += wide + 8;
         }
-        self.panel.update(g, fonts);
+        if !self.buttons.is_empty() {
+            h += BUTTON + 10;
+        }
+        self.rect.size = (WIDTH, h).into();
+        let (buttons, critical) = (&self.buttons, m.critical);
+        let app = if m.app.is_empty() { "message" } else { &m.app };
+        self.picture.show((look.stamp, self.stamp, hot), || {
+            let mut c = Canvas::new(WIDTH, h);
+            c.round(px(0, 0, WIDTH, h), 12, t.surface);
+            c.ring(px(0, 0, WIDTH, h), 12, if critical { 2 } else { 1 }, |_, _| if critical { t.alert } else { t.line });
+            c.text(fonts, PAD, 12, &fit(app, cols - 4), if critical { t.alert } else { t.accent }, false);
+            let r = close_button();
+            let lit = hot == Some(NotePart::Close);
+            if lit {
+                c.round(r, 6, t.alert);
+            }
+            let (x, y) = ((r.loc.x + r.size.w / 2) as f32, (r.loc.y + r.size.h / 2) as f32);
+            let colour = if lit { ink(t.alert) } else { t.dim };
+            c.stroke((x - 4.0, y - 4.0), (x + 4.0, y + 4.0), 1.6, colour);
+            c.stroke((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), 1.6, colour);
+            for (i, line) in summary.iter().chain(&body).enumerate() {
+                c.text(fonts, PAD, text + i as i32 * CH, line, t.text, i < summary.len());
+            }
+            for (i, (r, label)) in buttons.iter().zip(&labels).enumerate() {
+                let lit = hot == Some(NotePart::Action(i));
+                c.round(*r, 7, if lit { t.accent } else { t.raised });
+                c.text(fonts, r.loc.x + 12, r.loc.y + (BUTTON - CH) / 2, label, if lit { ink(t.accent) } else { t.text }, lit);
+            }
+            c
+        });
     }
 }
 
-/// Draws the cards and puts them under each other; what doesn't fit waits below the edge.
-pub fn draw(notes: &mut [Note], cols: i32, hot: Option<(u32, NotePart)>, fonts: &mut Fonts) {
-    let mut y = 2;
+fn close_button() -> Px {
+    px(WIDTH - 36, 10, 26, 24)
+}
+
+/// Draws the cards and puts them under each other, from a corner of `room`; what doesn't fit waits below the edge.
+pub fn draw(notes: &mut [Note], room: Px, hot: Option<(u32, NotePart)>, look: &Look, fonts: &mut Fonts, now: Duration) {
+    let apart = look.gaps.max(8);
+    let mut y = room.loc.y + apart;
     for note in notes {
         let id = note.id();
-        note.draw(hot.and_then(|(at, part)| (at == id).then_some(part)), fonts);
-        (note.rect.x, note.rect.y) = ((cols - WIDTH - 1).max(0), y);
-        y += note.rect.h;
+        note.draw(hot.and_then(|(at, part)| (at == id).then_some(part)), look, fonts);
+        note.rect.loc = ((room.loc.x + room.size.w - WIDTH - apart).max(0), y).into();
+        note.moves.go(note.rect, now, 200, look);
+        y += note.rect.size.h + apart;
     }
 }
 
@@ -283,9 +329,13 @@ impl Rune {
             ms if ms < 0 => Some(6000),
             ms => Some((ms as u64).max(1000)),
         };
-        let note = Note { message, stamp, rect: Rect::new(0, 0, 0, 0), buttons: Vec::new(), panel: Panel::new() };
+        let note = Note {
+            message, stamp, rect: Px::default(), buttons: Vec::new(), picture: Picture::default(),
+            came: Run::new(self.time(), 320, &self.config.look), moves: Moves::default(),
+        };
         match self.ui.notes.iter_mut().find(|n| n.id() == id) {
-            Some(old) => *old = note,
+            // stays where it was
+            Some(old) => *old = Note { came: old.came, moves: std::mem::take(&mut old.moves), rect: old.rect, ..note },
             None => self.ui.notes.push(note),
         }
         // a program gone wild can't bury the screen
@@ -304,9 +354,19 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// A card of our own.
+    pub fn say(&mut self, summary: &str, body: &str) {
+        // far away from the numbers the service gives out, and always the same: the newest one counts
+        self.add_note(Message { id: u32::MAX, app: "RuneWM".into(), summary: summary.into(), body: body.into(), timeout: 12_000, ..Default::default() });
+    }
+
     pub fn drop_note(&mut self, id: u32, why: Gone) {
         let Some(i) = self.ui.notes.iter().position(|n| n.id() == id) else { return };
-        self.ui.notes.remove(i);
+        let (note, now) = (self.ui.notes.remove(i), self.time());
+        if self.config.look.leaves() && note.rect.size.w > 0 {
+            let run = Run::new(now, 260, &self.config.look);
+            self.ui.notes_gone.push(Leaving { rect: note.moves.shown(now), picture: note.picture, run });
+        }
         self.tell("NotificationClosed", (id, why as u32));
         self.queue_redraw();
         self.pointer_moved();

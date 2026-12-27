@@ -33,6 +33,8 @@ class Window:
         self.ws = int(f["ws"])
         self.x, self.y, self.w, self.h = map(int, f["rect"].split(","))
         self.drawn = tuple(map(int, f["drawn"].split(",")))
+        # in pixels: all of it, and the app inside
+        self.area, self.content = (tuple(map(int, f[k].split(","))) for k in ("area", "content"))
         self.flags = set(filter(None, f["flags"].split(",")))
 
     def __repr__(self):
@@ -43,8 +45,12 @@ class Window:
         return (self.x + self.w / 2) * 10, (self.y + self.h / 2) * 20
 
 
+# where everything was when most tests were written; they click on fixed places
+PLAIN = "start =\nframe = retro\nbar_style = slim\nanimations = off\n"
+
+
 class Nest:
-    def __init__(self, config="start =\n", env={}):
+    def __init__(self, config=PLAIN, env={}):
         self.dir = Path(tempfile.mkdtemp(prefix="runewm-test-"))
         self.log = self.dir / "log"
         for name in ("home", "run", "bin", "home/.config/runewm"):
@@ -66,6 +72,8 @@ class Nest:
             "XCURSOR_PATH": f"{real}/.local/share/icons:/usr/share/icons", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
             "RUST_BACKTRACE": "1", "NO_COLOR": "1", **env,
         }
+        # rows the bar takes
+        self.top = 1 if "slim" in config else 2
         self.expected = []  # parts of error lines that are fine in this test
         self.kids, self.apps = [], {}
         self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
@@ -141,6 +149,21 @@ class Nest:
             return w if w and check(w) else None
         return self.until(look, f"window {title!r}", seconds)
 
+    def bar(self, part):
+        """the middle of a part of the bar"""
+        self.state()
+        x, y, w, h = map(int, self.raw[f"bar-{part}"])
+        return x + w / 2, y + h / 2
+
+    def menu(self):
+        """the open menu: the search or the title first, then its lines, each with its place on screen"""
+        rows = [l.split(" ", 3)[1:] for l in self.msg("state").splitlines() if l.startswith("menu-row")]
+        return [(int(x), int(y), text) for x, y, text in rows]
+
+    def still(self, seconds=8):
+        """waits until nothing moves"""
+        self.until(lambda: "moving false" in self.msg("state"), "everything to stand still", seconds)
+
     def shot(self, png):
         ppm = self.dir / "shot.ppm"
         self.msg("screenshot", ppm)
@@ -182,19 +205,18 @@ class Nest:
         def fits():
             wins = [w for w in self.state() if "visible" in w.flags]
             for w in wins:
-                want = (1920, 1080) if "fullscreen" in w.flags else ((w.w - 2) * 10, (w.h - 2) * 20)
-                if w.drawn != want and "floating" not in w.flags:
+                if w.drawn != w.content[2:] and "floating" not in w.flags:
                     return False
             return wins or True
         wins = self.until(fits, "windows to draw their size", 5)
         wins = [] if wins is True else wins
         tiles = [w for w in wins if not w.flags & {"floating", "maximized", "fullscreen"}]
         for i, a in enumerate(tiles):
-            assert a.x >= 0 and a.y >= 1 and a.x + a.w <= 192 and a.y + a.h <= 54, f"off screen: {a}"
+            assert a.x >= 0 and a.y >= self.top and a.x + a.w <= 192 and a.y + a.h <= 54, f"off screen: {a}"
             for b in tiles[:i]:
                 assert a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y, f"{a} over {b}"
         if tiles and not any(w.flags & {"maximized", "fullscreen"} for w in wins):
-            assert sum(w.w * w.h for w in tiles) == 192 * 53, f"holes: {tiles}"
+            assert sum(w.w * w.h for w in tiles) == 192 * (54 - self.top), f"holes: {tiles}"
         assert (self.focus != 0) == bool(wins), f"focus {self.focus} with {wins}"
         assert not wins or self.focus in [w.id for w in wins], f"focus {self.focus} is not in {wins}"
         return wins

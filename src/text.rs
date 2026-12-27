@@ -12,6 +12,8 @@ use smithay::{
 };
 use unicode_width::UnicodeWidthChar;
 
+use crate::canvas::near;
+
 /// One character cell in pixels. 1920x1080 is exactly 192x54 cells.
 pub const CW: i32 = 10;
 pub const CH: i32 = 20;
@@ -171,9 +173,9 @@ impl Grid {
     }
 }
 
-struct Mask {
-    cols: i32,
-    alpha: Vec<u8>,
+pub struct Mask {
+    pub cols: i32,
+    pub alpha: Vec<u8>,
 }
 
 pub struct Fonts {
@@ -184,6 +186,7 @@ pub struct Fonts {
     fallback: Vec<FontRef<'static>>,
     preferred: Vec<fontdb::ID>,
     masks: HashMap<(char, bool), Rc<Mask>>,
+    icons: HashMap<(char, i32), Rc<Mask>>,
 }
 
 const FAMILIES: &[&str] = &["JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono"];
@@ -198,19 +201,20 @@ fn open(db: &mut fontdb::Database, id: fontdb::ID) -> Option<FontRef<'static>> {
 }
 
 impl Fonts {
-    pub fn load() -> Result<Self, String> {
+    /// `family` is the user's choice; empty, or one that isn't there, means the usual ones.
+    pub fn load(family: &str) -> Result<Self, String> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
         let find = |db: &fontdb::Database, name: &str, weight| {
             db.query(&fontdb::Query { families: &[fontdb::Family::Name(name)], weight, ..Default::default() })
         };
         let pick = |db: &mut fontdb::Database, weight| {
-            FAMILIES.iter().find_map(|name| find(db, name, weight).and_then(|id| open(db, id)))
+            std::iter::once(&family).chain(FAMILIES).find_map(|name| find(db, name, weight).and_then(|id| open(db, id)))
         };
         let regular = pick(&mut db, fontdb::Weight::NORMAL).ok_or("no monospace font found (tried JetBrains Mono, Noto Sans Mono, DejaVu Sans Mono)")?;
         let bold = pick(&mut db, fontdb::Weight::BOLD).unwrap_or_else(|| regular.clone());
         let preferred = FALLBACK.iter().filter_map(|name| find(&db, name, fontdb::Weight::NORMAL)).collect();
-        Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new() })
+        Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new(), icons: HashMap::new() })
     }
 
     fn font_for(&mut self, ch: char, bold: bool) -> Option<(FontRef<'static>, GlyphId)> {
@@ -240,14 +244,43 @@ impl Fonts {
         None
     }
 
-    fn mask(&mut self, ch: char, bold: bool) -> Rc<Mask> {
+    /// One character in a square of its own, centred by what can be seen of it.
+    pub fn icon(&mut self, ch: char, size: i32) -> Rc<Mask> {
+        if let Some(mask) = self.icons.get(&(ch, size)) {
+            return mask.clone();
+        }
+        let mut alpha = vec![0u8; (size * size) as usize];
+        if let Some((font, id)) = self.font_for(ch, false) {
+            let at = |scale: f32, x, y| font.outline_glyph(id.with_scale_and_position(scale, point(x, y)));
+            let room = size as f32 - 1.0;
+            if let Some(b) = at(100.0, 0.0, 0.0).map(|o| o.px_bounds()) {
+                let scale = 100.0 * (room / b.width()).min(room / b.height());
+                let b = at(scale, 0.0, 0.0).map_or(b, |o| o.px_bounds());
+                let middle = |from: f32, to: f32| ((size as f32 - (to - from)) / 2.0).floor() - from;
+                if let Some(outline) = at(scale, middle(b.min.x, b.max.x), middle(b.min.y, b.max.y)) {
+                    let b = outline.px_bounds();
+                    outline.draw(|gx, gy, cover| {
+                        let (x, y) = (b.min.x as i32 + gx as i32, b.min.y as i32 + gy as i32);
+                        if (0..size).contains(&x) && (0..size).contains(&y) {
+                            alpha[(y * size + x) as usize] = (cover.clamp(0.0, 1.0) * 255.0) as u8;
+                        }
+                    });
+                }
+            }
+        }
+        let mask = Rc::new(Mask { cols: 0, alpha });
+        self.icons.insert((ch, size), mask.clone());
+        mask
+    }
+
+    pub fn mask(&mut self, ch: char, bold: bool) -> Rc<Mask> {
         if let Some(mask) = self.masks.get(&(ch, bold)) {
             return mask.clone();
         }
         let cols = char_cols(ch).max(1);
         let (w, h) = (cols * CW, CH);
         let mut alpha = vec![0u8; (w * h) as usize];
-        if !draw_box(ch, &mut alpha) && !ch.is_whitespace() {
+        if !draw_box(ch, &mut alpha) && !draw_rune(ch, &mut alpha) && !ch.is_whitespace() {
             match self.font_for(ch, bold) {
                 Some((font, id)) => draw_glyph(&font, id, w, h, &mut alpha),
                 // nothing on this system can draw it (colour emoji mostly): a hollow box
@@ -280,6 +313,41 @@ fn draw_glyph(font: &FontRef<'static>, id: GlyphId, w: i32, h: i32, alpha: &mut 
             alpha[(py * w + px) as usize] = (cover.clamp(0.0, 1.0) * 255.0) as u8;
         }
     });
+}
+
+/// Runes are straight strokes only, so they are drawn here and never depend on a font.
+#[rustfmt::skip]
+const STROKES: &[(char, &[[f32; 4]])] = &[
+    ('ᚠ', &[[3., 4., 3., 16.], [3., 9., 7.5, 5.], [3., 13., 7.5, 9.]]),
+    ('ᚢ', &[[3., 16., 3., 4.], [3., 4., 7.5, 8.], [7.5, 8., 7.5, 16.]]),
+    ('ᚦ', &[[3., 4., 3., 16.], [3., 7., 7.5, 10.], [7.5, 10., 3., 13.]]),
+    ('ᚨ', &[[3., 4., 3., 16.], [3., 4., 7.5, 8.], [3., 8., 7.5, 12.]]),
+    ('ᚱ', &[[3., 4., 3., 16.], [3., 4., 7.5, 7.], [7.5, 7., 3., 10.], [3., 10., 7.5, 16.]]),
+    ('ᚲ', &[[7., 5., 3., 10.], [3., 10., 7., 15.]]),
+    ('ᚷ', &[[2., 5., 8., 15.], [8., 5., 2., 15.]]),
+    ('ᚹ', &[[3., 4., 3., 16.], [3., 4., 7.5, 7.], [7.5, 7., 3., 10.]]),
+    ('ᚺ', &[[2.5, 4., 2.5, 16.], [7.5, 4., 7.5, 16.], [2.5, 8., 7.5, 12.]]),
+    ('ᚾ', &[[5., 4., 5., 16.], [2.5, 8., 7.5, 12.]]),
+    ('ᛇ', &[[5., 4., 5., 16.], [5., 4., 8., 7.], [5., 16., 2., 13.]]),
+    ('ᛉ', &[[5., 4., 5., 16.], [5., 10., 2., 5.], [5., 10., 8., 5.]]),
+    ('ᛊ', &[[7., 4., 3., 8.], [3., 8., 7., 12.], [7., 12., 3., 16.]]),
+    ('ᛏ', &[[5., 4., 5., 16.], [5., 4., 2., 8.], [5., 4., 8., 8.]]),
+    ('ᛒ', &[[3., 4., 3., 16.], [3., 4., 7.5, 7.], [7.5, 7., 3., 10.], [3., 10., 7.5, 13.], [7.5, 13., 3., 16.]]),
+    ('ᛟ', &[[5., 4., 8., 8.], [8., 8., 2., 16.], [5., 4., 2., 8.], [2., 8., 8., 16.]]),
+];
+
+pub fn runes() -> impl Iterator<Item = char> {
+    STROKES.iter().map(|(ch, _)| *ch)
+}
+
+fn draw_rune(ch: char, alpha: &mut [u8]) -> bool {
+    let Some((_, strokes)) = STROKES.iter().find(|(c, _)| *c == ch) else { return false };
+    for (i, a) in alpha.iter_mut().enumerate() {
+        let (x, y) = (i as i32 % CW, i as i32 / CW);
+        let cover = strokes.iter().map(|s| near((s[0], s[1]), (s[2], s[3]), 1.5, x, y)).fold(0.0, f32::max);
+        *a = (cover * 255.0) as u8;
+    }
+    true
 }
 
 fn hollow(w: i32, alpha: &mut [u8]) {
@@ -519,7 +587,7 @@ mod tests {
 
     #[test]
     fn fonts_draw_latin_vietnamese_chinese_and_icons() {
-        let mut fonts = Fonts::load().unwrap();
+        let mut fonts = Fonts::load("").unwrap();
         for ch in ['A', 'g', 'ệ', 'Đ', '雪', '風', '…', '\u{f011}'] {
             let mask = fonts.mask(ch, false);
             let ink = mask.alpha.iter().filter(|a| **a > 100).count();
@@ -527,13 +595,17 @@ mod tests {
             assert_eq!(mask.alpha.len() as i32, mask.cols * CW * CH);
         }
         assert_eq!(fonts.mask('雪', false).cols, 2);
+        for ch in ['\u{f0425}', 'ᚠ'] {
+            assert_eq!(fonts.icon(ch, 24).alpha.len(), 24 * 24);
+        }
+        assert!(runes().all(|r| fonts.mask(r, false).alpha.iter().filter(|a| **a > 100).count() > 10));
         // unknown characters show a box and don't panic
         assert!(fonts.mask('\u{e0fff}', false).alpha.len() >= (CW * CH) as usize);
     }
 
     #[test]
     fn panel_repaints_only_what_changed_and_matches_a_full_paint() {
-        let mut fonts = Fonts::load().unwrap();
+        let mut fonts = Fonts::load("").unwrap();
         let pixels = |p: &mut Panel| {
             let mut out = Vec::new();
             let _ = p.buffer.render().draw(|m| { out = m.to_vec(); Ok::<_, ()>(vec![]) });

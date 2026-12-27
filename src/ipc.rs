@@ -113,6 +113,7 @@ impl Rune {
             "state" => return Ok(self.describe()),
             "exec" => self.spawn(rest),
             "quit" => self.running = false,
+            "do" => self.run(crate::keys::action(rest)?),
             "screenshot" => {
                 let (size, pixels) = self.screenshot(true)?;
                 let mut out = format!("P6 {} {} 255\n", size.w, size.h).into_bytes();
@@ -152,16 +153,15 @@ impl Rune {
         let focus = self.wm.focused().unwrap_or(0);
         let _ = writeln!(out, "screen {} {}\nworkspace {}\nfocus {focus}", size.w, size.h, self.wm.ws + 1);
         let _ = writeln!(out, "pointer {:.1} {:.1}", at.x, at.y);
-        for (cols, part) in &self.ui.parts {
+        let rect = |r: crate::canvas::Px| format!("{} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
+        for (r, part) in &self.ui.parts {
             let name = format!("{part:?}").to_lowercase().replace(['(', ')'], "");
-            let _ = writeln!(out, "bar-{name} {} {}", cols.start, cols.end);
+            let _ = writeln!(out, "bar-{name} {}", rect(*r));
         }
         if let Some(menu) = &self.ui.menu {
-            let r = menu.rect;
-            let _ = writeln!(out, "menu {:?} {} {} {} {}", menu.kind, r.x, r.y, r.w, r.h);
-            for y in 0..r.h {
-                let row = menu.panel.grid().row(y);
-                let _ = writeln!(out, "menu-row{y} {row}");
+            let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));
+            for (i, (x, y, text)) in menu.lines().into_iter().enumerate() {
+                let _ = writeln!(out, "menu-row{i} {x} {y} {text}");
             }
         }
         for window in &self.x11.loose {
@@ -172,10 +172,12 @@ impl Rune {
             let _ = writeln!(out, "x11 :{display}");
         }
         for note in &self.ui.notes {
-            let r = note.rect;
-            let rows: Vec<_> = (0..r.h).map(|y| note.panel.grid().row(y)).collect();
-            let _ = writeln!(out, "note{} {} {} {} {} {}", note.id(), r.x, r.y, r.w, r.h, rows.join("|"));
+            let buttons: Vec<_> = note.button_spots().map(|(x, y)| format!("{x},{y}")).collect();
+            let _ = writeln!(out, "note{} {} {} {}", note.id(), rect(note.rect), buttons.join(";"), note.says());
         }
+        // a frame still to come may be the first of an animation
+        let more = matches!(self.redraw, crate::render::Redraw::Queued | crate::render::Redraw::Waiting { again: true });
+        let _ = writeln!(out, "moving {}", self.moving || more);
         if self.lock.on {
             let _ = writeln!(out, "locked {}", self.lock.surface.is_some());
         }
@@ -193,8 +195,9 @@ impl Rune {
                 (w.minimized, "minimized"), (seen.contains(&w.id), "visible"),
             ].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
             let _ = writeln!(
-                out, "window {} ws={} rect={},{},{},{} drawn={},{} flags={} title={title}",
-                w.id, w.ws + 1, r.x, r.y, r.w, r.h, drawn.w, drawn.h, flags.join(","),
+                out, "window {} ws={} rect={},{},{},{} area={} content={} drawn={},{} flags={} title={title}",
+                w.id, w.ws + 1, r.x, r.y, r.w, r.h, rect(w.area(size)).replace(' ', ","), rect(w.content(size)).replace(' ', ","),
+                drawn.w, drawn.h, flags.join(","),
             );
         }
         out

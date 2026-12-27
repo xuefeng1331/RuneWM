@@ -35,7 +35,7 @@ use tracing::{info, warn};
 use crate::{
     handlers::KeyFocus,
     input::Edges,
-    shell::{Waiting, cells},
+    shell::Waiting,
     state::Rune,
 };
 
@@ -180,10 +180,9 @@ impl XwmHandler for Rune {
         // windows don't choose their place here, and only floating ones their size
         let area = self.usable();
         let dragged = self.drag.as_ref().is_some_and(|d| d.id() == id);
-        let win = self.wm.get_mut(id).unwrap();
+        let win = self.wm.wins.iter_mut().find(|w| w.id == id).unwrap();
         if win.floating && !win.maximized && !win.fullscreen && !dragged && asked.size != window.geometry().size {
-            let (w, h) = cells(asked.size);
-            win.float_rect = Some(crate::layout::Rect::new(win.rect.x, win.rect.y, w, h).clamp_to(area));
+            win.fit(&self.config.look, asked.size, (win.rect.x, win.rect.y), area);
             win.drawn = asked.size;
             self.arrange();
         }

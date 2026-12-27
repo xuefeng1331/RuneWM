@@ -9,19 +9,8 @@ def by(wins):
     return {w.title: w for w in wins}
 
 
-def bar(n, part):
-    n.state()
-    a, b = map(int, n.raw[f"bar-{part}"])
-    return (a + b) * 5, 10
-
-
 def rows(n):
-    """the open menu's text, once it has been drawn"""
-    def drawn():
-        rows = [l.split(" ", 1)[1] for l in n.msg("state").splitlines() if l.startswith("menu-row")]
-        return (rows,) if not rows or any(rows) else None
-    time.sleep(.03)
-    return n.until(drawn, "the menu to be drawn", 2)[0]
+    return [text for _, _, text in n.menu()]
 
 
 def entry(n, name, text):
@@ -53,9 +42,9 @@ def test_launcher(n):
     n.keys("shift", "z")
     for _ in range(20):
         n.keys("x")
-    assert "Zxxx" in rows(n)[1]
+    assert "Zxxx" in rows(n)[0]
     n.msg("key", KEYS["backspace"], 1)
-    n.until(lambda: "> █" in rows(n)[1], "the held key to erase everything")
+    n.until(lambda: rows(n)[0].strip() == ">", "the held key to erase everything")
     n.msg("key", KEYS["backspace"], 0)
     n.keys("esc")
     assert not rows(n)
@@ -74,17 +63,15 @@ def test_launcher_with_the_mouse(n):
     for i in range(30):
         entry(n, f"e{i}", f"Name=Entry {i:02}\nExec=sh -c \"echo {i} > {n.dir}/ran\"\n")
     n.app("a")
-    n.click(*bar(n, "apps"))
+    n.click(*n.bar("apps"))
     n.until(lambda: rows(n), "the menu")
     n.keys("e", "n", "t", "r", "y")
-    x, y, w, h = map(int, n.raw["menu"][1:]) if n.state() and "menu" in n.raw else (0,) * 4
     for _ in range(16):
         n.msg("axis", 1)
-    line = next(i for i, r in enumerate(rows(n)) if "Entry 12" in r)
-    n.click((x + 5) * 10, (y + line) * 20 + 10)
+    n.click(*next((x, y) for x, y, text in n.menu() if "Entry 12" in text))
     n.until(lambda: (n.dir / "ran").exists() and (n.dir / "ran").read_text() == "12\n", "Entry 12 to run")
     # a click outside only closes it
-    n.click(*bar(n, "apps"))
+    n.click(*n.bar("apps"))
     n.until(lambda: rows(n), "the menu")
     n.click(200, 800)
     assert not rows(n)
@@ -105,7 +92,7 @@ def test_switcher(n):
     n.settle()
     assert n.focus == w["c"].id
     alt(1), n.keys("tab"), n.keys("tab")
-    assert len(rows(n)) == 5
+    assert len(rows(n)) == 4
     alt(0)
     n.settle()
     assert n.focus == w["a"].id and not rows(n)
@@ -139,17 +126,17 @@ def test_power_menu(n):
     n.keys("ctrl", "alt", "delete")
     assert "Lock" in rows(n)[1]
     n.keys("x")  # typing does not search here
-    assert len(rows(n)) == 7
+    assert len(rows(n)) == 6
     n.keys("up"), n.keys("enter")
     n.until(lambda: "systemctl poweroff" in stubs(n), "power off")
-    n.click(*bar(n, "power"))
+    n.click(*n.bar("power"))
     n.keys("down"), n.keys("enter")
     n.until(lambda: "systemctl suspend" in stubs(n), "suspend")
-    n.click(*bar(n, "power"))
+    n.click(*n.bar("power"))
     n.keys("up"), n.keys("up"), n.keys("enter")
     n.until(lambda: "systemctl reboot" in stubs(n), "restart")
     n.kids.remove(n.wm)
-    n.click(*bar(n, "power"))
+    n.click(*n.bar("power"))
     n.keys("down"), n.keys("down"), n.msg("key", KEYS["enter"], 1)
     assert n.wm.wait(5) == 0
     assert not list((n.dir / "run").glob("runewm-*.sock"))
@@ -160,7 +147,7 @@ def test_volume(n):
     (n.dir / "bin/wpctl").write_text(
         f'#!/bin/sh\necho "wpctl $*" >> {n.dir}/stubs\n[ "$1" = get-volume ] && echo "Volume: 0.42 [MUTED]"\nexit 0\n')
     n.until(lambda: n.state() or "bar-volume" in n.raw, "the volume", 5)
-    n.click(*bar(n, "volume"))
+    n.click(*n.bar("volume"))
     n.until(lambda: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" in stubs(n), "mute")
     n.msg("axis", -1)
     n.until(lambda: "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" in stubs(n), "louder")

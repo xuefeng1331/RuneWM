@@ -1,127 +1,74 @@
-//! What the WM itself draws: window frames, the bar, the wallpaper.
+//! The bar, and everything else the WM shows by itself.
 
-use std::ops::Range;
+use std::time::Duration;
 
-use smithay::utils::{Logical, Point};
+use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 
 use crate::{
-    art::landscape,
-    layout::Rect,
+    canvas::{Canvas, Picture, Px, px},
+    config::{Bar, BarStyle, Look, Module},
     menu::Menu,
-    notes::Note,
-    shell::{WORKSPACES, Win, Wm},
+    motion::{Run, Shot, ease, lerp},
+    notes::{Note, Leaving},
+    shell::{WORKSPACES, Wm},
+    snow::Snow,
     stats::{Stats, clock},
-    text::{CH, CW, Fonts, Grid, Panel, Style, fit, text_cols},
+    text::{CH, CW, Fonts, Grid, Panel, Rgb, fit, text_cols},
+    theme::{ink, mix},
 };
 
-pub mod theme {
-    use crate::text::Rgb;
-    pub const BG: Rgb = 0x0b0e14;
-    pub const BAR: Rgb = 0x111722;
-    pub const TEXT: Rgb = 0xc8d3e0;
-    pub const DIM: Rgb = 0x5a6780;
-    pub const ICE: Rgb = 0x9fd8ff;
-    pub const WARM: Rgb = 0xffb38a;
-}
-use theme::*;
-
-const BUTTONS: &str = "[_][+][x]";
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Part {
-    Title,
-    Minimize,
-    Maximize,
-    Close,
-    /// left, right, bottom
-    Edge { left: bool, right: bool, bottom: bool },
-}
-
-/// Which part of a window's frame a cell is, if any.
-pub fn frame_part(r: Rect, x: i32, y: i32) -> Option<Part> {
-    if !r.contains(x, y) || r.inner().contains(x, y) {
-        return None;
-    }
-    let (from_right, top) = (r.x + r.w - 1 - x, y == r.y);
-    Some(match from_right {
-        // ...[_][+][x]╗
-        1..=3 if top => Part::Close,
-        4..=6 if top => Part::Maximize,
-        7..=9 if top => Part::Minimize,
-        _ if top => Part::Title,
-        _ => {
-            let bottom = y == r.y + r.h - 1;
-            // the corners take a few cells so they can be hit
-            let (left, right) = if bottom { (x < r.x + 3, from_right < 3) } else { (x == r.x, from_right == 0) };
-            Part::Edge { left, right, bottom }
-        }
-    })
-}
-
-/// Draws a frame's four sides.
-pub fn draw_frame(win: &mut Win, focused: bool, hot: Option<Part>, fonts: &mut Fonts) {
-    let title = win.title();
-    let r = win.rect;
-    let line = Style::new(if focused { ICE } else { DIM }, BG);
-    let row = |ends: [char; 2]| {
-        let mut g = Grid::new(r.w, 1, line);
-        g.fill(0, 0, r.w, 1, if focused { '═' } else { '─' }, line);
-        g.put(0, 0, ends[0], line);
-        g.put(r.w - 1, 0, ends[1], line);
-        g
-    };
-    let bottom_row = row(if focused { ['╚', '╝'] } else { ['└', '┘'] });
-    let mut top_row = row(if focused { ['╔', '╗'] } else { ['┌', '┐'] });
-    let button = |part| if hot == Some(part) { Style::new(BG, if part == Part::Close { WARM } else { ICE }) } else { line };
-    let at = r.w - 1 - text_cols(BUTTONS);
-    for (i, part) in [Part::Minimize, Part::Maximize, Part::Close].into_iter().enumerate() {
-        top_row.text(at + i as i32 * 3, 0, &BUTTONS[i * 3..i * 3 + 3], button(part));
-    }
-    let room = at - 2 - 4;
-    if room > 2 {
-        let title = fit(&title, room);
-        let x = top_row.text(2, 0, "[ ", line);
-        let x = top_row.text(x, 0, &title, if focused { Style::new(TEXT, BG).bold() } else { line });
-        top_row.text(x, 0, " ]", line);
-    }
-    let side = {
-        let mut g = Grid::new(1, r.h - 2, line);
-        g.fill(0, 0, 1, r.h - 2, if focused { '║' } else { '│' }, line);
-        g
-    };
-    let [top, bottom, left, right] = &mut win.frame;
-    top.update(top_row, fonts);
-    bottom.update(bottom_row, fonts);
-    left.update(side.clone(), fonts);
-    right.update(side, fonts);
-}
-
-pub fn frame_places(r: Rect) -> [(i32, i32); 4] {
-    [(r.x, r.y), (r.x, r.y + r.h - 1), (r.x, r.y + 1), (r.x + r.w - 1, r.y + 1)]
-}
-
 /// Things in the bar that do something.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum BarPart {
     Apps,
     Workspace(usize),
     Volume,
+    Settings,
     Power,
 }
 
+/// A new wallpaper on its way.
+pub struct Intro {
+    pub run: Run,
+    pub new: Option<Shot>,
+    pub old: Option<Shot>,
+}
+
+/// The look, the size in cells, whether it is a picture.
+type PaperKey = (u64, (i32, i32), bool);
+/// One end of the bar, or its middle.
+type Group = Vec<(Module, (Vec<Bit>, Option<BarPart>))>;
+
 pub struct Ui {
-    pub bar: Panel,
-    /// where each part of the bar was drawn
-    pub parts: Vec<(Range<i32>, BarPart)>,
+    pub bar: Picture,
+    /// where on screen each part of the bar was drawn
+    pub parts: Vec<(Px, BarPart)>,
+    /// the chip on the current workspace: where it came from, where it goes
+    chip: (f32, usize, Option<Run>),
     pub wallpaper: Panel,
+    /// a picture turned into letters, once it is ready
+    pub paper: Option<Grid>,
+    /// what the wallpaper was made for, and the step of a moving one
+    pub paper_key: Option<(PaperKey, u64)>,
+    pub intro: Option<Intro>,
+    /// told apart from other plain rectangles: what lies under a menu, and under a new wallpaper
+    pub shade: Id,
+    pub under: Id,
+    pub snow: Snow,
     pub menu: Option<Menu>,
+    pub menu_gone: Option<(Menu, Run)>,
     pub notes: Vec<Note>,
+    pub notes_gone: Vec<Leaving>,
     pub stats: Stats,
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Self { bar: Panel::new(), parts: Vec::new(), wallpaper: Panel::new(), menu: None, notes: Vec::new(), stats: Stats::default() }
+        Self {
+            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None,
+            paper_key: None, intro: None, shade: Id::new(), under: Id::new(),
+            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(),
+        }
     }
 }
 
@@ -129,106 +76,206 @@ pub fn cell_at(at: Point<f64, Logical>) -> (i32, i32) {
     ((at.x / CW as f64).floor() as i32, (at.y / CH as f64).floor() as i32)
 }
 
+/// The strip of the screen the bar has to itself.
+pub fn bar_strip(look: &Look, screen: (i32, i32)) -> Px {
+    let h = match (look.bar, look.bar_style) {
+        (Bar::Off, _) => 0,
+        (_, BarStyle::Slim) => CH,
+        _ => 2 * CH,
+    };
+    px(0, if look.bar == Bar::Bottom { screen.1 - h } else { 0 }, screen.0, h)
+}
+
+enum Bit {
+    Text(String, Rgb, bool),
+    Icon(char, Rgb),
+    Space(i32),
+    /// percent, the newest last
+    Graph(Vec<u8>),
+    Workspaces,
+}
+
+const ICON: i32 = 18;
+const SLOT: i32 = 26;
+const BARS: i32 = 5;
+
 impl Ui {
     /// Whether something of ours has the keyboard to itself.
     pub fn modal(&self) -> bool {
         self.menu.is_some()
     }
 
-    pub fn bar_part(&self, x: i32) -> Option<BarPart> {
-        self.parts.iter().find(|(cols, _)| cols.contains(&x)).map(|(_, part)| *part)
+    pub fn bar_part(&self, at: (i32, i32)) -> Option<BarPart> {
+        self.parts.iter().find(|(r, _)| r.contains(at)).map(|(_, part)| *part)
     }
 
-    pub fn draw(&mut self, wm: &Wm, (cols, rows): (i32, i32), hot: Option<BarPart>, fonts: &mut Fonts) {
-        let have = self.wallpaper.grid();
-        if (have.w, have.h) != (cols, rows) {
-            self.wallpaper.update(landscape(cols, rows), fonts);
-        }
-        self.draw_bar(wm, cols, hot, fonts);
-        if let Some(menu) = &mut self.menu {
-            menu.draw(fonts);
-        }
+    /// How many workspaces the bar shows: the first few, and all up to the last one in use.
+    fn slots(wm: &Wm, all: bool) -> usize {
+        if all { return WORKSPACES }
+        (0..WORKSPACES).rev().find(|ws| *ws == wm.ws || wm.occupied(*ws)).map_or(5, |ws| (ws + 1).max(5))
     }
 
-    fn draw_bar(&mut self, wm: &Wm, cols: i32, hot: Option<BarPart>, fonts: &mut Fonts) {
-        let (plain, dim) = (Style::new(TEXT, BAR), Style::new(DIM, BAR));
-        let mut g = Grid::new(cols, 1, plain);
+    fn bits(&self, module: Module, wm: &Wm, look: &Look, slots: usize) -> Option<(Vec<Bit>, Option<BarPart>)> {
+        use Bit::*;
+        let t = &look.theme;
+        Some(match module {
+            Module::Apps => (vec![Icon('❄', t.accent)], Some(BarPart::Apps)),
+            Module::Workspaces if slots > 0 => (vec![Workspaces], None),
+            Module::Workspaces => return None,
+            // cut to size later, when it is known how much room there is
+            Module::Title => (vec![Text(wm.focused().and_then(|id| wm.get(id))?.title(), t.text, false)], None),
+            Module::Clock => {
+                let format = std::ffi::CString::new(look.clock.as_str()).ok()?;
+                (vec![Text(clock(&format), t.text, true)], None)
+            }
+            Module::Cpu => {
+                let now = *self.stats.cpu.back()?;
+                (vec![Icon('\u{f0ee0}', t.accent), Space(8), Graph(self.stats.cpu.iter().copied().collect()), Space(8), Text(format!("{now:>2}%"), t.text, false)], None)
+            }
+            Module::Ram => (vec![Icon('\u{efc5}', t.accent), Space(8), Text(format!("{:.1}G", self.stats.ram_gib), t.text, false)], None),
+            Module::Volume => {
+                let (level, muted) = self.stats.volume?;
+                let icon = match level { _ if muted => '\u{f075f}', 0..34 => '\u{f057f}', 34..67 => '\u{f0580}', _ => '\u{f057e}' };
+                let text = if muted { "mute".into() } else { format!("{level:>2}%") };
+                (vec![Icon(icon, if muted { t.dim } else { t.accent }), Space(8), Text(text, if muted { t.dim } else { t.text }, false)], Some(BarPart::Volume))
+            }
+            Module::Settings => (vec![Icon('\u{f0493}', t.text)], Some(BarPart::Settings)),
+            Module::Power => (vec![Icon('\u{f0425}', t.text)], Some(BarPart::Power)),
+        })
+    }
+
+    /// Draws the bar and notes where everything is. Returns whether something in it is still moving.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bar(&mut self, wm: &Wm, look: &Look, screen: (i32, i32), hot: Option<BarPart>, dragging: bool, fonts: &mut Fonts, now: Duration) -> bool {
         self.parts.clear();
-        let mut part = |g: &mut Grid, x: i32, text: &str, style: Style, part: BarPart| {
-            let style = if hot == Some(part) { Style::new(BG, ICE) } else { style };
-            let end = g.text(x, 0, text, style);
-            self.parts.push((x..end, part));
-            end
+        let strip = bar_strip(look, screen);
+        if strip.size.h == 0 {
+            return false;
+        }
+        if self.chip.1 != wm.ws {
+            self.chip = (self.chip_at(now), wm.ws, Some(Run::new(now, 260, look)));
+        }
+        let chip = self.chip_at(now);
+        let moving = self.chip.2.is_some_and(|run| !run.over(now));
+
+        let slim = look.bar_style == BarStyle::Slim;
+        let (pad, apart, high) = if slim { (8, 0, CH) } else { (11, 6, 28) };
+        let margin = if look.bar_style == BarStyle::Pills { (look.gaps / 2).max(4) } else { 4 };
+        let slots = Self::slots(wm, dragging);
+        let width = |bit: &Bit| match bit {
+            Bit::Text(s, ..) => text_cols(s) * CW,
+            Bit::Icon(..) => ICON,
+            Bit::Space(n) => *n,
+            Bit::Graph(all) => all.len() as i32 * BARS,
+            Bit::Workspaces => slots as i32 * SLOT,
         };
-
-        let mut x = part(&mut g, 0, " ❄ ", Style::new(ICE, BAR), BarPart::Apps);
-        for ws in 0..WORKSPACES {
-            let style = if ws == wm.ws {
-                Style::new(BAR, ICE).bold()
-            } else if wm.occupied(ws) {
-                plain
-            } else {
-                dim
-            };
-            x = part(&mut g, x, &format!(" {} ", (ws + 1) % 10), style, BarPart::Workspace(ws));
-        }
-        let left = g.text(x, 0, " │ ", dim);
-
-        // from the right edge inwards
-        let mut end = cols - 3;
-        part(&mut g, end, " ⏻ ", plain, BarPart::Power);
-        let mut before = |g: &mut Grid, text: &str| {
-            end -= 3;
-            g.text(end, 0, " │ ", dim);
-            end -= text_cols(text);
-            end
+        let inside = |m: &Module| if *m == Module::Workspaces { if slim { 0 } else { 3 } } else { pad };
+        let mut groups: Vec<Group> = look.modules.iter()
+            .map(|group| group.iter().filter_map(|m| Some((*m, self.bits(*m, wm, look, slots)?))).collect())
+            .collect();
+        let whole = |group: &Group| -> i32 {
+            group.iter().map(|(m, (bits, _))| bits.iter().map(width).sum::<i32>() + 2 * inside(m) + apart).sum::<i32>() - apart
         };
-        let time = clock(c"%a %d %b  %H:%M");
-        let x = before(&mut g, &time);
-        g.text(x, 0, &time, plain.bold());
-        if let Some((level, muted)) = self.stats.volume {
-            let text = if muted { "vol mute".into() } else { format!("vol {level:>3}%") };
-            let x = before(&mut g, &text);
-            part(&mut g, x, &text, if muted { dim } else { plain }, BarPart::Volume);
-        }
-        let ram = format!("ram {:.1}G", self.stats.ram_gib);
-        let x = before(&mut g, &ram);
-        g.text(x, 0, &ram, plain);
-        if let Some(now) = self.stats.cpu.back() {
-            let graph: String = self.stats.cpu.iter().map(|p| char::from_u32('▁' as u32 + *p as u32 * 7 / 100).unwrap()).collect();
-            let text = format!("cpu {graph:>8} {now:>3}%");
-            let x = before(&mut g, &text);
-            let x = g.text(x, 0, "cpu ", plain);
-            let x = g.text(x, 0, &format!("{graph:>8}"), Style::new(ICE, BAR));
-            g.text(x, 0, &format!(" {now:>3}%"), plain);
-        }
-        let room = end - 3 - left;
-        if room > 4 && let Some(win) = wm.focused().and_then(|id| wm.get(id)) {
-            g.text(left, 0, &fit(&win.title(), room), plain);
-        }
-        self.bar.update(g, fonts);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frame_parts_match_what_is_drawn() {
-        let r = Rect::new(10, 5, 40, 10);
-        // the columns the buttons are drawn at
-        let at = r.x + r.w - 1 - 9;
-        for (i, want) in [Part::Minimize, Part::Maximize, Part::Close].into_iter().enumerate() {
-            for c in 0..3 {
-                assert_eq!(frame_part(r, at + i as i32 * 3 + c, 5), Some(want));
+        // the title gets what is left over
+        for i in 0..3 {
+            let Some(at) = groups[i].iter().position(|(m, _)| *m == Module::Title) else { continue };
+            let title = groups[i].remove(at);
+            let own = whole(&groups[i]).max(0);
+            let room = match i {
+                0 if groups[1].is_empty() => screen.0 - whole(&groups[2]).max(0) - own,
+                0 => (screen.0 - whole(&groups[1])) / 2 - own,
+                1 => screen.0 / 3 - own,
+                _ => screen.0 / 4 - own,
+            } - 2 * pad - 3 * apart - margin;
+            if let (_, (mut bits, part)) = title && room >= 4 * CW && let Bit::Text(text, ..) = &mut bits[0] {
+                *text = fit(text, (room / CW).min(60));
+                groups[i].insert(at, (Module::Title, (bits, part)));
             }
         }
-        assert_eq!(frame_part(r, 12, 5), Some(Part::Title));
-        assert_eq!(frame_part(r, 11, 6), None);
-        assert_eq!(frame_part(r, 9, 6), None);
-        assert_eq!(frame_part(r, 10, 8), Some(Part::Edge { left: true, right: false, bottom: false }));
-        assert_eq!(frame_part(r, 49, 14), Some(Part::Edge { left: false, right: true, bottom: true }));
-        assert_eq!(frame_part(r, 30, 14), Some(Part::Edge { left: false, right: false, bottom: true }));
+        let starts = [margin, (screen.0 - whole(&groups[1])) / 2, screen.0 - margin - whole(&groups[2])];
+        let top = (strip.size.h - high) / 2;
+        let mut spots = Vec::new();
+        for (group, start) in groups.iter().zip(starts) {
+            let mut x = start;
+            for (module, (bits, part)) in group {
+                let w = bits.iter().map(width).sum::<i32>() + 2 * inside(module);
+                let spot = px(x, top, w, high);
+                spots.push(spot);
+                if let Some(part) = part {
+                    self.parts.push((spot, *part));
+                }
+                if *module == Module::Workspaces {
+                    let from = x + inside(module);
+                    self.parts.extend((0..slots).map(|ws| (px(from + ws as i32 * SLOT, top, SLOT, high), BarPart::Workspace(ws))));
+                }
+                x += w + apart;
+            }
+        }
+        for (r, _) in &mut self.parts {
+            r.loc.y += strip.loc.y;
+        }
+
+        let t = look.theme;
+        let used: Vec<bool> = (0..slots).map(|ws| wm.occupied(ws)).collect();
+        let shown: Vec<String> = groups.iter().flatten().flat_map(|(_, (bits, _))| bits).map(|bit| match bit {
+            Bit::Text(s, c, _) => format!("{s}{c}"),
+            Bit::Icon(ch, c) => format!("{ch}{c}"),
+            Bit::Graph(all) => format!("{all:?}"),
+            _ => String::new(),
+        }).collect();
+        let what = (look.stamp, strip.size.w, &shown, wm.ws, (chip * SLOT as f32) as i32, used.as_slice(), hot);
+        self.bar.show(what, || {
+            let mut c = Canvas::new(strip.size.w, strip.size.h);
+            if look.bar_style != BarStyle::Pills {
+                c.rect(px(0, 0, strip.size.w, strip.size.h), t.surface);
+            }
+            let radius = if slim { 4 } else { 8 };
+            for ((module, (bits, part)), spot) in groups.iter().flatten().zip(&spots) {
+                let lit = part.is_some() && *part == hot;
+                if lit || look.bar_style == BarStyle::Pills {
+                    c.round(*spot, radius, if lit { t.raised } else { t.surface });
+                }
+                let (mut x, y) = (spot.loc.x + inside(module), strip.size.h / 2 - CH / 2);
+                for bit in bits {
+                    match bit {
+                        Bit::Text(s, colour, bold) => { c.text(fonts, x, y, s, *colour, *bold); }
+                        Bit::Icon(ch, colour) => c.icon(fonts, *ch, (x + ICON / 2, strip.size.h / 2), ICON - 2, *colour),
+                        Bit::Space(_) => {}
+                        Bit::Graph(all) => for (i, percent) in all.iter().enumerate() {
+                            let tall = 2 + *percent as i32 * 12 / 100;
+                            c.rect(px(x + i as i32 * BARS, y + 17 - tall, BARS - 1, tall), mix(t.accent2, t.accent, *percent as f32 / 60.0));
+                        },
+                        Bit::Workspaces => {
+                            let inset = if slim { 0 } else { 3 };
+                            for ws in 0..slots {
+                                if hot == Some(BarPart::Workspace(ws)) {
+                                    c.round(px(x + ws as i32 * SLOT, top + inset, SLOT, high - 2 * inset), 6, t.raised);
+                                }
+                            }
+                            c.round(px(x + (chip * SLOT as f32).round() as i32, top + inset, SLOT, high - 2 * inset), 6, t.accent);
+                            for (ws, used) in used.iter().enumerate() {
+                                let (left, number) = (x + ws as i32 * SLOT, ((ws + 1) % 10).to_string());
+                                let at = left + (SLOT - CW) / 2;
+                                if ws == wm.ws {
+                                    c.text(fonts, at, y, &number, ink(t.accent), true);
+                                } else if *used {
+                                    c.text(fonts, at, y, &number, t.text, false);
+                                } else {
+                                    c.round(px(left + SLOT / 2 - 2, strip.size.h / 2 - 2, 4, 4), 2, t.dim);
+                                }
+                            }
+                        }
+                    }
+                    x += width(bit);
+                }
+            }
+            c
+        });
+        moving
+    }
+
+    fn chip_at(&self, now: Duration) -> f32 {
+        let (from, to, run) = self.chip;
+        lerp(from as f64, to as f64, run.map_or(1.0, |run| ease(run.at(now)))) as f32
     }
 }

@@ -36,7 +36,7 @@ impl SessionLockHandler for Rune {
         self.lock.surface = None;
         self.lock.owner = Some(confirmation.ext_session_lock().clone());
         self.lock.waiting = Some(confirmation);
-        self.ui.menu = None;
+        (self.ui.menu, self.ui.menu_gone) = (None, None);
         self.end_drag();
         if self.output.is_none() {
             self.confirm_lock();

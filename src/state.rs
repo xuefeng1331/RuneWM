@@ -60,8 +60,8 @@ use tracing::{error, info, warn};
 
 use crate::{
     xwayland::X11,
-    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock, render::Redraw, screencopy, shell::Wm, stats::Poke,
-    text::Fonts, ui::Ui,
+    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock,
+    motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
 };
 
 #[derive(Debug, Default)]
@@ -105,6 +105,9 @@ pub struct Rune {
     pub socket: String,
     pub clock: Clock<Monotonic>,
     pub config: Config,
+    /// what is wrong with the settings file
+    pub config_wrong: Vec<String>,
+    pub reload_soon: bool,
 
     pub backend: Backend,
     pub redraw: Redraw,
@@ -122,6 +125,11 @@ pub struct Rune {
     pub wm: Wm,
     pub ui: Ui,
     pub fonts: Fonts,
+    /// made once there is something to draw with
+    pub fx: Option<Fx>,
+    pub ghosts: Vec<Ghost>,
+    /// something moved in the last frame, so another one has to follow
+    pub moving: bool,
 
     pub cursor: Cursor,
     pub cursor_status: CursorImageStatus,
@@ -132,8 +140,8 @@ pub struct Rune {
     pub drag: Option<Drag>,
     /// what the pointer was last seen on
     pub hover: Hit,
-    /// the next picture of an animated cursor is on its way
-    pub cursor_timer: bool,
+    /// the next picture of an animated cursor is on its way, or the next bit of snow
+    pub timers: [bool; 2],
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
@@ -175,8 +183,8 @@ impl Rune {
         // an app that hangs for a while mustn't be thrown out because the mouse moved over it: its messages wait here
         dh.set_default_max_buffer_size(8 << 20);
         let clock = Clock::new();
-        let config = Config::load();
-        let fonts = Fonts::load()?;
+        let (config, config_wrong) = Config::first();
+        let fonts = Fonts::load(&config.look.font)?;
 
         let listener = ListeningSocketSource::new_auto()?;
         let socket = listener.socket_name().to_string_lossy().into_owned();
@@ -255,6 +263,8 @@ impl Rune {
             socket,
             clock,
             config,
+            config_wrong,
+            reload_soon: false,
             backend,
             redraw: Redraw::Idle,
             output: None,
@@ -268,13 +278,16 @@ impl Rune {
             wm: Wm::default(),
             ui: Ui::default(),
             fonts,
+            fx: None,
+            ghosts: Vec::new(),
+            moving: false,
             cursor_status: CursorImageStatus::default_named(),
             dnd_icon: None,
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
             drag: None,
             hover: Hit::Nothing,
-            cursor_timer: false,
+            timers: [false; 2],
             repeat: None,
             poke_stats: None,
             lock: Lock::default(),
@@ -289,6 +302,58 @@ impl Rune {
 
     pub fn time(&self) -> Duration {
         self.clock.now().into()
+    }
+
+    /// Reads the settings again and changes whatever is different.
+    pub fn reload(&mut self) {
+        let Some((mut config, wrong)) = Config::again() else { return };
+        config.look.stamp = self.config.look.stamp;
+        if wrong != self.config_wrong {
+            self.config_wrong = wrong;
+            self.show_wrong();
+        }
+        if config == self.config {
+            return;
+        }
+        info!("new settings");
+        let old = std::mem::replace(&mut self.config, config);
+        let new = &mut self.config;
+        if new.look != old.look {
+            new.look.stamp += 1;
+        }
+        if new.look.font != old.look.font {
+            match Fonts::load(&new.look.font) {
+                // the letters of the moving pictures come from there too
+                Ok(fonts) => (self.fonts, self.fx) = (fonts, None),
+                Err(err) => warn!("font: {err}"),
+            }
+        }
+        if (&new.cursor, new.cursor_size) != (&old.cursor, old.cursor_size) {
+            self.cursor = Cursor::load(&new.cursor, new.cursor_size);
+            self.dress_x11();
+        }
+        if self.config.keyboard != old.keyboard {
+            let (keyboard, layout) = (self.keyboard.clone(), self.config.keyboard.clone());
+            if let Err(err) = keyboard.set_xkb_config(self, XkbConfig { layout: &layout, ..Default::default() }) {
+                self.say("Settings", &format!("keyboard = {layout} doesn't work: {err}"));
+            }
+        }
+        if let Some(menu) = &mut self.ui.menu {
+            menu.refresh(&self.config);
+        }
+        self.load_paper();
+        self.refit();
+        self.arrange();
+        self.pointer_moved();
+        self.queue_redraw();
+    }
+
+    pub fn show_wrong(&mut self) {
+        if !self.config_wrong.is_empty() {
+            let text = self.config_wrong.join("\n");
+            warn!("settings: {text}");
+            self.say("Something in the settings is wrong", &text);
+        }
     }
 
     pub fn output_size(&self) -> Size<i32, Logical> {

@@ -1,21 +1,27 @@
 mod apps;
 mod art;
 mod backend;
+mod canvas;
 mod config;
 mod cursor;
+mod frame;
 mod handlers;
 mod input;
 mod ipc;
+mod keys;
 mod layout;
 mod lock;
 mod menu;
+mod motion;
 mod notes;
 mod render;
 mod screencopy;
 mod shell;
+mod snow;
 mod state;
 mod stats;
 mod text;
+mod theme;
 mod ui;
 mod xwayland;
 
@@ -162,6 +168,11 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
     state.offer_formats();
     state.poke_stats = Some(stats::start(&handle));
     state.start_xwayland();
+    state.load_paper();
+    state.show_wrong();
+    if let Err(err) = config::Config::watch(&handle) {
+        tracing::warn!("changes to the settings need a restart: {err}");
+    }
     if announced {
         announce(&state, true);
     }

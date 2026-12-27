@@ -139,7 +139,14 @@ def test_no_leaks(n):
     assert now < was + 12 and has <= had + 4, (was, now, had, has)
 
 
-def monkey(n, seed):
+def test_no_leaks_in_motion(n):
+    test_no_leaks(n)
+
+
+test_no_leaks_in_motion.nest = dict(config="start =\nspeed = 3\n")
+
+
+def monkey(n, seed, looks=False):
     rng = random.Random(seed)
     n.expected += ["Broken pipe"]
     chords = [("super", k) for k in "f c j m d tab up down left right 1 2 3 4 space".split()]
@@ -148,6 +155,13 @@ def monkey(n, seed):
     flags = [[], [], ["--dialog"], ["--fullscreen"], ["--maximized"], ["--menu", "40,40"], ["--fixed", "300x200"], ["--grow", "700x500"], ["--blink", ".3"], ["--entry"]]
     spot = lambda: (rng.randrange(1800), rng.choice([rng.randrange(1080), rng.randrange(60)]))
     kids, end, step = [], time.time() + 35, 0
+    config = n.dir / "home/.config/runewm/config"
+    if looks:
+        chords += [("super", "comma")] * 3 + [("right",), ("left",), ("down",), ("super", "d"), ("super", "u")] * 2
+    pick = {"theme": "yuki mocha nord tokyo gruvbox rose sakura matrix amber paper", "frame": "round square double retro", "gaps": "0 8 24 40",
+            "border": "1 2 4", "bar": "top bottom off", "bar_style": "pills solid slim", "open": "runes pop slide fade off", "close": "runes pop slide fade off",
+            "switch": "slide runes fade off", "wallpaper": "mountains stars runes plain /no/such", "title": "left center off", "buttons": "icons dots off",
+            "animations": "on on on off", "speed": ".3 1 4"}
     if seed % 2:
         n.use_x11()
     while time.time() < end:
@@ -164,6 +178,8 @@ def monkey(n, seed):
             kid.send_signal(signal.SIGSTOP)
             n.keys(*rng.choice(chords))
             kid.send_signal(signal.SIGCONT)
+        elif looks and what < .25:
+            config.write_text("start =\n" + "".join(f"{k} = {rng.choice(v.split())}\n" for k, v in pick.items() if rng.random() < .5))
         elif what < .55:
             n.keys(*rng.choice(chords))
         elif what < .75:
@@ -182,7 +198,11 @@ def monkey(n, seed):
             quick(n)
     # leave whatever menu is open; then everything has to add up again
     n.keys("esc"), n.keys("esc")
+    if looks:
+        config.write_text("start =\n")
     time.sleep(1)
+    if looks:
+        n.still()
     for ws in "4 3 2 1".split():
         n.keys("super", ws)
         n.settle()
@@ -202,6 +222,17 @@ def test_monkey_2(n):
 
 def test_monkey_3(n):
     monkey(n, SEED + 3)
+
+
+def test_monkey_4(n):
+    monkey(n, SEED + 4, looks=True)
+
+
+def test_monkey_5(n):
+    monkey(n, SEED + 5, looks=True)
+
+
+test_monkey_4.nest = test_monkey_5.nest = dict(config="start =\n")
 
 
 def test_tile_behind_fullscreen(n):

@@ -1,0 +1,223 @@
+//! Pictures of letters and simple shapes, placed to the pixel. The bar, frames, menus and cards are made of these.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use smithay::{
+    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
+    utils::{Logical, Rectangle, Transform},
+};
+
+use crate::text::{CW, Fonts, Rgb, char_cols};
+
+/// Pixels on screen, or inside a picture.
+pub type Px = Rectangle<i32, Logical>;
+
+pub fn px(x: i32, y: i32, w: i32, h: i32) -> Px {
+    Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into())
+}
+
+pub struct Canvas {
+    pub w: i32,
+    pub h: i32,
+    /// blue, green, red, alpha, the colours already multiplied by the alpha
+    data: Vec<u8>,
+}
+
+/// How much of the pixel at (x, y) lies inside a rectangle with round corners.
+fn cover(r: Px, radius: f32, x: i32, y: i32) -> f32 {
+    let half = (r.size.w as f32 / 2.0, r.size.h as f32 / 2.0);
+    let radius = radius.min(half.0).min(half.1);
+    let qx = (x as f32 + 0.5 - r.loc.x as f32 - half.0).abs() - half.0 + radius;
+    let qy = (y as f32 + 0.5 - r.loc.y as f32 - half.1).abs() - half.1 + radius;
+    let far = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
+    (0.5 - far).clamp(0.0, 1.0)
+}
+
+impl Canvas {
+    pub fn new(w: i32, h: i32) -> Self {
+        let (w, h) = (w.max(1), h.max(1));
+        Self { w, h, data: vec![0; (w * h * 4) as usize] }
+    }
+
+    /// The same with more, empty, rows below.
+    pub fn grown(mut self, h: i32) -> Self {
+        if h > self.h {
+            self.h = h;
+            self.data.resize((self.w * h * 4) as usize, 0);
+        }
+        self
+    }
+
+    fn dot(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
+        if a <= 0.0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let a = (a.min(1.0) * 255.0 + 0.5) as u32;
+        let at = ((y * self.w + x) * 4) as usize;
+        for (i, part) in [c & 255, (c >> 8) & 255, (c >> 16) & 255, 255].into_iter().enumerate() {
+            let old = self.data[at + i] as u32;
+            self.data[at + i] = ((part * a + old * (255 - a) + 127) / 255) as u8;
+        }
+    }
+
+    pub fn rect(&mut self, r: Px, c: Rgb) {
+        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h) {
+            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.w) {
+                self.dot(x, y, c, 1.0);
+            }
+        }
+    }
+
+    /// A filled rectangle with round corners.
+    pub fn round(&mut self, r: Px, radius: i32, c: Rgb) {
+        let flat = px(r.loc.x, r.loc.y + radius, r.size.w, r.size.h - 2 * radius);
+        self.rect(flat, c);
+        let solid = flat.loc.y..flat.loc.y + flat.size.h;
+        for y in (r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h)).filter(|y| !solid.contains(y)) {
+            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.w) {
+                self.dot(x, y, c, cover(r, radius as f32, x, y));
+            }
+        }
+    }
+
+    /// Just the edge of one, `width` pixels thick. It may be bigger than the picture, which then shows a part of it.
+    pub fn ring(&mut self, r: Px, radius: i32, width: i32, colour: impl Fn(i32, i32) -> Rgb) {
+        let inner = px(r.loc.x + width, r.loc.y + width, r.size.w - 2 * width, r.size.h - 2 * width);
+        let (hole, corner) = ((radius - width).max(0), radius.max(width));
+        let (left, right) = (r.loc.x + corner, r.loc.x + r.size.w - corner);
+        let (top, bottom) = (r.loc.y + corner, r.loc.y + r.size.h - corner);
+        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h) {
+            let mut x = r.loc.x.max(0);
+            while x < (r.loc.x + r.size.w).min(self.w) {
+                // nothing to see in the middle
+                if (top..bottom).contains(&y) && (left..right).contains(&x) {
+                    x = right;
+                    continue;
+                }
+                let a = cover(r, radius as f32, x, y) - if inner.size.w > 0 && inner.size.h > 0 { cover(inner, hole as f32, x, y) } else { 0.0 };
+                if a > 0.0 {
+                    self.dot(x, y, colour(x, y), a);
+                }
+                x += 1;
+            }
+        }
+    }
+
+    /// A straight line with round ends.
+    pub fn stroke(&mut self, a: (f32, f32), b: (f32, f32), width: f32, c: Rgb) {
+        let (from_x, to_x) = (a.0.min(b.0) - width, a.0.max(b.0) + width);
+        let (from_y, to_y) = (a.1.min(b.1) - width, a.1.max(b.1) + width);
+        for y in from_y as i32..=to_y as i32 {
+            for x in from_x as i32..=to_x as i32 {
+                self.dot(x, y, c, near(a, b, width, x, y));
+            }
+        }
+    }
+
+    /// Writes one line of text into a row `CH` pixels high and returns where it ends.
+    pub fn text(&mut self, fonts: &mut Fonts, mut x: i32, y: i32, s: &str, c: Rgb, bold: bool) -> i32 {
+        for ch in s.chars() {
+            let cols = char_cols(ch);
+            if cols > 0 {
+                let mask = fonts.mask(ch, bold);
+                self.stamp(&mask.alpha, mask.cols * CW, x, y, c);
+            }
+            x += cols * CW;
+        }
+        x
+    }
+
+    /// A single character as big as you like, its middle at (x, y).
+    pub fn icon(&mut self, fonts: &mut Fonts, ch: char, (x, y): (i32, i32), size: i32, c: Rgb) {
+        let mask = fonts.icon(ch, size);
+        self.stamp(&mask.alpha, size, x - size / 2, y - size / 2, c);
+    }
+
+    fn stamp(&mut self, alpha: &[u8], w: i32, x: i32, y: i32, c: Rgb) {
+        for (i, a) in alpha.iter().enumerate().filter(|(_, a)| **a > 0) {
+            self.dot(x + i as i32 % w, y + i as i32 / w, c, *a as f32 / 255.0);
+        }
+    }
+}
+
+/// How much of a pixel lies on the line from `a` to `b`.
+pub fn near(a: (f32, f32), b: (f32, f32), width: f32, x: i32, y: i32) -> f32 {
+    let (px, py) = (x as f32 + 0.5 - a.0, y as f32 + 0.5 - a.1);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let along = ((px * dx + py * dy) / (dx * dx + dy * dy).max(0.001)).clamp(0.0, 1.0);
+    (width / 2.0 + 0.5 - (px - dx * along).hypot(py - dy * along)).clamp(0.0, 1.0)
+}
+
+/// A canvas that is on screen. Painted again only when what it shows is something else.
+pub struct Picture {
+    key: Option<u64>,
+    size: (i32, i32),
+    pub buffer: MemoryRenderBuffer,
+}
+
+impl Default for Picture {
+    fn default() -> Self {
+        Self { key: None, size: (0, 0), buffer: MemoryRenderBuffer::new(Fourcc::Argb8888, (1, 1), 1, Transform::Normal, None) }
+    }
+}
+
+impl Picture {
+    pub fn size(&self) -> (i32, i32) {
+        self.size
+    }
+
+    pub fn show(&mut self, what: impl Hash, paint: impl FnOnce() -> Canvas) {
+        let mut hasher = DefaultHasher::new();
+        what.hash(&mut hasher);
+        let key = Some(hasher.finish());
+        if key == self.key {
+            return;
+        }
+        let canvas = paint();
+        let size = (canvas.w, canvas.h);
+        if size != self.size {
+            self.buffer = MemoryRenderBuffer::from_slice(&canvas.data, Fourcc::Argb8888, size, 1, Transform::Normal, None);
+        } else {
+            let _ = self.buffer.render().draw(|mem| {
+                mem.copy_from_slice(&canvas.data);
+                Ok::<_, std::convert::Infallible>(vec![Rectangle::from_size(size.into())])
+            });
+        }
+        (self.key, self.size) = (key, size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alpha(c: &Canvas, x: i32, y: i32) -> u8 {
+        c.data[((y * c.w + x) * 4 + 3) as usize]
+    }
+
+    #[test]
+    fn shapes() {
+        let mut c = Canvas::new(40, 30);
+        c.round(px(0, 0, 40, 30), 8, 0xffffff);
+        assert_eq!((alpha(&c, 0, 0), alpha(&c, 39, 29), alpha(&c, 20, 0), alpha(&c, 0, 15)), (0, 0, 255, 255));
+        let mut c = Canvas::new(40, 30);
+        c.ring(px(0, 0, 40, 30), 8, 2, |_, _| 0xffffff);
+        assert_eq!((alpha(&c, 20, 1), alpha(&c, 20, 2), alpha(&c, 1, 15), alpha(&c, 2, 15), alpha(&c, 38, 15)), (255, 0, 255, 0, 255));
+        // far outside, upside down and empty are all fine
+        c.rect(px(-50, -50, 500, 60), 1);
+        c.ring(px(5, 5, 1, 1), 9, 4, |_, _| 0);
+        c.ring(px(-10, -500, 700, 505), 8, 2, |_, _| 0);
+        c.round(px(5, 5, 3, 3), 9, 0);
+        c.stroke((-9.0, -9.0), (99.0, 99.0), 2.0, 0);
+        Canvas::new(-4, 0).rect(px(0, 0, 5, 5), 0);
+    }
+
+    /// See-through corners must not leave a dark or bright edge.
+    #[test]
+    fn colours_never_outshine_their_alpha() {
+        let mut c = Canvas::new(30, 30);
+        c.round(px(1, 1, 28, 28), 9, 0xffffff);
+        c.ring(px(1, 1, 28, 28), 9, 2, |x, _| if x > 9 { 0xff8800 } else { 0x0088ff });
+        assert!(c.data.as_chunks::<4>().0.iter().all(|p| p[..3].iter().all(|part| *part <= p[3])));
+    }
+}

@@ -22,8 +22,9 @@ def notes(n):
     out = {}
     for l in n.msg("state").splitlines():
         if l.startswith("note"):
-            f = l.split(" ", 5)
-            out[int(f[0][4:])] = (*map(int, f[1:5]), f[5])
+            f = l.split(" ", 6)
+            buttons = [tuple(map(int, b.split(","))) for b in f[5].split(";") if b]
+            out[int(f[0][4:])] = (*map(int, f[1:5]), f[6], buttons)
     # one that isn't drawn yet has no size
     return out if all(o[3] for o in out.values()) else time.sleep(.02) or notes(n)
 
@@ -174,13 +175,12 @@ def test_notifications(n):
     assert "Mail" in notes(n)[one][4] and "Two new letters" in notes(n)[one][4], notes(n)
     two = notify(n, "Chat", "Call", "", actions="['default','Open','yes','Answer','no','Hang up']", hints="{'urgency': <byte 2>}")
     n.settle()
-    x, y, w, h, text = notes(n)[two]
-    assert y == notes(n)[one][1] + notes(n)[one][3] and "[ Answer ]" in text and "Open" not in text, notes(n)
+    x, y, w, h, text, _ = notes(n)[two]
+    assert y == notes(n)[one][1] + notes(n)[one][3] + 8 and "[Answer]" in text and "Open" not in text, notes(n)
     heard(f"NotificationClosed (uint32 {one}, uint32 1)")
-    x, y, w, h, text = notes(n)[two]
-    assert y == 2
-    at = text.split("|")[h - 2].index("Hang")
-    n.click((x + at) * 10 + 5, (y + h - 2) * 20 + 10)
+    x, y, w, h, text, buttons = notes(n)[two]
+    assert y == 28 and len(buttons) == 2
+    n.click(*buttons[1])
     heard(f"ActionInvoked (uint32 {two}, 'no')"), heard(f"NotificationClosed (uint32 {two}, uint32 2)")
     assert not notes(n)
     three = notify(n, "", "a", "")
@@ -190,8 +190,8 @@ def test_notifications(n):
     heard(f"NotificationClosed (uint32 {three}, uint32 3)")
     four = notify(n, "x", "click me", "", actions="['default','Open']")
     n.settle()
-    x, y, w, h, _ = notes(n)[four]
-    n.click((x + 5) * 10, (y + 1) * 20)
+    x, y, w, h, *_ = notes(n)[four]
+    n.click(x + 50, y + 30)
     heard(f"ActivationToken (uint32 {four}, "), heard(f"ActionInvoked (uint32 {four}, 'default')")
     # the click was not for the app below
     assert not any("pressed" in l for l in n.heard("a"))

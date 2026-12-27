@@ -137,7 +137,7 @@ def test_floating_stays_reachable(n):
 
 def test_bar(n):
     n.app("a")
-    n.click(*cell(3 + 3 * 3 + 1, 0))
+    n.click(*n.bar("workspace3"))
     n.settle()
     assert n.ws == 4
     n.msg("axis", 1)

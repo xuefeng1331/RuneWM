@@ -9,13 +9,14 @@ use smithay::{
             Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
             element::{
-                Kind, RenderElementStates, default_primary_scanout_output_compare,
-                memory::MemoryRenderBufferRenderElement,
+                Id, Kind, RenderElementStates, default_primary_scanout_output_compare,
+                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::SolidColorRenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
                 utils::CropRenderElement,
             },
             gles::{GlesRenderer, GlesTexture},
+            utils::CommitCounter,
         },
     },
     desktop::{
@@ -29,21 +30,29 @@ use smithay::{
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
     output::Output,
     reexports::{
-        calloop::timer::{TimeoutAction, Timer},
+        calloop::{channel, timer::{TimeoutAction, Timer}},
         wayland_server::protocol::wl_surface::WlSurface,
     },
     render_elements,
-    utils::{IsAlive, Physical, Point, Rectangle, Size, Transform},
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Size, Transform},
     wayland::{compositor::with_states, seat::WaylandFocus, shell::wlr_layer::Layer},
 };
 use tracing::warn;
 
 use crate::{
+    art,
     backend::Backend,
-    input::Hit,
+    canvas::{Px, px},
+    config::{Effect, Look, Switch},
+    frame::{self, Part},
+    input::{Drag, Hit},
+    menu::Kind as MenuKind,
+    motion::{Fx, Ghost, Glass, Run, ease, pose},
+    shell::Win,
     state::Rune,
-    text::{CH, CW, Panel, color},
-    ui::{self, frame_places},
+    text::{CH, CW, Fonts, Grid, Rgb, Style, color},
+    theme,
+    ui::{Intro, bar_strip},
 };
 
 render_elements! {
@@ -52,9 +61,11 @@ render_elements! {
     Cropped=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
     Text=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
+    Glass=Glass,
 }
 
-pub const BACKGROUND: u32 = ui::theme::BG;
+/// Only to be seen when there is nothing at all, such as a lock that shows nothing.
+pub const BACKGROUND: u32 = theme::THEMES[0].1.background;
 
 /// Frames are only drawn when something changed, and never faster than the screen shows them.
 #[derive(Debug, PartialEq)]
@@ -74,12 +85,155 @@ pub enum Outcome {
     Paused,
 }
 
-fn text(renderer: &mut GlesRenderer, panel: &Panel, (x, y): (i32, i32), out: &mut Vec<Elem>) {
-    let at: Point<f64, Physical> = ((x * CW) as f64, (y * CH) as f64).into();
-    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, &panel.buffer, None, None, None, Kind::Unspecified) {
+/// Puts a picture of ours on screen, stretched if a size is given.
+pub fn picture(
+    renderer: &mut GlesRenderer, buffer: &MemoryRenderBuffer, at: Point<i32, Logical>, size: Option<Size<i32, Logical>>,
+    alpha: f32, out: &mut Vec<Elem>,
+) {
+    let at = at.to_physical(1).to_f64();
+    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, Some(alpha), None, size, Kind::Unspecified) {
         Ok(elem) => out.push(elem.into()),
-        Err(err) => warn!("could not upload text: {err}"),
+        Err(err) => warn!("could not upload a picture: {err}"),
     }
+}
+
+/// A rectangle of one colour. `commit` has to change with the colour.
+fn solid(id: &Id, area: Px, colour: Rgb, alpha: f32, commit: usize) -> Elem {
+    SolidColorRenderElement::new(id.clone(), area.to_physical(1), CommitCounter::from(commit), color(colour) * alpha, Kind::Unspecified).into()
+}
+
+/// What it takes to draw one of our things.
+struct Pen<'a> {
+    renderer: &'a mut GlesRenderer,
+    fonts: &'a mut Fonts,
+    fx: &'a Fx,
+    look: &'a Look,
+    now: Duration,
+    screen: Size<i32, Logical>,
+}
+
+impl Pen<'_> {
+    /// A picture that comes (`t` from 0 to 1) or goes (from 1 to 0).
+    fn appear(&mut self, effect: Effect, buffer: &MemoryRenderBuffer, area: Px, t: f32, out: &mut Vec<Elem>) {
+        if t >= 1.0 || effect == Effect::Off {
+            return picture(self.renderer, buffer, area.loc, None, 1.0, out);
+        }
+        if effect == Effect::Runes {
+            let mut whole = Vec::new();
+            picture(self.renderer, buffer, (0, 0).into(), None, 1.0, &mut whole);
+            if let Some(shot) = self.fx.shoot(self.renderer, area.size, whole, None, None) {
+                return out.push(self.fx.letters(&shot, area, t, self.look, self.now));
+            }
+        }
+        let (at, alpha) = pose(effect, area, ease(t));
+        picture(self.renderer, buffer, at.loc, Some(at.size), alpha.min(ease(t)), out);
+    }
+
+    /// The pieces of a frame, squeezed from the area they were made for into another.
+    fn frame(&mut self, pieces: &[(MemoryRenderBuffer, Px)], from: Px, to: Px, alpha: f32, out: &mut Vec<Elem>) {
+        for (buffer, piece) in pieces {
+            let r = squeeze(*piece, from, to);
+            picture(self.renderer, buffer, r.loc, (from.size != to.size).then_some(r.size), alpha, out);
+        }
+    }
+
+    /// Everything of a window, front to back. Returns whether it is on the move.
+    fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>) -> bool {
+        let now = self.now;
+        let coming = win.open.map_or(1.0, |run| run.at(now));
+        let gliding = win.moves.moving(now);
+        let mut area = win.moves.shown(now);
+        area.loc += offset;
+        let surface = win.window.wl_surface().map(|s| s.into_owned());
+        if win.fullscreen && coming >= 1.0 && !gliding && offset == Point::default() {
+            // left whole, so it can go to the screen without being copied
+            if let Some(surface) = surface {
+                out.extend(tree(self.renderer, &surface, win.origin(self.screen).to_physical(1), Kind::Unspecified));
+            }
+            return false;
+        }
+
+        let lit = win.lit.map_or(1.0, |run| run.at(now));
+        let info = frame::Info {
+            size: (area.size.w, area.size.h), title: &win.title(), focused: win.had_focus, maximized: win.maximized, lit, hot,
+        };
+        win.places = frame::draw(&mut win.frame, &info, self.look, self.fonts);
+        let (at, alpha) = pose(self.look.open, area, ease(coming));
+        let alpha = if self.look.open == Effect::Runes { (coming * 5.0).min(1.0) } else { alpha };
+        self.frame(&pieces(win), area, at, alpha, out);
+
+        let content = win.geo.content(area);
+        let back = self.look.theme.background;
+        let geo = win.window.geometry();
+        let pulled = gliding && win.stretch;
+        if coming >= 1.0 {
+            win.open = None;
+        }
+        // drawn aside first, then as a picture
+        if (coming < 1.0 || pulled) && let Some(surface) = &surface {
+            let size = if pulled && geo.size.w > 0 && geo.size.h > 0 { geo.size } else { content.size };
+            let elems = cut(tree(self.renderer, surface, (-geo.loc.x, -geo.loc.y).into(), Kind::Unspecified), Rectangle::from_size(size));
+            if let Some(live) = self.fx.shoot(self.renderer, size, elems, Some(color(back)), win.live.take()) {
+                let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
+                if coming < 1.0 && self.look.open == Effect::Runes {
+                    out.push(self.fx.letters(&live, to, coming, self.look, now));
+                    win.live = Some(live);
+                    return true;
+                }
+                if let Some(old) = win.old.as_ref().filter(|_| pulled) {
+                    out.push(self.fx.plain(old, to, 1.0 - win.moves.progress(now)));
+                }
+                out.push(self.fx.plain(&live, to, alpha));
+                // the first one is how it looked before
+                if pulled && win.old.is_none() { win.old = Some(live) } else { win.live = Some(live) }
+                return true;
+            }
+        }
+        if !pulled {
+            (win.old, win.live) = (None, None);
+        }
+        if let Some(surface) = &surface {
+            let mut from = content.loc - geo.loc;
+            if win.fullscreen {
+                from += Point::from((((content.size.w - geo.size.w) / 2).max(0), ((content.size.h - geo.size.h) / 2).max(0)));
+            }
+            out.extend(cut(tree(self.renderer, surface, from.to_physical(1), Kind::Unspecified), content));
+        }
+        out.push(solid(&win.back, content, back, 1.0, self.look.stamp as usize));
+        gliding || lit < 1.0
+    }
+
+    fn ghost(&mut self, ghost: &Ghost, offset: Point<i32, Logical>, out: &mut Vec<Elem>) {
+        let (effect, left) = (self.look.close, 1.0 - ghost.run.at(self.now));
+        let area = Px::new(ghost.area.loc + offset, ghost.area.size);
+        let (at, alpha) = pose(effect, area, left);
+        self.frame(&ghost.frame, area, at, if effect == Effect::Runes { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha }, out);
+        let to = squeeze(px(ghost.content.loc.x - ghost.area.loc.x, ghost.content.loc.y - ghost.area.loc.y, ghost.content.size.w, ghost.content.size.h), area, at);
+        out.push(match effect {
+            Effect::Runes => self.fx.letters(&ghost.shot, to, left, self.look, self.now),
+            _ => self.fx.plain(&ghost.shot, to, alpha),
+        });
+    }
+}
+
+/// A part of `from`, given from its corner, as it lies on screen when all of it is drawn as `to`.
+fn squeeze(part: Px, from: Px, to: Px) -> Px {
+    let x = |n: i32| to.loc.x + (n as f64 * to.size.w as f64 / from.size.w.max(1) as f64).round() as i32;
+    let y = |n: i32| to.loc.y + (n as f64 * to.size.h as f64 / from.size.h.max(1) as f64).round() as i32;
+    let (left, top) = (x(part.loc.x), y(part.loc.y));
+    px(left, top, x(part.loc.x + part.size.w) - left, y(part.loc.y + part.size.h) - top)
+}
+
+fn pieces(win: &Win) -> Vec<(MemoryRenderBuffer, Px)> {
+    win.frame.iter().zip(win.places).map(|(p, (x, y))| (p.buffer.clone(), px(x, y, p.size().0, p.size().1))).collect()
+}
+
+/// Only what lies inside `area`.
+fn cut(elems: Vec<Elem>, area: Px) -> impl Iterator<Item = Elem> {
+    elems.into_iter().filter_map(move |e| match e {
+        Elem::Surface(e) => CropRenderElement::from_element(e, 1.0, area.to_physical(1)).map(Elem::from),
+        _ => None,
+    })
 }
 
 impl Rune {
@@ -136,6 +290,9 @@ impl Rune {
         let elements = backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default();
         let result = backend.draw(&elements);
         drop(elements);
+        if self.moving {
+            self.queue_redraw();
+        }
         let drew = matches!(result, Some((true, _)));
         let outcome = match result {
             Some((changed, states)) => {
@@ -167,21 +324,16 @@ impl Rune {
     /// Everything on screen, front to back.
     pub fn elements(&mut self, renderer: &mut GlesRenderer, with_cursor: bool) -> Vec<Elem> {
         let Some(output) = self.output.clone() else { return Vec::new() };
-        let screen = self.output_size();
-        let (cols, rows) = (screen.w / CW, screen.h / CH);
-        let fullscreen = self.wm.has_fullscreen();
-        let focused = self.wm.focused();
-        let hot = self.hot_part();
-        let hot_bar = if let Hit::Bar(part) = self.hover { part } else { None };
-        self.ui.draw(&self.wm, (cols, rows), hot_bar, &mut self.fonts);
-        let seen: Vec<u64> = self.wm.visible().iter().map(|w| w.id).collect();
-        for win in self.wm.wins.iter_mut().filter(|w| seen.contains(&w.id) && !w.fullscreen) {
-            let hot = hot.and_then(|(id, part)| (id == win.id).then_some(part));
-            ui::draw_frame(win, focused == Some(win.id), hot, &mut self.fonts);
+        let (now, screen) = (self.time(), self.output_size());
+        let size = (screen.w, screen.h);
+        self.moving = false;
+        if self.fx.is_none() {
+            self.fx = Some(Fx::new(renderer, &mut self.fonts));
         }
-
-        let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
-        crate::notes::draw(&mut self.ui.notes, cols, hot_note, &mut self.fonts);
+        self.fx.as_mut().unwrap().next_frame();
+        self.ghosts.retain(|g| !g.run.over(now));
+        self.ui.notes_gone.retain(|n| !n.run.over(now));
+        self.ui.menu_gone.take_if(|(_, run)| run.over(now));
 
         let mut out = Vec::new();
         if with_cursor {
@@ -205,57 +357,240 @@ impl Rune {
                 out.extend(tree(renderer, surface.wl_surface(), geo.loc.to_physical(1), Kind::Unspecified));
             }
         };
-        if let Some(menu) = &self.ui.menu {
-            text(renderer, &menu.panel, (menu.rect.x, menu.rect.y), &mut out);
+        let hot = self.hot_part();
+        let hot_bar = if let Hit::Bar(part) = self.hover { part } else { None };
+        let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
+        let carrying = matches!(self.drag, Some(Drag::Move { moved: true, .. }));
+        let focused = self.wm.focused();
+        let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
+        let Self { ui, wm, fonts, fx, config, ghosts, moving, .. } = self;
+        let look = &config.look;
+        *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
+        *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
+        let bar = bar_strip(look, size);
+        let room = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, screen.w, screen.h - bar.size.h);
+        crate::notes::draw(&mut ui.notes, room, hot_note, look, fonts, now);
+        if let Some(menu) = &mut ui.menu {
+            *moving |= menu.draw(look, fonts, now);
         }
-        layers(renderer, Layer::Overlay, &mut out);
-        for note in &self.ui.notes {
-            text(renderer, &note.panel, (note.rect.x, note.rect.y), &mut out);
+        let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen };
+
+        // the menu, the one that just went, and the shade under them
+        let mut shade = 0.0f32;
+        let menus = ui.menu.iter().map(|m| (m, m.open.at(now), look.open))
+            .chain(ui.menu_gone.iter().map(|(m, run)| (m, 1.0 - run.at(now), look.close)));
+        for (menu, t, effect) in menus {
+            *moving |= t < 1.0;
+            pen.appear(effect, &menu.picture.buffer, menu.rect, t, &mut out);
+            // switching windows is quick; the screen shouldn't flicker for it
+            if menu.kind != MenuKind::Windows {
+                shade = shade.max(t);
+            }
+        }
+        if shade > 0.0 {
+            out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, 0.45 * shade, (shade * 1000.0) as usize));
+        }
+        layers(pen.renderer, Layer::Overlay, &mut out);
+        for note in &ui.notes {
+            let t = note.came.at(now);
+            *moving |= t < 1.0 || note.moves.moving(now);
+            pen.appear(look.open, &note.picture.buffer, Px::new(note.moves.shown(now).loc, note.rect.size), t, &mut out);
+        }
+        for note in &ui.notes_gone {
+            pen.appear(look.close, &note.picture.buffer, note.rect, 1.0 - note.run.at(now), &mut out);
         }
         // menus go over every window, whichever they belong to
         for window in self.x11.loose.iter().rev() {
             if let Some(surface) = window.wl_surface() {
-                out.extend(tree(renderer, &surface, window.geometry().loc.to_physical(1), Kind::Unspecified));
+                out.extend(tree(pen.renderer, &surface, window.geometry().loc.to_physical(1), Kind::Unspecified));
             }
         }
-        for win in seen.iter().filter_map(|id| self.wm.get(*id)) {
-            let Some(surface) = win.window.wl_surface() else { continue };
-            let base = win.origin(screen) + win.window.geometry().loc;
-            for (popup, at) in PopupManager::popups_for_surface(&surface) {
-                let at = base + at - popup.geometry().loc;
-                out.extend(tree(renderer, popup.wl_surface(), at.to_physical(1), Kind::Unspecified));
+
+        let on_the_way = |w: &Win| w.moves.moving(now) || w.open.is_some_and(|run| !run.over(now));
+        // a fullscreen window hides the rest, but not before it is there
+        let covered = !changing && ghosts.is_empty() && wm.has_fullscreen()
+            && wm.visible().iter().any(|w| w.fullscreen && !on_the_way(w));
+        let mut windows = Vec::new();
+        let mut open_desktop = true;
+        for (ws, offset, amount) in &scene {
+            let (offset, mut here) = (Point::from(*offset), Vec::new());
+            for ghost in ghosts.iter().filter(|g| g.ws == *ws) {
+                pen.ghost(ghost, offset, &mut here);
+            }
+            let ids: Vec<u64> = wm.stack(*ws, !covered).iter().map(|w| w.id).collect();
+            for id in ids {
+                let Some(win) = wm.get_mut(id) else { continue };
+                let focus = focused == Some(id);
+                if win.had_focus != focus {
+                    (win.had_focus, win.lit) = (focus, Some(Run::new(now, if focus { 450 } else { 220 }, look)));
+                }
+                open_desktop &= win.floating && !win.maximized && !win.fullscreen;
+                // its menus are above every window
+                if let Some(surface) = win.window.wl_surface() {
+                    let base = win.geo.content(win.moves.shown(now)).loc + offset;
+                    let base = if win.fullscreen { win.origin(screen) + win.window.geometry().loc + offset } else { base };
+                    for (popup, at) in PopupManager::popups_for_surface(&surface) {
+                        let at = base + at - popup.geometry().loc;
+                        out.extend(tree(pen.renderer, popup.wl_surface(), at.to_physical(1), Kind::Unspecified));
+                    }
+                }
+                let hot = hot.and_then(|(at, part)| (at == id).then_some(part));
+                *moving |= pen.window(win, offset, hot, &mut here);
+            }
+            if *amount >= 1.0 {
+                windows.extend(here);
+            } else if let Some(shot) = pen.fx.shoot(pen.renderer, screen, here, None, None) {
+                let whole = Rectangle::from_size(screen);
+                windows.push(match look.switch {
+                    Switch::Runes => pen.fx.letters(&shot, whole, *amount, look, now),
+                    _ => pen.fx.plain(&shot, whole, *amount),
+                });
             }
         }
-        if !fullscreen {
-            layers(renderer, Layer::Top, &mut out);
-            text(renderer, &self.ui.bar, (0, 0), &mut out);
+        if covered {
+            out.extend(windows);
+            return out;
         }
-        for win in seen.iter().filter_map(|id| self.wm.get(*id)) {
-            if !win.fullscreen {
-                for (panel, at) in win.frame.iter().zip(frame_places(win.rect)) {
-                    text(renderer, panel, at, &mut out);
+        // a window that is about to cover everything goes over the bar already
+        let under = scene.iter().any(|(ws, ..)| wm.stack(*ws, false).iter().any(|w| w.fullscreen));
+        let mut chrome = Vec::new();
+        layers(pen.renderer, Layer::Top, &mut chrome);
+        if bar.size.h > 0 {
+            picture(pen.renderer, &ui.bar.buffer, bar.loc, None, 1.0, &mut chrome);
+        }
+        let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
+        out.extend(first);
+        out.extend(second);
+        layers(pen.renderer, Layer::Bottom, &mut out);
+        layers(pen.renderer, Layer::Background, &mut out);
+
+        // ---- the wallpaper
+        let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
+        let raining = look.animations && look.wallpaper == "runes";
+        let falling = look.animations && !hidden && (look.snow || raining);
+        ui.snow.go(now, falling);
+        if look.snow && look.animations && !hidden {
+            for (flake, at) in ui.snow.flakes(look, size, pen.fonts) {
+                picture(pen.renderer, &flake, at, None, 1.0, &mut out);
+            }
+        }
+        let cells = ((screen.w + CW - 1) / CW, (screen.h + CH - 1) / CH);
+        let tick = if raining { ui.snow.ticks() } else { 0 };
+        let key = (look.stamp, cells, ui.paper.is_some());
+        if ui.paper_key != Some((key, tick)) {
+            let grid = match &ui.paper {
+                Some(grid) => grid.clone(),
+                None if art::ours(&look.wallpaper) => art::paper(look, cells.0, cells.1, tick),
+                // still being made
+                None => Grid::new(cells.0, cells.1, Style::new(look.theme.dim, look.theme.background)),
+            };
+            let new = ui.paper_key.is_none_or(|(old, _)| old != key) && grid != *ui.wallpaper.grid();
+            let mut old = None;
+            if new && look.animations && ui.paper_key.is_some() {
+                let mut before = Vec::new();
+                picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), None, 1.0, &mut before);
+                old = pen.fx.shoot(pen.renderer, screen, before, None, None);
+            }
+            ui.wallpaper.update(grid, pen.fonts);
+            if new {
+                ui.intro = Some(Intro { run: Run::new(now, 1200, look), new: None, old });
+            }
+            ui.paper_key = Some((key, tick));
+        }
+        ui.intro.take_if(|intro| intro.run.over(now));
+        let mut paper = Vec::new();
+        picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), None, 1.0, &mut paper);
+        match &mut ui.intro {
+            // it writes itself over the one before
+            Some(intro) => {
+                *moving = true;
+                let whole = Rectangle::from_size(screen);
+                intro.new = pen.fx.shoot(pen.renderer, screen, paper, None, intro.new.take());
+                out.extend(intro.new.as_ref().map(|new| pen.fx.letters(new, whole, intro.run.at(now), look, now)));
+                match &intro.old {
+                    Some(old) => out.push(pen.fx.plain(old, whole, 1.0)),
+                    None => out.push(solid(&ui.under, whole, look.theme.background, 1.0, look.stamp as usize)),
                 }
             }
-            let content = win.content(screen).to_physical(1);
-            if let Some(surface) = win.window.wl_surface() {
-                let elems = tree(renderer, &surface, win.origin(screen).to_physical(1), Kind::Unspecified);
-                if win.fullscreen {
-                    // left whole, so it can go to the screen without being copied
-                    out.extend(elems);
-                } else {
-                    let cut = |e| CropRenderElement::from_element(e, 1.0, content).map(Elem::from);
-                    out.extend(elems.into_iter().filter_map(|e| if let Elem::Surface(e) = e { cut(e) } else { None }));
-                }
-            }
-            if win.fullscreen {
-                return out;
-            }
-            out.push(SolidColorRenderElement::from_buffer(&win.back, content.loc, 1.0, 1.0, Kind::Unspecified).into());
+            None => out.extend(paper),
         }
-        layers(renderer, Layer::Bottom, &mut out);
-        layers(renderer, Layer::Background, &mut out);
-        text(renderer, &self.ui.wallpaper, (0, 0), &mut out);
+        if falling && !*moving {
+            self.wake_in(1, Duration::from_millis(33));
+        }
         out
+    }
+
+    /// Leaves a picture of a window behind, which goes away by itself.
+    pub fn leave(&mut self, id: u64) {
+        if !self.config.look.leaves() || self.lock.on || !self.wm.visible().iter().any(|w| w.id == id) {
+            return;
+        }
+        self.remember_window(id);
+        let now = self.time();
+        let Some(win) = self.wm.get_mut(id) else { return };
+        let Some(shot) = win.last.take() else { return };
+        let area = win.moves.shown(now);
+        let (ws, content, frame) = (win.ws, win.geo.content(area), pieces(win));
+        self.ghosts.push(Ghost { ws, area, content, shot, frame, run: Run::new(now, 420, &self.config.look) });
+    }
+
+    /// Called when a surface is about to lose its picture.
+    pub fn remember(&mut self, surface: &WlSurface) {
+        if let Some(id) = self.wm.id_of(surface)
+            && self.config.look.leaves()
+            && self.wm.visible().iter().any(|w| w.id == id)
+        {
+            self.remember_window(id);
+        }
+    }
+
+    fn remember_window(&mut self, id: u64) {
+        let now = self.time();
+        let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
+        if let (Some(renderer), Some(fx), Some(win)) = (backend.renderer(), &self.fx, self.wm.get_mut(id))
+            && let Some(surface) = win.window.wl_surface()
+        {
+            let (geo, size) = (win.window.geometry(), win.geo.content(win.moves.shown(now)).size);
+            let elems = tree(renderer, &surface, (-geo.loc.x, -geo.loc.y).into(), Kind::Unspecified);
+            // nothing left of it: what was remembered before is better
+            if !elems.is_empty() {
+                let elems = cut(elems, Rectangle::from_size(size));
+                win.last = fx.shoot(renderer, size, elems, Some(color(self.config.look.theme.background)), None);
+            }
+        }
+        self.backend = backend;
+    }
+
+    /// Turns the user's picture into a wallpaper, aside, because it can take a while.
+    pub fn load_paper(&mut self) {
+        let (look, screen) = (self.config.look.clone(), self.output_size());
+        if art::ours(&look.wallpaper) {
+            self.ui.paper = None;
+            return;
+        }
+        let (out, incoming) = channel::channel::<Result<Grid, String>>();
+        let stamp = look.stamp;
+        let added = self.handle.insert_source(incoming, move |event, _, state| {
+            let channel::Event::Msg(made) = event else { return };
+            // the settings may have changed again meanwhile
+            if state.config.look.stamp != stamp {
+                return;
+            }
+            match made {
+                Ok(grid) => {
+                    // another key than before, so it is looked at again
+                    (state.ui.paper, state.ui.paper_key) = (Some(grid), state.ui.paper_key.map(|((_, cells, _), tick)| ((u64::MAX, cells, false), tick)));
+                }
+                Err(why) => {
+                    state.ui.paper = None;
+                    state.say("The wallpaper can't be shown", &why);
+                }
+            }
+            state.queue_redraw();
+        });
+        if added.is_ok() {
+            std::thread::spawn(move || out.send(art::picture(&look, (screen.w + CW - 1) / CW, (screen.h + CH - 1) / CH)));
+        }
     }
 
     fn cursor_elements(&mut self, renderer: &mut GlesRenderer, out: &mut Vec<Elem>) {
@@ -281,7 +616,7 @@ impl Rune {
                     Err(err) => warn!("could not upload the cursor: {err}"),
                 }
                 if let Some(next) = next {
-                    self.wake_for_cursor(next);
+                    self.wake_in(0, next);
                 }
             }
         }
@@ -291,11 +626,11 @@ impl Rune {
         }
     }
 
-    /// Draws again when an animated cursor is due for its next picture.
-    fn wake_for_cursor(&mut self, after: Duration) {
-        if !std::mem::replace(&mut self.cursor_timer, true) {
-            let _ = self.handle.insert_source(Timer::from_duration(after), |_, _, state| {
-                state.cursor_timer = false;
+    /// Draws again after a while: `which` is 0 for the next picture of an animated cursor, 1 for the snow.
+    fn wake_in(&mut self, which: usize, after: Duration) {
+        if !std::mem::replace(&mut self.timers[which], true) {
+            let _ = self.handle.insert_source(Timer::from_duration(after), move |_, _, state| {
+                state.timers[which] = false;
                 state.queue_redraw();
                 TimeoutAction::Drop
             });
@@ -357,7 +692,10 @@ impl Rune {
         // covered surfaces still get a tick a second, so nothing waits forever
         let slow = Some(Duration::from_secs(1));
         self.each_surface(output, |surface| {
-            send_frames_surface_tree(surface, output, now, slow, surface_primary_scanout_output);
+            send_frames_surface_tree(surface, output, now, slow, |surface, states| {
+                // a window on the move is on screen as a picture, which the lists of what is shown know nothing of
+                if self.moving { Some(output.clone()) } else { surface_primary_scanout_output(surface, states) }
+            });
         });
     }
 
