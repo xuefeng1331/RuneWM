@@ -324,7 +324,7 @@ impl Pen<'_> {
         let (at, alpha) = pose(effect, win.course, area, look.open_curve.unwrap_or(look.curve).at(coming), look);
         let focus = if win.had_focus { lit } else { 1.0 - lit };
         let (solid_part, dark) = look.seen(focus, win.opacity);
-        self.turning |= win.had_focus && look.frame_spin > 0.0 && look.animations;
+        self.turning |= win.had_focus && look.frame_spin > 0.0 && look.endless();
         let whole = squeeze(frame::line(look, area.size.w, area.size.h), area, at);
         let radius = frame::radius(look) as f32 * at.size.w as f32 / area.size.w.max(1) as f32;
         let edge = Clip { area: whole, radius };
@@ -392,7 +392,7 @@ impl Pen<'_> {
         }
         // on tiles a shadow would only make the others dirty
         let below = if win.floating && !win.maximized { out } else { under };
-        if look.snow && look.snow_depth > 0.0 && look.animations && !look.calm && coming >= 1.0 && !win.maximized && !win.fullscreen {
+        if look.snow && look.snow_depth > 0.0 && look.endless() && !look.calm && coming >= 1.0 && !win.maximized && !win.fullscreen {
             if let Some((snow, at, alpha)) = win.drift.lie(whole, look, self.fonts, now, win.id as u32) {
                 picture(self.renderer, &snow, at, None, alpha, below);
             }
@@ -574,7 +574,7 @@ impl Rune {
         if let Some(real) = real {
             elements = real;
         }
-        if whole && self.config.look.screen_code.contains("time") {
+        if whole && self.config.look.endless() && self.config.look.screen_code.contains("time") {
             self.wake_in(3, Duration::from_millis(33));
         }
         if result.is_some() && let Some(renderer) = backend.renderer() {
@@ -698,7 +698,11 @@ impl Rune {
             }
         };
         let hot = self.hot_part();
-        let hot_bar = if let Hit::Bar(Some(part)) = self.hover { Some((part, self.pointer.current_location().to_i32_floor::<i32>().into())) } else { None };
+        let hot_bar = match (self.walking(), &self.hover) {
+            (Some((_, part)), _) => Some((part, self.bar_point().into())),
+            (None, Hit::Bar(Some(part))) => Some((*part, self.bar_point().into())),
+            _ => None,
+        };
         let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
         let carried = self.drag.as_ref().filter(|d| matches!(d, Drag::Move { moved: true, .. })).map(|d| d.id());
         let carrying = carried.is_some();
@@ -941,7 +945,7 @@ impl Rune {
         // ---- the wallpaper
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
         let raining = art::moves(look);
-        let snowing = look.snow && look.animations && !look.calm;
+        let snowing = look.snow && look.endless() && !look.calm;
         let falling = snowing && (!hidden || look.snow_over) || raining && !hidden;
         ui.snow.go(now, falling, look);
         if snowing && falling {

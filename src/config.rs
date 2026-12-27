@@ -34,6 +34,9 @@ use crate::{
     ways::{Pattern, Travel, Way},
 };
 
+/// What moves for ever stands still now, to save power.
+pub static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Choices that have a name in the config file.
 macro_rules! named {
     ($(#[$doc:meta])* $name:ident { $($(#[$note:meta])* $var:ident = $text:literal),* $(,)? }) => {
@@ -122,6 +125,8 @@ named!(/// How the next wallpaper comes.
     Change { Runes = "runes", Unroll = "unroll", Glitch = "glitch", Slide = "slide", Fade = "fade", Off = "off" });
 named!(/// Which picture of the folder is next.
     PaperOrder { Name = "name", Random = "random" });
+named!(/// When things that would move for ever stand still.
+    SavePower { Never = "never", Battery = "battery", Always = "always" });
 named!(Fall { Down = "down", Up = "up" });
 named!(/// What an icon on the desktop looks like: drawn with letters, a symbol, or the picture other desktops have.
     IconLook { Letters = "letters", Symbols = "symbols", Pictures = "pictures" });
@@ -956,6 +961,11 @@ impl Look {
         if own.is_empty() { crate::text::runes().collect() } else { own }
     }
 
+    /// Whether things may move all the time, such as snow.
+    pub fn endless(&self) -> bool {
+        self.animations && !RESTING.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// How far in the background a window without the keyboard is: its own part, and how dark it is.
     pub fn seen(&self, focus: f32, own: Option<i32>) -> (f32, f32) {
         let own = own.map(|o| o as f32);
@@ -1334,7 +1344,7 @@ fields! {
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
-    "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after,
+    "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after, "save_power" => screen.save_power,
     "notes" => notes, "notes_time" => notes_time,
     "notes_style" => cards.style, "notes_width" => cards.width, "notes_lines" => cards.lines, "notes_most" => cards.most, "notes_picture" => cards.picture,
     "notes_countdown" => cards.countdown, "notes_wait" => cards.wait, "notes_own_time" => cards.own_time, "notes_warn_time" => cards.warn_time, "notes_group" => cards.group,

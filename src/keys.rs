@@ -41,6 +41,7 @@ super+m = minimize
 super+shift+m = restore
 super+d = desktop
 super+o = overview
+super+b = bar
 super+equal = zoom in
 super+minus = zoom out
 super+backspace = zoom off
@@ -124,6 +125,7 @@ const WORDS: &[(&str, &str)] = &[
     ("settings", "Open the settings"),
     ("settings wallpaper", "Choose a wallpaper"),
     ("settings looks", "Choose a look"),
+    ("bar", "Walk along the bar with the arrow keys"),
     ("power", "Lock, sleep or shut down"),
     ("lock", "Lock the screen"),
     ("close", "Close the window"),
@@ -553,6 +555,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "restore" => A::RestoreAll,
         "desktop" => A::Desktop,
         "overview" => A::Overview,
+        "bar" => A::WalkBar,
         "pick" if rest == "color" => return Ok(A::Pick),
         "zoom" => return match rest {
             "in" => Ok(A::Zoom(Zoom::By(1))),
@@ -638,7 +641,7 @@ mod tests {
         assert_eq!((then(&moved).what("super+q"), then(&moved).what("super+x")), (None, Some("close")));
         assert_eq!(edited(moved, Some("super+x"), Some(("super+q", "close"))), ["super+g = run steam"]);
         // one of your own goes without a trace, a usual one doesn't
-        assert_eq!(edited(vec!["Super + B = run steam".into()], Some("super+b"), None), Vec::<String>::new());
+        assert_eq!(edited(vec!["Super + Y = run steam".into()], Some("super+y"), None), Vec::<String>::new());
         assert_eq!(edited(vec![], Some("super+q"), None), ["super+q ="]);
         // the same keys, something else to do
         assert_eq!(edited(vec![], Some("super+q"), Some(("super+q", "kill"))), ["super+q = kill"]);

@@ -121,8 +121,8 @@ impl Ui {
 impl Rune {
     /// The pointer is on something else now, or not.
     pub fn rest_on_bar(&mut self) {
-        let at = self.pointer.current_location().to_i32_floor::<i32>();
-        let on = match self.hover {
+        let (at, walking) = (self.bar_point(), self.walking());
+        let on = match walking.map_or(self.hover.clone(), |(_, part)| Hit::Bar(Some(part))) {
             Hit::Bar(Some(part)) if self.config.look.bars.tips && self.drag.is_none() && self.ui.menu.is_none() && !self.lock.on => {
                 Some((part, self.ui.spots.iter().find(|(r, _)| r.contains(at)).map(|(_, m)| *m)))
             }
@@ -133,7 +133,7 @@ impl Rune {
             (Some(tip), Some(on)) if tip.on == on => {}
             (before, Some(on)) => {
                 // whoever has read one doesn't wait for the next
-                let wait = if before.as_ref().is_some_and(|t| now >= t.due && !t.done) { Duration::ZERO } else { REST };
+                let wait = if walking.is_some() || before.as_ref().is_some_and(|t| now >= t.due && !t.done) { Duration::ZERO } else { REST };
                 self.ui.tip = Some(Tip { on, due: now + wait, done: false, picture: Picture::default(), rect: px(0, 0, 0, 0), says: String::new() });
                 let _ = self.handle.insert_source(Timer::from_duration(wait), move |_, _, state| {
                     if state.ui.tip.as_ref().is_some_and(|t| t.on == on) {
@@ -155,7 +155,7 @@ impl Rune {
 
     /// What the user wants a button of the mouse to do on the part of the bar under the pointer.
     pub fn own_click(&mut self, button: &str) -> bool {
-        let at = self.pointer.current_location().to_i32_floor::<i32>();
+        let at = self.bar_point();
         let look = &self.config.look;
         let part = self.ui.spots.iter().find(|(r, _)| r.contains(at)).and_then(|(_, m)| look.part_look(*m));
         let what: Vec<String> = part.map_or(Vec::new(), |p| p.clicks.iter().filter(|(b, _)| *b == button).map(|(_, a)| a.clone()).collect());

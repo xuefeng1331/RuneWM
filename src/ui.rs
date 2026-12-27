@@ -77,6 +77,8 @@ pub struct Ui {
     pub(crate) says: Vec<String>,
     /// where each part of the bar is
     pub spots: Vec<(Px, Module)>,
+    /// the part that keys go to, and which of those that are alike
+    pub walk: Option<(BarPart, usize)>,
     /// the widest each of them has been
     pub(crate) wide: Vec<i32>,
     /// somebody sees the screen, or a part of it
@@ -94,7 +96,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shed: None, gauge: None, caps: false, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
+            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
         }
     }

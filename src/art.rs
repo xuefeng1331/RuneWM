@@ -22,7 +22,7 @@ pub fn ours(name: &str) -> bool {
 
 /// Whether this one moves now.
 pub fn moves(look: &Look) -> bool {
-    look.animations && !look.calm && look.wallpaper_moves && ["runes", "ocean", "aurora"].contains(&look.wallpaper.as_str())
+    look.endless() && !look.calm && look.wallpaper_moves && ["runes", "ocean", "aurora"].contains(&look.wallpaper.as_str())
 }
 
 /// One of ours. `tick` is only for the one that moves.

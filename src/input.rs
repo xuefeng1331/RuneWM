@@ -54,7 +54,7 @@ pub static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 pub const LEFT: u32 = 0x110;
 pub const MIDDLE: u32 = 0x112;
-const RIGHT: u32 = 0x111;
+pub const RIGHT: u32 = 0x111;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Edges {
@@ -104,6 +104,8 @@ pub enum Action {
     Desktop,
     /// all workspaces at once
     Overview,
+    /// uses the bar with the keyboard
+    WalkBar,
     Zoom(Zoom),
     /// a color from the screen
     Pick,
@@ -192,9 +194,10 @@ enum Held {
     Desk(Keysym),
     /// for the overview
     Map(Keysym),
+    /// for the bar
+    Bar(Keysym),
 }
 
-/// One word for the shell, whatever is in it.
 /// Adds up the parts of a notch that fine wheels report. Returns how many notches are full now.
 fn whole_notches(turned: &mut i32, notches: f64) -> i32 {
     let parts = (notches * 120.0).round() as i32;
@@ -208,6 +211,7 @@ fn whole_notches(turned: &mut i32, notches: f64) -> i32 {
     whole
 }
 
+/// One word for the shell, whatever is in it.
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -288,6 +292,7 @@ impl Rune {
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),
+            (Action::WalkBar, _) => self.walk_bar(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Wallpaper(way), _) => self.next_wallpaper(way),
@@ -585,12 +590,18 @@ impl Rune {
         }
         let ask = self.take_ask();
         self.close_menu();
+        self.leave_bar();
         match choice {
             Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
             Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
             Choice::Run(command) => self.spawn(&command),
+            Choice::RunIn(command) => {
+                // what it says can still be read when it is done
+                let inside = quoted(&format!("{command}; exec \"${{SHELL:-sh}}\""));
+                self.spawn(&format!("{} -e sh -c {inside}", self.config.terminal));
+            }
             Choice::App(id, command) => {
                 crate::launch::Used::note(&id);
                 self.spawn(&command);
@@ -651,6 +662,7 @@ impl Rune {
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
+                Held::Bar(sym) => state.walk_key(sym),
                 Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) | Held::Map(_) => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
@@ -824,6 +836,14 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
             }
+            if this.ui.walk.is_some() && !this.lock.on && action != Some(Action::WalkBar) && let Some(sym) = sym.filter(|s| !s.is_modifier_key()) {
+                if action.is_none() && !mods.ctrl && !mods.alt && this.walk_wants(sym) {
+                    this.held_keys.insert(code);
+                    return FilterResult::Intercept(Some(Held::Bar(sym)));
+                }
+                // somebody goes on typing, or uses a shortcut
+                this.leave_bar();
+            }
             if this.lens.picking.is_some() && sym == Some(Keysym::Escape) {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Some(Held::Action(Action::Pick)));
@@ -884,6 +904,13 @@ impl Rune {
             Some(Held::Release(action)) => self.run(action),
             Some(Held::Desk(sym)) => self.desk_key(sym),
             Some(Held::Map(sym)) => self.map_key(sym),
+            Some(Held::Bar(sym)) => {
+                // held down, only the arrows go on
+                if matches!(sym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down) {
+                    self.start_repeat(code, Held::Bar(sym));
+                }
+                self.walk_key(sym);
+            }
             None => {}
         }
         if let Some(action) = tapped {
@@ -1197,6 +1224,7 @@ impl Rune {
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
         self.moved();
+        self.leave_bar();
         self.tap = None;
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
@@ -1252,7 +1280,7 @@ impl Rune {
     }
 
     /// Presses that are for the WM. Returns false when the app should get it.
-    fn press(&mut self, button: u32, hit: &Hit) -> bool {
+    pub fn press(&mut self, button: u32, hit: &Hit) -> bool {
         let window = self.window_at(hit);
         self.enough_said();
         if let (Hit::Bar(_), Some(name)) = (hit, match button { LEFT => Some("left"), MIDDLE => Some("middle"), RIGHT => Some("right"), _ => None })
@@ -1262,7 +1290,7 @@ impl Rune {
         }
         // a menu that opens now comes from there
         self.ui.button = match hit {
-            Hit::Bar(Some(part)) => self.ui.place_of(*part, self.pointer.current_location().to_i32_floor::<i32>().into()),
+            Hit::Bar(Some(part)) => self.ui.place_of(*part, self.bar_point().into()),
             _ => None,
         };
         match (hit, window) {
@@ -1403,6 +1431,39 @@ impl Rune {
         self.with_window(id, action);
     }
 
+    /// The wheel on a part of the bar, or on the bar itself; or the keys that do the same.
+    pub fn wheel_on_bar(&mut self, part: Option<BarPart>, notches: f64) {
+        if self.own_click(if notches > 0.0 { "down" } else { "up" }) {
+            return;
+        }
+        if let Some(part) = &part {
+            let by = if notches > 0.0 { -5 } else { 5 };
+            match part {
+                BarPart::Volume => return self.run(Action::Volume(by)),
+                BarPart::Mic => return self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' })]),
+                BarPart::Brightness => return self.act(Act::Light((self.ui.stats.light.unwrap_or(100) + by).clamp(10, 100))),
+                BarPart::Tiling => return self.change_tiling(Err(-by.signum())),
+                BarPart::Media => return self.act(Act::Play(if by > 0 { "Previous" } else { "Next" })),
+                BarPart::Tray(id) => return self.scroll_tray(*id, -by.signum()),
+                _ => {}
+            }
+        }
+        let by = notches.signum() as i32;
+        match self.config.look.bars.wheel {
+            BarWheel::Workspaces => self.run(Action::Beside(by)),
+            BarWheel::Volume => self.run(Action::Volume(-5 * by)),
+            BarWheel::Windows => {
+                let mut here: Vec<u64> = self.wm.wins.iter().filter(|w| w.ws == self.wm.ws && w.pocket.is_none() && !w.minimized).map(|w| w.id).collect();
+                here.sort_unstable();
+                let at = here.iter().position(|id| Some(*id) == self.wm.focused()).map_or(0, |i| i as i32 + by);
+                if let Some(id) = here.get(at.rem_euclid(here.len().max(1) as i32) as usize) {
+                    self.show(*id);
+                }
+            }
+            BarWheel::Off => {}
+        }
+    }
+
     /// How solid a window is now, by itself or by the settings.
     pub fn opacity_of(&self, id: u64) -> i32 {
         let Some(win) = self.wm.get(id) else { return 100 };
@@ -1460,37 +1521,8 @@ impl Rune {
             }
             return;
         }
-        if matches!(hit, Hit::Bar(_)) && notches != 0.0 && !self.lock.on && self.own_click(if notches > 0.0 { "down" } else { "up" }) {
-            return;
-        }
-        if let Hit::Bar(Some(part)) = &hit && notches != 0.0 && !self.lock.on {
-            let by = if notches > 0.0 { -5 } else { 5 };
-            match part {
-                BarPart::Volume => return self.run(Action::Volume(by)),
-                BarPart::Mic => return self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' })]),
-                BarPart::Brightness => return self.act(Act::Light((self.ui.stats.light.unwrap_or(100) + by).clamp(10, 100))),
-                BarPart::Tiling => return self.change_tiling(Err(-by.signum())),
-                BarPart::Media => return self.act(Act::Play(if by > 0 { "Previous" } else { "Next" })),
-                BarPart::Tray(id) => return self.scroll_tray(*id, -by.signum()),
-                _ => {}
-            }
-        }
-        if notches != 0.0 && !self.lock.on && matches!(hit, Hit::Bar(_)) {
-            let by = notches.signum() as i32;
-            match self.config.look.bars.wheel {
-                BarWheel::Workspaces => self.run(Action::Beside(by)),
-                BarWheel::Volume => self.run(Action::Volume(-5 * by)),
-                BarWheel::Windows => {
-                    let mut here: Vec<u64> = self.wm.wins.iter().filter(|w| w.ws == self.wm.ws && w.pocket.is_none() && !w.minimized).map(|w| w.id).collect();
-                    here.sort_unstable();
-                    let at = here.iter().position(|id| Some(*id) == self.wm.focused()).map_or(0, |i| i as i32 + by);
-                    if let Some(id) = here.get(at.rem_euclid(here.len().max(1) as i32) as usize) {
-                        self.show(*id);
-                    }
-                }
-                BarWheel::Off => {}
-            }
-            return;
+        if let Hit::Bar(part) = hit && notches != 0.0 && !self.lock.on {
+            return self.wheel_on_bar(part, notches);
         }
         if notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {
             return;

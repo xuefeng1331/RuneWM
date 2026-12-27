@@ -274,7 +274,7 @@ pub fn blends(look: &Look) -> [Blend; 2] {
 /// How the line around a window is drawn. `lit` is how far the light has come since the focus came or went.
 pub fn paint(look: &Look, focused: bool, lit: f32, now: Duration) -> Paint {
     let [mut own, rest] = blends(look);
-    if focused && look.frame_spin > 0.0 && look.animations {
+    if focused && look.frame_spin > 0.0 && look.endless() {
         own.angle += (now.as_secs_f64() / look.frame_spin as f64).fract() as f32 * 360.0;
     }
     let first = rest.at(0.0);

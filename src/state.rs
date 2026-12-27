@@ -466,6 +466,7 @@ impl Rune {
             self.paint_tray();
         }
         self.size_notes();
+        self.save_power();
         if (self.config.plan.kind, &self.config.plans) != (old.plan.kind, &old.plans) {
             self.wm.tilings = Default::default();
         }

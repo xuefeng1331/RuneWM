@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -664,6 +664,9 @@ pub const PAGES: &[Page] = &[
             s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min|never"), "Films and games keep it on"),
             s("suspend_after", "Sleep after", n(0.0, 1440.0, 5.0, "min|never"), "The computer sleeps until you wake it"),
         ]),
+        g("Save power", &[
+            s("save_power", "Save power", Names(SavePower::NAMES), "Snow, moving wallpapers and the light on frames stand still"),
+        ]),
         g("Magnifier", &[
             s("zoom_step", "One step", n(5.0, 200.0, 5.0, "%"), "Hold Super and Ctrl and turn the wheel, or press Super and ="),
             s("zoom_most", "Biggest", n(2.0, 30.0, 1.0, "x"), "It doesn't get closer than this"),
@@ -915,6 +918,7 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("icons_mark", "invert") => "swapped colors",
         ("icons_arrive", "wave") => "one after the other",
         ("icons_arrive", "drop") => "falling into place",
+        ("save_power", "battery") => "on battery",
         ("window_mode", "tiles") => "tiles, like Hyprland",
         ("tiling", "halves") => "each new one takes half",
         ("tiling", "main") => "one big, the others beside it",

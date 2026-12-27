@@ -45,13 +45,14 @@ pub struct Screen {
     pub screen_off: f32,
     pub lock_after: f32,
     pub suspend_after: f32,
+    pub save_power: crate::config::SavePower,
 }
 
 impl Default for Screen {
     fn default() -> Self {
         Self {
             resolution: None, refresh: None, scale: 1.0, rotate: 0, brightness: lit_now().unwrap_or(100), night: Night::Off, warmth: 4000,
-            screen_off: 0.0, lock_after: 0.0, suspend_after: 0.0,
+            screen_off: 0.0, lock_after: 0.0, suspend_after: 0.0, save_power: crate::config::SavePower::Never,
         }
     }
 }

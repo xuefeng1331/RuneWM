@@ -9,7 +9,7 @@ use std::{
 
 use smithay::reexports::calloop::{LoopHandle, channel};
 
-use crate::{sound::Sound, state::Rune};
+use crate::{config::{RESTING, SavePower}, sound::Sound, state::Rune};
 
 /// how many measurements the bar shows
 const HISTORY: usize = 60;
@@ -88,6 +88,7 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
         {
             state.warn_of_battery(state.ui.stats.battery, stats.battery);
             let old = std::mem::replace(&mut state.ui.stats, stats);
+            state.save_power();
             // what a key just did is shown already, and this may be from before it
             if crate::input::ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0 {
                 state.ui.stats.sound = old.sound;
@@ -198,6 +199,18 @@ fn battery(supplies: &Path) -> Option<(u8, bool)> {
 }
 
 impl Rune {
+    /// Lets everything stand still that would move for ever, or not any more.
+    pub fn save_power(&mut self) {
+        let rest = match self.config.screen.save_power {
+            SavePower::Never => false,
+            SavePower::Always => true,
+            SavePower::Battery => self.ui.stats.battery.is_some_and(|(_, charging)| !charging),
+        };
+        if RESTING.swap(rest, std::sync::atomic::Ordering::Relaxed) != rest {
+            self.queue_redraw();
+        }
+    }
+
     /// Says so before the light goes out.
     fn warn_of_battery(&mut self, before: Option<(u8, bool)>, now: Option<(u8, bool)>) {
         let (Some((now, false)), before) = (now, before.map_or(100, |(b, charging)| if charging { 100 } else { b })) else { return };

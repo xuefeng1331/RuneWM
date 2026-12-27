@@ -58,6 +58,7 @@ mod tips;
 mod tray;
 mod ui;
 mod ways;
+mod walk;
 mod widgets;
 mod xwayland;
 

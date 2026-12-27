@@ -92,6 +92,8 @@ impl Power {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Choice {
     Run(String),
+    /// the same in a terminal
+    RunIn(String),
     /// an app from the list, and how it starts
     App(String, String),
     /// into the clipboard
@@ -554,14 +556,23 @@ impl Menu {
     fn made_of_query(&self) -> Vec<Item> {
         let (query, set) = (self.query.trim(), &self.set);
         let line = |icon, label: String, note: &str, choice| Item { icon, ..Item::new(label, note, choice) };
+        let run = |command: &str| [
+            line('\u{f040a}', command.into(), "run", Choice::Run(command.into())),
+            line('\u{f018d}', command.into(), "run in a terminal", Choice::RunIn(command.into())),
+        ];
         if let Some(command) = query.strip_prefix('>').map(str::trim).filter(|_| set.apps_commands) {
-            return if command.is_empty() { Vec::new() } else { vec![line('\u{f018d}', command.into(), "run", Choice::Run(command.into()))] };
+            return if command.is_empty() { Vec::new() } else { run(command).into() };
         }
         let mut out: Vec<Item> = launch::sum(query).filter(|_| set.apps_sums).map(|is| line('\u{f00ec}', format!("= {is}"), "copy", Choice::Copy(is))).into_iter().collect();
+        let unknown = || self.items.iter().all(|i| apps::rank(&i.label, &i.words, query).is_none());
         let asked = query.strip_prefix('?').map(str::trim);
         let words = asked.unwrap_or(query);
-        if !set.apps_web.is_empty() && !words.is_empty() && (asked.is_some() || out.is_empty() && self.items.iter().all(|i| apps::rank(&i.label, &i.words, query).is_none())) {
+        if !set.apps_web.is_empty() && !words.is_empty() && (asked.is_some() || out.is_empty() && unknown()) {
             out.push(line('\u{f059f}', words.into(), "search the web", Choice::Web(launch::web(&set.apps_web, words))));
+        }
+        // a program without an entry of its own
+        if set.apps_commands && asked.is_none() && unknown() && query.split_whitespace().next().is_some_and(apps::in_path) {
+            out.splice(0..0, run(query));
         }
         out
     }

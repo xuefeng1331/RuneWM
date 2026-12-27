@@ -511,6 +511,7 @@ impl Ui {
             r.loc += strip.loc;
         }
         // in the bar, as all that is painted
+        let ring = hot.filter(|_| self.walk.is_some()).and_then(|(part, at)| self.place_of(part, at)).map(|r| Px::new(r.loc - strip.loc, r.size));
         let hot = hot.and_then(|(part, at)| Some((part, self.place_of(part, at)?.loc - strip.loc)));
         let on_screen = |r: &Px| Px::new(r.loc + strip.loc, r.size);
         self.spots = spots.iter().map(on_screen).zip(groups.iter().flatten().map(|p| p.0)).collect();
@@ -524,7 +525,7 @@ impl Ui {
             Bit::Picture(p, icon) => format!("{p:?}{:p}", Rc::as_ptr(icon)),
             _ => String::new(),
         }).collect();
-        let what = (look.stamp, (strip.size.w, strip.size.h), &says, wm.ws, (chip * ruler.slot as f32) as i32, used.as_slice(), hot.map(|(p, at)| (p, at.x, at.y)), glow.map(|(ws, g)| (ws, (g * 50.0) as i32)));
+        let what = (look.stamp, (strip.size.w, strip.size.h), &says, wm.ws, (chip * ruler.slot as f32) as i32, used.as_slice(), hot.map(|(p, at)| (p, at.x, at.y)), ring.is_some(), glow.map(|(ws, g)| (ws, (g * 50.0) as i32)));
         self.bar.show(what, || {
             let mut c = Canvas::new(strip.size.w, strip.size.h);
             // where something is on its way from one end to the other
@@ -706,6 +707,10 @@ impl Ui {
                     at += length;
                 }
             }
+            // where the keys are; it has to be seen on every colour there is
+            if let Some(r) = ring {
+                c.ring(r, radius.min(r.size.h / 2), 2, |_, _| dress(look, along(r)).text);
+            }
             c
         });
         moving
@@ -803,7 +808,7 @@ impl Rune {
         let thick = if on_side(look) { strip.size.w } else { strip.size.h } + look.bar_margin;
         let menu = self.ui.menu.as_ref().is_some_and(|m| matches!(m.kind, crate::menu::Kind::Drop(_)));
         // a little further than it is, so it doesn't go while somebody aims
-        let there = !look.bar_hide || menu || edge <= if self.ui.bar_shown.0 { thick + 12 } else { 1 };
+        let there = !look.bar_hide || menu || self.ui.walk.is_some() || edge <= if self.ui.bar_shown.0 { thick + 12 } else { 1 };
         if there != self.ui.bar_shown.0 {
             self.ui.bar_shown = (there, Some(Run::new(self.time(), 200, look)));
             self.queue_redraw();

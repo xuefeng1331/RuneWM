@@ -33,6 +33,7 @@ impl SessionLockHandler for Rune {
         }
         info!("locking");
         self.lock.on = true;
+        self.leave_bar();
         self.lock.surface = None;
         self.lock.owner = Some(confirmation.ext_session_lock().clone());
         self.lock.waiting = Some(confirmation);
