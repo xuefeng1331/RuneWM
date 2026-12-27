@@ -166,6 +166,7 @@ pub struct Rune {
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
     pub clips: crate::clips::Clips,
+    pub places: crate::places::Places,
     /// to the services behind parts of the bar
     pub lines: Lines,
     pub tray: Tray,
@@ -376,6 +377,7 @@ impl Rune {
             repeat: None,
             poke_stats: None,
             clips: Default::default(),
+            places: crate::places::Places::load(),
             lines: Lines::default(),
             tray: Tray::default(),
             net: Net::default(),

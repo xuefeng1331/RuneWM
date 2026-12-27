@@ -110,6 +110,8 @@ impl Rune {
     /// Leaves everything the way the next desktop needs it.
     pub fn end_session(&mut self, bus: Option<Child>) {
         self.handle.remove(self.door);
+        let all: Vec<u64> = self.wm.wins.iter().map(|w| w.id).collect();
+        all.into_iter().for_each(|id| self.note_place(id));
         if self.session == Session::Alone {
             let told = told();
             let ours = |name: &str, value: &str| told.lines().any(|line| line.strip_prefix(name).and_then(|l| l.strip_prefix('=')) == Some(value));

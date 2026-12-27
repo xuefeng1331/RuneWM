@@ -151,7 +151,7 @@ def test_volume(n):
     n.click(*n.bar("volume"), 0x111)
     n.until(lambda: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" in stubs(n), "mute")
     n.msg("axis", -1)
-    n.until(lambda: "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" in stubs(n), "louder")
+    n.until(lambda: "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+" in stubs(n), "louder")
     n.msg("key", 114, 1)  # held
     n.until(lambda: stubs(n).count("5%-") > 5, "quieter and quieter")
     n.msg("key", 114, 0)

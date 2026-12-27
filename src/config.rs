@@ -145,6 +145,11 @@ named!(/// Where notifications show up.
     Corner { TopRight = "topright", Top = "top", TopLeft = "topleft", BottomRight = "bottomright", Bottom = "bottom", BottomLeft = "bottomleft" });
 named!(NoteStyle { Card = "card", Small = "small", Line = "line" });
 named!(NotePicture { Off = "off", Picture = "picture", Letters = "letters" });
+named!(/// Where a new floating window opens.
+    FloatPlace { Middle = "middle", Mouse = "mouse", Room = "room" });
+named!(/// What a press on a title does.
+    TitleDoes { Nothing = "nothing", Maximize = "maximize", Fullscreen = "fullscreen", Minimize = "minimize", Float = "float", Top = "top", Close = "close", Menu = "menu" });
+named!(TitleWheel { Nothing = "nothing", Opacity = "opacity", Workspace = "workspace" });
 named!(/// When the quick display comes after a key.
     QuickShow { Auto = "auto", On = "on", Off = "off" });
 named!(QuickStyle { Blocks = "blocks", Line = "line", Runes = "runes", Number = "number" });
@@ -835,6 +840,13 @@ pub struct Config {
     pub night_theme: String,
     pub night_wallpaper: String,
     pub night_hours: Night,
+    pub float_place: FloatPlace,
+    pub float_remember: bool,
+    /// two quick presses, the middle button and the right one
+    pub title_double: TitleDoes,
+    pub title_middle: TitleDoes,
+    pub title_right: TitleDoes,
+    pub title_wheel: TitleWheel,
     pub quick: Quick,
     pub shots: Shots,
     /// percent the speakers may reach
@@ -1125,7 +1137,7 @@ impl Default for Config {
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
-            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, float_place: FloatPlace::Middle, float_remember: false, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
@@ -1329,6 +1341,7 @@ fields! {
     "wallpaper_time" => look.wallpaper_time,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
+    "float_place" => float_place, "float_remember" => float_remember, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
     "quick" => quick.show, "quick_for" => quick.of, "quick_style" => quick.style, "quick_letters" => quick.letters, "quick_at" => quick.at,
     "quick_length" => quick.length, "quick_time" => quick.time, "volume_most" => volume_most,
     "shots_folder" => shots.folder, "shots_name" => shots.name, "shots_save" => shots.save, "shots_copy" => shots.copy, "shots_pointer" => shots.pointer,

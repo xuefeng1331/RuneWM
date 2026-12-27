@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Alone, Beyond, Effect, Look, NewTiles, WindowMode, Switch},
+    config::{Alone, Beyond, Effect, FloatPlace, Look, NewTiles, WindowMode, Switch},
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Plan, Rect, Tiling, Tree, neighbour},
@@ -675,6 +675,10 @@ impl Rune {
             floating = !self.add_tile(&mut tree, id, ws, target, area);
             self.wm.trees[ws] = tree;
         }
+        // a dialog belongs to its window, and a rule knows better
+        let alone = floating && parent.is_none() && pocket.is_none() && !is_dialog(&window);
+        let known = self.places.of(&app_id(&window)).filter(|_| self.config.float_remember && alone && rule.at.is_none() && rule.size.is_none());
+        let maximized = maximized || known.is_some_and(|(_, big)| big);
         let drawn = window.geometry().size;
         let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
         // a game keeps the keyboard when something unrelated opens behind it
@@ -695,10 +699,31 @@ impl Rune {
             let mut at = (around.x + (around.w - w) / 2, around.y + (around.h - h) / 2);
             // a bit further than the last one, or it would hide all of it
             let taken = |at: (i32, i32)| self.wm.wins.iter().any(|w| w.ws == ws && w.floating && !w.minimized && (w.rect.x, w.rect.y) == at);
+            if parent.is_none() {
+                at = match self.config.float_place {
+                    FloatPlace::Middle => at,
+                    FloatPlace::Mouse => {
+                        let mouse = self.pointer.current_location();
+                        let at = Rect::new(mouse.x as i32 / CW - w / 2, mouse.y as i32 / CH - h / 2, w, h).clamp_to(area);
+                        (at.x, at.y)
+                    }
+                    FloatPlace::Room => {
+                        let others: Vec<Rect> = self.wm.wins.iter().filter(|w| w.ws == ws && w.floating && !w.minimized).map(|w| w.rect).collect();
+                        crate::places::roomiest((w, h), &others, area)
+                    }
+                };
+            }
+            if let Some((place, _)) = known {
+                at = (place.x, place.y);
+            }
             while parent.is_none() && taken(at) && at.0 + w + 3 <= area.x + area.w && at.1 + h + 2 <= area.y + area.h {
                 at = (at.0 + 3, at.1 + 2);
             }
             win.fit(drawn, at, area);
+            let own_size = win.float_rect;
+            if let (Some(at), Some((place, _))) = (win.float_rect, known) && fixed_size(&win.window).is_none() {
+                win.float_rect = Some(Rect { w: place.w, h: place.h, ..at }.clamp_to(area));
+            }
             if let Some(at) = win.float_rect {
                 let place = rule.place(at, area, (CW, CH));
                 // an app that doesn't do as it is told keeps its size
@@ -707,6 +732,10 @@ impl Rune {
             if pocket.is_some() && rule.size.is_none() && fixed_size(&win.window).is_none() {
                 let r = Rect::centred_in(area.w * 7 / 10, area.h * 7 / 10, area);
                 win.float_rect = Some(if rule.at.is_some() { rule.place(r, area, (CW, CH)) } else { r });
+            }
+            // what was left over from the size the app picked is gone when it gets another one
+            if let (Some(now), Some(own)) = (win.float_rect, own_size) {
+                win.slack = (if now.w == own.w { win.slack.0 } else { 0 }, if now.h == own.h { win.slack.1 } else { 0 });
             }
             win.pocket = pocket;
             win.rect = win.float_rect.unwrap_or(area);
@@ -737,9 +766,18 @@ impl Rune {
         }
     }
 
+    /// Remembers where a floating window is, for the next one of the same app.
+    pub fn note_place(&mut self, id: u64) {
+        let Some(win) = self.wm.get(id).filter(|w| self.config.float_remember && w.floating && w.pocket.is_none()) else { return };
+        if self.wm.parent_of(&win.window).is_none() && !is_dialog(&win.window) && let Some(at) = win.float_rect {
+            self.places.keep(&win.app_id(), at, win.maximized);
+        }
+    }
+
     /// Takes a window off the screen for good.
     pub fn unmap(&mut self, id: u64) {
         self.leave(id, None);
+        self.note_place(id);
         let Some(i) = self.wm.wins.iter().position(|w| w.id == id) else { return };
         let win = self.wm.wins.remove(i);
         self.space.unmap_elem(&win.window);

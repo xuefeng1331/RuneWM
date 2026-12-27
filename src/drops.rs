@@ -8,9 +8,11 @@ use crate::{
     desk::word,
     files::{self, File, Job},
     ime,
+    input::Action,
     menu::{Form, Item, Kind},
     net, players,
     share::What,
+    shell::WORKSPACES,
     stats::clock,
     state::Rune,
     text::fit,
@@ -58,6 +60,10 @@ pub enum Act {
     /// that many months on
     Month(i32),
     Desk(Do),
+    /// something with this window
+    Win(u64, Action),
+    /// how much can be seen through it
+    See(u64, i32),
 }
 
 /// What can be done with the desktop, and with the icons that are picked.
@@ -84,7 +90,7 @@ pub enum Do {
 
 /// What a menu of the desktop shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Page { #[default] Main, Order, With, Rename, Empty, Widgets }
+pub enum Page { #[default] Main, Order, With, Rename, Empty, Widgets, Send, Quit }
 
 impl Act {
     /// The same for something that was pulled to `to` percent.
@@ -92,6 +98,7 @@ impl Act {
         match self {
             Self::Volume(id, _) => Self::Volume(*id, to),
             Self::Light(_) => Self::Light(to.max(10)),
+            Self::See(id, _) => Self::See(*id, to.max(20)),
             act => act.clone(),
         }
     }
@@ -163,6 +170,7 @@ impl Rune {
             BarPart::Desktop => self.desktop_items(),
             BarPart::Icon => self.icon_items(),
             BarPart::Widget(which) => self.widget_items(which),
+            BarPart::Window(id) | BarPart::Title(id) => self.window_items(id),
             BarPart::Sharing => ("Who can see your screen".into(), self.sharing_items()),
             BarPart::Volume | BarPart::Mic => ("Sound".into(), self.sound_items()),
             BarPart::Brightness => ("Brightness".into(), vec![Item::act(Form::Slide(self.ui.stats.light.unwrap_or(100)), '\u{f00df}', "Screen", "", Act::Light(0))]),
@@ -177,6 +185,63 @@ impl Rune {
             }).collect()),
             BarPart::Tray(id) => self.tray_items(id),
             _ => Default::default(),
+        }
+    }
+
+    /// Everything that can be done with a window. Nothing once it is gone, and then the menu goes, too.
+    fn window_items(&self, id: u64) -> (String, Vec<Item>) {
+        let Some(win) = self.wm.get(id) else { return Default::default() };
+        let does = |icon, label: &str, note: &str, action| line(icon, label, note, Act::Win(id, action));
+        let title = crate::text::fit(&win.title(), 34);
+        if self.opened.page == Page::Send {
+            let mut out: Vec<Item> = (0..WORKSPACES).map(|ws| {
+                let many = self.wm.wins.iter().filter(|w| w.ws == ws).count();
+                let note = match many { _ if ws == win.ws => "it is here".into(), 0 => String::new(), 1 => "1 window".into(), n => format!("{n} windows") };
+                does(' ', &format!("Workspace {}", ws + 1), &note, Action::Send { ws, follow: false })
+            }).collect();
+            out.push(line('\u{f0141}', "Back", "", Act::Desk(Do::Page(Page::Main))));
+            return (title, out);
+        }
+        if self.opened.page == Page::Quit {
+            return ("What isn't saved there is lost".into(), vec![
+                line('\u{f0156}', "Leave it open", "", Act::Desk(Do::Page(Page::Main))),
+                does('\u{f068c}', "Force it to quit", "", Action::Kill),
+            ]);
+        }
+        let mut out = Vec::new();
+        if win.minimized {
+            out.push(does('\u{f05b2}', "Bring it back", "", Action::Show(id)));
+        } else {
+            out.push(does('\u{f05b0}', "Hide", "", Action::Minimize));
+            if crate::shell::fixed_size(&win.window).is_none() {
+                out.push(does('\u{f05af}', if win.maximized { "Smaller again" } else { "As big as possible" }, "", Action::Maximize));
+            }
+            out.push(does('\u{f0293}', if win.fullscreen { "Leave fullscreen" } else { "Fullscreen" }, "", Action::Fullscreen));
+            if self.config.window_mode == crate::config::WindowMode::Tiles && win.pocket.is_none() {
+                out.push(switch('\u{f0e4c}', "Floats over the tiles", win.floating, Act::Win(id, Action::Float)));
+            }
+            out.push(switch('\u{f0403}', "Always on top", win.top, Act::Win(id, Action::Top)));
+        }
+        out.push(line('\u{f05b4}', "To another workspace", "more", Act::Desk(Do::Page(Page::Send))));
+        out.push(Item::act(Form::Slide(win.opacity.unwrap_or(100)), '\u{f05cc}', "Opacity", "", Act::See(id, 100)));
+        out.push(does('\u{f0156}', "Close", "", Action::Close));
+        out.push(line('\u{f068c}', "Force it to quit", "more", Act::Desk(Do::Page(Page::Quit))));
+        (title, out)
+    }
+
+    /// Does something with a window, wherever it is; never with another one.
+    pub fn with_window(&mut self, id: u64, action: Action) {
+        match action {
+            _ if self.wm.get(id).is_none() => {}
+            Action::Close => self.close(id),
+            Action::Kill => self.kill(id),
+            Action::Send { ws, follow } => self.send_to(id, ws, follow),
+            action => {
+                self.show(id);
+                if self.wm.focused() == Some(id) {
+                    self.run(action);
+                }
+            }
         }
     }
 
@@ -712,6 +777,13 @@ impl Rune {
             Act::Seen(stamp) => self.go_to_seen(stamp),
             Act::ClearSeen => self.past.clear(),
             Act::Month(by) => self.opened.month += by,
+            Act::See(id, to) => if let Some(win) = self.wm.get_mut(id) {
+                win.opacity = Some(to);
+            },
+            Act::Win(id, action) => {
+                self.close_menu();
+                self.with_window(id, action);
+            }
         }
         self.queue_redraw();
     }

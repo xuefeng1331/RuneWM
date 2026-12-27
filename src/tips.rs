@@ -80,7 +80,7 @@ impl Ui {
             BarPart::Sharing => "Your screen is being shared".into(),
             BarPart::Mode => format!("Leave {}", self.mode),
             BarPart::Own(i) => self.says.get(i).zip(look.own.get(i)).map_or(String::new(), |(says, own)| format!("{}: {says}", own.name)),
-            BarPart::Desktop | BarPart::Icon | BarPart::Widget(_) => String::new(),
+            BarPart::Desktop | BarPart::Icon | BarPart::Title(_) | BarPart::Widget(_) => String::new(),
         }
     }
 

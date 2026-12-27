@@ -34,6 +34,7 @@ mod notes;
 mod overview;
 mod panel;
 mod players;
+mod places;
 mod quick;
 mod render;
 mod rules;

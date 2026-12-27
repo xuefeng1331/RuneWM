@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -389,6 +389,16 @@ pub const PAGES: &[Page] = &[
             s("button_text", "Letters on the buttons", Ideas(&["_ + x", "− □ ×", "ᛚ ᛟ ᚷ", "▁ ▢ ✕", "[_] [+] [x]"]),
                 "Minimize, maximize and close, with spaces between").when("buttons=text"),
             s("buttons_side", "Side of the buttons", Names(Side::NAMES), "Left is where Macs have them, right is where Windows has them").when("buttons!=off"),
+        ]),
+        g("Clicks on the title", &[
+            s("title_double", "Two quick clicks", Names(TitleDoes::NAMES), "The first of them already takes hold of the window").when("title!=off"),
+            s("title_middle", "Middle button", Names(TitleDoes::NAMES), "The wheel is also a button").when("title!=off"),
+            s("title_right", "Right button", Names(TitleDoes::NAMES), "The menu has everything that can be done with a window").when("title!=off"),
+            s("title_wheel", "Wheel", Names(TitleWheel::NAMES), "Turned while the mouse is on a title").when("title!=off"),
+        ]),
+        g("Floating windows", &[
+            s("float_place", "They open", Names(FloatPlace::NAMES), "Dialogs always open over their window"),
+            s("float_remember", "Remember their place", ON, "An app opens where and as big as you closed it"),
         ]),
         g("Overview", &[
             s("overview_shows", "Small workspaces show", Names(OverviewShows::NAMES), "Super+O shows all workspaces at once"),
@@ -856,6 +866,20 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("switch_way", "auto") => "like the bar",
         ("switch_way", "across") => "side by side",
         ("switch_way", "down") => "below each other",
+        ("float_place", "middle") => "in the middle",
+        ("float_place", "mouse") => "at the mouse",
+        ("float_place", "room") => "where there is room",
+        ("title_double" | "title_middle" | "title_right", what) => match what {
+            "maximize" => "as big as possible",
+            "minimize" => "hides it",
+            "float" => "floats it, or tiles it",
+            "top" => "keeps it on top",
+            "close" => "closes it",
+            "menu" => "opens its menu",
+            _ => return None,
+        },
+        ("title_wheel", "opacity") => "makes it see-through",
+        ("title_wheel", "workspace") => "takes it to the next workspace",
         ("wallpaper_as", "letters") => "letterscape",
         ("wallpaper_change", "runes") => "Runecast",
         ("wallpaper_fit", "fill") => "fill the screen",

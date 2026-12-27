@@ -160,12 +160,10 @@ impl Rune {
         };
         let (out, news) = channel::channel::<Vec<u8>>();
         let added = self.handle.insert_source(news, move |event, _, state| {
-            if let channel::Event::Msg(data) = event && let Ok(text) = String::from_utf8(data) {
-                if state.clips.count == count {
-                    let most = state.clips_most();
-                    state.clips.keep(text.into(), most);
-                    state.renew_clips();
-                }
+            if let channel::Event::Msg(data) = event && let Ok(text) = String::from_utf8(data) && state.clips.count == count {
+                let most = state.clips_most();
+                state.clips.keep(text.into(), most);
+                state.renew_clips();
             }
         });
         if asked && added.is_ok() {

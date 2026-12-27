@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::{BarWheel, Config, Effect, Shots},
+    config::{BarWheel, Config, Effect, Shots, TitleDoes, TitleWheel},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -441,7 +441,7 @@ impl Rune {
                 Kind::Drop(part) => {
                     self.before_drop(part);
                     let at = self.pointer.current_location().to_i32_floor::<i32>();
-                    let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
+                    let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Title(_) | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
                         self.ui.place_of(part, (at.x, at.y)).unwrap_or(screen)
                     };
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
@@ -576,8 +576,7 @@ impl Rune {
                 crate::launch::Used::note(&id);
                 self.spawn(&command);
             }
-            Choice::Copy(text) if crate::apps::in_path("wl-copy") => self.spawn(&format!("printf %s '{text}' | wl-copy")),
-            Choice::Copy(text) => self.say(&text, "Install wl-clipboard to have it copied."),
+            Choice::Copy(text) => self.copy(text.into()),
             Choice::Web(address) => self.spawn(&format!("xdg-open {}", quoted(&address))),
             Choice::Window(id) => self.show(id),
             Choice::Power(Power::Lock) => self.run(Action::Lock),
@@ -1239,7 +1238,7 @@ impl Rune {
                 BarPart::Ime => if let Some(line) = &self.lines.ime { line.ask(crate::ime::Wish::Toggle) },
                 BarPart::Language => self.next_language(-1),
                 BarPart::Tiling => self.change_tiling(Err(-1)),
-                BarPart::Window(id) => if button == MIDDLE { self.close(*id) } else { self.minimize(*id) },
+                BarPart::Window(id) => if button == MIDDLE { self.close(*id) } else { self.open_menu(Kind::Drop(BarPart::Window(*id))) },
                 _ => {}
             },
             (Hit::Bar(Some(part)), _) => match part {
@@ -1328,10 +1327,11 @@ impl Rune {
                     let (now, last) = (self.time(), self.title_click);
                     self.title_click = Some((*id, now));
                     let twice = last.is_some_and(|(before, then)| before == *id && now.saturating_sub(then) < Duration::from_millis(400));
-                    let win = self.wm.get(*id).unwrap();
-                    if twice && fixed_size(&win.window).is_none() {
+                    let does = self.config.title_double;
+                    let can = does != TitleDoes::Maximize || fixed_size(&self.wm.get(*id).unwrap().window).is_none();
+                    if twice && can && does != TitleDoes::Nothing {
                         self.title_click = None;
-                        self.set_maximized(*id, !win.maximized);
+                        self.on_title(*id, does);
                     } else {
                         self.start_move(*id);
                     }
@@ -1340,10 +1340,25 @@ impl Rune {
                     self.start_resize(*id, Edges { left: *left, right: *right, top: false, bottom: *bottom })
                 }
             },
-            (Hit::Frame(id, Some(Part::Title)), _) if button == MIDDLE => self.close(*id),
+            (Hit::Frame(id, Some(Part::Title)), _) if button == MIDDLE => self.on_title(*id, self.config.title_middle),
+            (Hit::Frame(id, Some(Part::Title)), _) if button == RIGHT => self.on_title(*id, self.config.title_right),
             _ => {}
         }
         true
+    }
+
+    fn on_title(&mut self, id: u64, does: TitleDoes) {
+        let action = match does {
+            TitleDoes::Nothing => return,
+            TitleDoes::Menu => return self.open_menu(Kind::Drop(BarPart::Title(id))),
+            TitleDoes::Maximize => Action::Maximize,
+            TitleDoes::Fullscreen => Action::Fullscreen,
+            TitleDoes::Minimize => Action::Minimize,
+            TitleDoes::Float => Action::Float,
+            TitleDoes::Top => Action::Top,
+            TitleDoes::Close => Action::Close,
+        };
+        self.with_window(id, action);
     }
 
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
@@ -1359,6 +1374,21 @@ impl Rune {
         if let Hit::Frame(id, Some(Part::Tab(_))) = hit && notches != 0.0 && !self.lock.on {
             self.focus(id);
             return self.focus_step(notches.signum() as i32);
+        }
+        if let Hit::Frame(id, Some(Part::Title)) = hit && notches != 0.0 && !self.lock.on {
+            let by = notches.signum() as i32;
+            match self.config.title_wheel {
+                TitleWheel::Nothing => {}
+                TitleWheel::Opacity => if let Some(win) = self.wm.get_mut(id) {
+                    win.opacity = Some((win.opacity.unwrap_or(100) - 5 * by).clamp(20, 100));
+                    self.queue_redraw();
+                },
+                TitleWheel::Workspace => {
+                    let ws = self.wm.get(id).map_or(0, |w| w.ws as i32) + by;
+                    if (0..WORKSPACES as i32).contains(&ws) { self.send_to(id, ws as usize, true) }
+                }
+            }
+            return;
         }
         if matches!(hit, Hit::Bar(_)) && notches != 0.0 && !self.lock.on && self.own_click(if notches > 0.0 { "down" } else { "up" }) {
             return;
