@@ -453,10 +453,14 @@ impl Rune {
     }
 
     pub fn show_wrong(&mut self) {
+        const WRONG: &str = "Something in the settings is wrong";
         if !self.config_wrong.is_empty() {
             let text = self.config_wrong.join("\n");
             warn!("settings: {text}");
-            self.say("Something in the settings is wrong", &text);
+            self.say(WRONG, &text);
+        } else if let Some(id) = self.ui.notes.iter().find(|n| n.says().starts_with(&format!("RuneWM|{WRONG}"))).map(|n| n.id()) {
+            // it has been put right
+            self.drop_note(id, crate::notes::Gone::Dismissed);
         }
     }
 

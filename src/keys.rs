@@ -168,7 +168,8 @@ pub fn words(action: &str) -> String {
         "volume" => format!("Volume up by {}%", rest.trim_start_matches('+')),
         "pocket" => format!("Take out the pocket {}", rest.split(' ').next().unwrap_or("")),
         "mode" => format!("Shortcuts of the mode {rest}"),
-        "set" => match rest.split_once(' ').and_then(|(key, value)| Some((crate::settings::find(key)?, value.trim()))) {
+        "set" => match rest.split_once(' ').or(Some((rest, ""))).and_then(|(key, value)| Some((crate::settings::find(key)?, value.trim()))) {
+            Some((s, "")) => format!("{}: as usual", s.name),
             Some((s, "toggle")) => format!("{}: on or off", s.name),
             Some((s, value)) => format!("{}: {value}", s.name),
             None => action.into(),
@@ -451,8 +452,8 @@ pub fn action(text: &str) -> Result<Action, String> {
     let ws = || rest.parse().ok().filter(|n| (1..=WORKSPACES).contains(n)).map(|n| n - 1)
         .ok_or(format!("{word} needs a workspace from 1 to {WORKSPACES}, got {rest:?}"));
     let found = match word {
-        "set" => return rest.split_once(' ').map(|(key, value)| A::Set(key.into(), value.trim().into()))
-            .ok_or(format!("set needs a setting and a value, got {rest:?}")),
+        // nothing after it is a value, too: the theme's own colour, or no shader
+        "set" if !rest.is_empty() => return Ok(rest.split_once(' ').map_or(A::Set(rest.into(), String::new()), |(key, value)| A::Set(key.into(), value.trim().into()))),
         "run" if !rest.is_empty() => return Ok(A::Run(rest.into())),
         "focus" => return dir().map(A::Focus),
         "push" => return dir().map(A::Push),
@@ -588,7 +589,7 @@ mod tests {
         assert_eq!(find(&binds, Keysym::q), None);
         binds.add("super+f5 = workspace 3").unwrap();
         assert_eq!(find(&binds, Keysym::F5), Some(Action::Go(2)));
-        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set gaps", "= close",
+        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set", "= close",
             "click = close", "scrollup = close", "release super+click = drag", "[] a = close", "[a b] a = close", "[off] a = close", "release = close",
             "super+a = wider 0", "super+a = pocket x", "super+a = close then dance"] {
             assert!(binds.add(bad).is_err(), "{bad}");

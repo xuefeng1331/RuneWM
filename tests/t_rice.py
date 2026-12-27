@@ -118,11 +118,16 @@ def test_own_shaders(n):
     (folder / "red.frag").write_text("vec4 own(vec2 at, vec2 size, float t) { return nonsense; }\n")
     n.until(lambda: "note" in n.msg("state"), "a word about it")
     n.until(lambda: near(pixels(n, "shown")(900, 600), (0x40, 0x60, 0x80)), "a normal picture")
+    # without a value it is off again
+    n.msg("do", "set", "screen_shader")
+    assert n.msg("get", "screen_shader").strip() == ""
     # one that isn't there
     n.expected += ["nothing.frag"]
     config(n).write_text(NEW + "screen_shader = nothing.frag\nopen = own\nclose = own\neffect_shader = waves.frag\nanimations = on\nopen_time = 600\n")
     time.sleep(.25)
     assert "nothing.frag" in n.msg("state")
+    config(n).write_text(config(n).read_text().replace("screen_shader = nothing.frag\n", ""))
+    n.until(lambda: "nothing.frag" not in n.msg("state"), "the message to go once the file is right")
     n.app("b")
     n.until(lambda: "moving true" in n.msg("state"), "it to come with the shader")
     n.still()
