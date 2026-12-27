@@ -238,6 +238,32 @@ def test_lists(n):
     n.until(lambda: n.state() is not None and "bar-own0" not in n.raw, "it to leave the bar")
 
 
+def test_click_away(n):
+    """a click on nothing closes a list or a field, and only then the settings"""
+    n.keys("super", "comma")
+    press(n, "page Animations")
+    n.msg("do", "set", "animations", "on")
+    open_lists = lambda: [r for r in rows(n) if r.startswith("list")]
+    x, y, w, h = [int(v) for v in n.raw_line("menu")[2:]]
+    # a free place in the window, one outside of it, and the field itself once more
+    for away in [(x + w - 14, y + h - 14), (5, 700), None]:
+        mark(n, "Windows appear")
+        press(n, "field")
+        assert open_lists(), rows(n)
+        n.still()
+        n.click(*away) if away else press(n, "field")
+        assert not open_lists() and n.menu(), (away, rows(n))
+        assert "open =" not in saved(n), saved(n)
+    # what was typed into a field counts
+    press(n, "page Bar")
+    mark(n, "Clock")
+    press(n, "field"), write(n, "abc")
+    n.click(5, 700)
+    assert "clock = abc" in saved(n) and n.menu(), saved(n)
+    n.click(5, 700)
+    assert not n.menu()
+
+
 def test_pick_from_a_list(n):
     n.keys("super", "comma")
     press(n, "page Animations")

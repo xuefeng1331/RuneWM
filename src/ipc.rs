@@ -209,7 +209,7 @@ impl Rune {
         }
         if let Some((menu, panel)) = self.ui.menu.as_ref().and_then(|m| Some((m, m.panel.as_ref()?))) {
             for (i, (x, y, name)) in panel.buttons().into_iter().enumerate() {
-                let _ = writeln!(out, "button{i} {} {} {name}", menu.rect.loc.x + x, menu.rect.loc.y + y);
+                let _ = writeln!(out, "button{i} {} {} {name}", menu.inside().0 + x, menu.inside().1 + y);
             }
         }
         for window in &self.x11.loose {

@@ -289,6 +289,60 @@ fn colour(look: &Look, focused: bool, lit: f32, line: Px, x: i32, y: i32) -> Rgb
     mix(own, 0xffffff, (1.0 - (front - way) / 0.14).max(0.0) * 0.85)
 }
 
+/// How much the frame of one of our own panels takes on each side, and above and below.
+pub fn rim(look: &Look) -> (i32, i32) {
+    if look.frame.written() { (CW, CH) } else { (0, 0) }
+}
+
+/// Something to paint one of our own panels on.
+pub fn sheet(look: &Look, w: i32, h: i32) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    c.round(px(0, 0, w, h), radius(look), look.theme.surface);
+    c
+}
+
+/// Gives a panel the same frame as the window with the focus, in another colour if there is one.
+pub fn framed(mut inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, fonts: &mut Fonts) -> Canvas {
+    let t = &look.theme;
+    if !look.frame.written() {
+        let whole = px(0, 0, inside.w, inside.h);
+        let hue = |x: i32, y: i32| other.unwrap_or_else(|| colour(look, true, 1.0, whole, x, y));
+        match look.frame {
+            Frame::Double => for far in [0, 4] {
+                inside.ring(px(far, far, whole.size.w - 2 * far, whole.size.h - 2 * far), radius(look), 2, hue);
+            },
+            _ => inside.ring(whole, radius(look), look.border.max(1), hue),
+        }
+        return inside;
+    }
+    let (w, h) = (inside.w + 2 * CW, inside.h + 2 * CH);
+    let whole = px(0, 0, w, h);
+    let hue = |x: i32, y: i32| colour(look, true, 1.0, whole, x, y);
+    let ink = |x: i32, y: i32| other.unwrap_or_else(|| ink_of(look, true, &hue, x, y));
+    let l = letters(look, true);
+    let mut c = Canvas::new(w, h);
+    c.rect(whole, t.surface);
+    for (y, line) in [(0, [l[0], l[1], l[2]]), (h - CH, [l[6], l[5], l[4]])] {
+        for x in (0..w).step_by(CW as usize) {
+            let letter = if x == 0 { line[0] } else if x + CW >= w { line[2] } else { line[1] };
+            c.text(fonts, x, y, &letter.to_string(), ink(x, y), false);
+        }
+    }
+    for y in (CH..h - CH).step_by(CH as usize) {
+        c.text(fonts, 0, y, &l[7].to_string(), ink(0, y), false);
+        c.text(fonts, w - CW, y, &l[3].to_string(), ink(w - CW, y), false);
+    }
+    let title = fit(title, w / CW - 8);
+    if !title.is_empty() {
+        c.rect(px(2 * CW, 0, (text_cols(&title) + 4) * CW, CH), t.surface);
+        let x = c.text(fonts, 2 * CW, 0, "[ ", ink(2 * CW, 0), false);
+        let x = c.text(fonts, x, 0, &title, t.text, true);
+        c.text(fonts, x, 0, " ]", ink(x, 0), false);
+    }
+    c.paste(&inside, CW, CH);
+    c
+}
+
 /// The title and the buttons that sit on the line on top.
 fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, fonts: &mut Fonts) {
     let t = &look.theme;

@@ -286,21 +286,25 @@ impl Rune {
         let open = self.ui.menu.as_ref().map(|m| m.kind);
         self.drop_menu();
         if open != Some(kind) && self.output.is_some() {
-            let (screen, look) = (self.menu_room(), &self.config.look);
+            let (screen, look) = (self.menu_room(), &self.config.look.clone());
             let run = Run::new(self.time(), if kind == Kind::Windows { 120 } else { 260 }, look);
             let menu = match kind {
-                Kind::Apps => Menu::apps(installed(&self.config.terminal), screen, run),
-                Kind::Windows => Menu::windows(&self.wm, screen, run),
+                Kind::Apps => Menu::apps(installed(&self.config.terminal), look, screen, run),
+                Kind::Windows => Menu::windows(&self.wm, look, screen, run),
                 Kind::Settings => {
                     let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
                     let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
                     self.look_for_sound();
-                    Menu::settings(Panel::new(&self.config, around, screen), screen, run)
+                    Menu::settings(Panel::new(&self.config, around, Menu::less(screen, crate::frame::rim(look))), look, screen, run)
                 }
-                Kind::Power => Menu::power(screen, run),
+                Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
                     let (title, choices) = self.share_choices();
-                    Menu::share(title, choices, screen, run)
+                    Menu::share(title, choices, look, screen, run)
+                }
+                Kind::Drop(part) => {
+                    let anchor = self.ui.parts.iter().find(|(_, p)| *p == part).map_or(screen, |(r, _)| *r);
+                    Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
             };
             self.end_drag();
@@ -382,12 +386,13 @@ impl Rune {
             }
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
+            Choice::Act(act) => return self.act(act.clone()),
             _ => {}
         }
         let ask = self.take_ask();
         self.close_menu();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Act(_) => {}
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
@@ -863,7 +868,7 @@ impl Rune {
             });
         }
         // last, because new settings look again at where the pointer is
-        let pulled = self.ui.menu.as_mut().and_then(|m| { let left = m.rect.loc.x; m.panel.as_mut()?.pull(at.x as i32 - left) });
+        let pulled = self.ui.menu.as_mut().and_then(|m| m.pull(at.x as i32));
         if let Some(choice) = pulled {
             self.choose(choice);
         }
@@ -911,8 +916,8 @@ impl Rune {
             if button == self.drag_button {
                 self.drag_button = 0;
             }
-            if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
-                panel.release();
+            if let Some(menu) = &mut self.ui.menu {
+                menu.release();
             }
             if self.held_buttons.remove(&button) {
                 return;
@@ -952,7 +957,7 @@ impl Rune {
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Settings => self.open_menu(Kind::Settings),
                 BarPart::Volume => self.run(Action::Mute),
-                BarPart::Sharing => self.stop_sharing(),
+                BarPart::Sharing => self.open_menu(Kind::Drop(*part)),
                 BarPart::Mode => self.set_mode(String::new()),
                 BarPart::Language => self.next_language(if button == LEFT { 1 } else { -1 }),
                 BarPart::Own(i) => if let Some(own) = self.config.look.own.get(*i) { self.spawn(&own.click) },
@@ -962,8 +967,20 @@ impl Rune {
             }
             (Hit::Menu(None), _) => {
                 let at = self.pointer.current_location().to_i32_floor();
-                if self.ui.menu.as_ref().is_some_and(|m| !m.rect.contains(at)) {
+                let Some(menu) = &mut self.ui.menu else { return true };
+                // the first click outside is for the list or the field that is open
+                if let Some(done) = menu.panel.as_mut().and_then(|p| p.leave()) {
+                    if let Some(choice) = done {
+                        self.choose(choice);
+                    }
+                } else if !menu.rect.contains(at) {
+                    let was = menu.kind;
                     self.close_menu();
+                    // from one menu of the bar straight to the next
+                    let next = self.ui.bar_part((at.x, at.y)).filter(|part| matches!(was, Kind::Drop(before) if before != *part));
+                    if next.is_some() {
+                        return self.press(button, &Hit::Bar(next));
+                    }
                 }
             }
             (Hit::Menu(Some(line)), _) if button == LEFT => {

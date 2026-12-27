@@ -10,8 +10,9 @@ use tracing::{info, warn};
 use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
-    canvas::{Canvas, Picture, Px, px},
+    canvas::{Picture, Px, px},
     config::{Corner, Look},
+    frame,
     motion::{Moves, Run},
     state::Rune,
     text::{CH, CW, Fonts, char_cols, fit, text_cols},
@@ -197,7 +198,9 @@ pub struct Note {
     stamp: u64,
     /// where it is on screen, in pixels
     pub rect: Px,
-    /// where each button is on the card
+    /// what its frame takes on each side, and above and below
+    rim: (i32, i32),
+    /// where each button is, inside of that
     buttons: Vec<Px>,
     pub picture: Picture,
     pub came: Run,
@@ -227,7 +230,7 @@ impl Note {
         if !self.rect.contains((x, y)) {
             return None;
         }
-        let at = (x - self.rect.loc.x, y - self.rect.loc.y);
+        let at = (x - self.rect.loc.x - self.rim.0, y - self.rect.loc.y - self.rim.1);
         Some(match self.buttons.iter().position(|r| r.contains(at)) {
             Some(i) => NotePart::Action(i),
             None if close_button().contains(at) => NotePart::Close,
@@ -244,7 +247,8 @@ impl Note {
 
     /// The middle of each button on screen.
     pub fn button_spots(&self) -> impl Iterator<Item = (i32, i32)> {
-        self.buttons.iter().map(|r| (self.rect.loc.x + r.loc.x + r.size.w / 2, self.rect.loc.y + r.loc.y + r.size.h / 2))
+        let from = (self.rect.loc.x + self.rim.0, self.rect.loc.y + self.rim.1);
+        self.buttons.iter().map(move |r| (from.0 + r.loc.x + r.size.w / 2, from.1 + r.loc.y + r.size.h / 2))
     }
 
     /// The buttons that are shown; "default" is a click on the card itself.
@@ -279,13 +283,14 @@ impl Note {
         if !self.buttons.is_empty() {
             h += BUTTON + 10;
         }
-        self.rect.size = (WIDTH, h).into();
+        // whole letters, for the frames that are made of them
+        let h = (h + CH - 1) / CH * CH;
+        self.rim = frame::rim(look);
+        self.rect.size = (WIDTH + 2 * self.rim.0, h + 2 * self.rim.1).into();
         let (buttons, critical) = (&self.buttons, m.critical);
         let app = if m.app.is_empty() { "message" } else { &m.app };
         self.picture.show((look.stamp, self.stamp, hot), || {
-            let mut c = Canvas::new(WIDTH, h);
-            c.round(px(0, 0, WIDTH, h), 12, t.surface);
-            c.ring(px(0, 0, WIDTH, h), 12, if critical { 2 } else { 1 }, |_, _| if critical { t.alert } else { t.line });
+            let mut c = frame::sheet(look, WIDTH, h);
             c.text(fonts, PAD, 12, &fit(app, cols - 4), if critical { t.alert } else { t.accent }, false);
             let r = close_button();
             let lit = hot == Some(NotePart::Close);
@@ -304,7 +309,7 @@ impl Note {
                 c.round(*r, 7, if lit { t.accent } else { t.raised });
                 c.text(fonts, r.loc.x + 12, r.loc.y + (BUTTON - CH) / 2, label, if lit { ink(t.accent) } else { t.text }, lit);
             }
-            c
+            frame::framed(c, "", critical.then_some(t.alert), look, fonts)
         });
     }
 }
@@ -327,7 +332,7 @@ pub fn draw(notes: &mut [Note], room: Px, corner: Corner, hot: Option<(u32, Note
             // behind the bar, too, if that is there
             used = room.size.h + 200;
         }
-        let x = room.loc.x + if left { apart } else { (room.size.w - WIDTH - apart).max(0) };
+        let x = room.loc.x + if left { apart } else { (room.size.w - note.rect.size.w - apart).max(0) };
         let y = room.loc.y + if low { room.size.h - used - note.rect.size.h } else { used };
         note.rect.loc = (x, y).into();
         note.moves.go(note.rect, now, 200, look);
@@ -351,7 +356,7 @@ impl Rune {
             ms => Some((ms as u64).max(1000)),
         };
         let note = Note {
-            message, stamp, rect: Px::default(), buttons: Vec::new(), picture: Picture::default(),
+            message, stamp, rect: Px::default(), rim: (0, 0), buttons: Vec::new(), picture: Picture::default(),
             came: Run::new(self.time(), 320, &self.config.look), moves: Moves::default(),
         };
         match self.ui.notes.iter_mut().find(|n| n.id() == id) {

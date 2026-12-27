@@ -7,6 +7,7 @@ mod cast;
 mod config;
 mod cursor;
 mod display;
+mod drops;
 mod frame;
 mod handlers;
 mod input;

@@ -100,6 +100,12 @@ struct Ask {
     answer: Answer<Given>,
 }
 
+/// com.obsproject.Studio is OBS Studio; programs that aren't in a box don't say who they are.
+fn name_of(id: &str) -> String {
+    let known = crate::apps::installed("").into_iter().find(|app| !id.is_empty() && app.id == id).map(|app| app.name);
+    known.or_else(|| id.rsplit('.').find(|part| !part.is_empty()).map(Into::into)).unwrap_or("An app".into())
+}
+
 struct Given {
     node: u32,
     kind: u32,
@@ -120,6 +126,8 @@ enum Event {
 
 struct Casting {
     session: String,
+    /// who sees it
+    app: String,
     what: What,
     cursor: bool,
     cast: Cast,
@@ -421,8 +429,7 @@ impl Rune {
     /// Who asks, and what there is to choose from.
     pub fn share_choices(&self) -> (String, Vec<(String, String, Option<What>)>) {
         let Some(ask) = &self.share.asking else { return Default::default() };
-        // org.obsproject.Studio, or nothing for programs that aren't in a box
-        let app = ask.app.rsplit('.').find(|part| !part.is_empty()).unwrap_or("An app");
+        let app = name_of(&ask.app);
         let mut out = Vec::new();
         if ask.wish.kinds & SCREEN != 0 {
             let size = self.pixels();
@@ -476,7 +483,7 @@ impl Rune {
             Ok(cast) => {
                 info!("sharing {what:?} with {:?}", ask.app);
                 let name = self.name_shared(what);
-                self.share.casts.push(Casting { session: ask.session, what, cursor: ask.wish.cursor, cast, answer: Some((ask.answer, name)) });
+                self.share.casts.push(Casting { app: name_of(&ask.app), session: ask.session, what, cursor: ask.wish.cursor, cast, answer: Some((ask.answer, name)) });
             }
             Err(err) => self.say("Screen sharing doesn't work", &format!("PipeWire: {err}")),
         }
@@ -538,9 +545,15 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// Who sees what, and the number of it.
+    pub fn shared(&self) -> Vec<(String, What, u64)> {
+        self.share.casts.iter().map(|c| (c.app.clone(), c.what, c.cast.id)).collect()
+    }
+
     /// The user has had enough of it.
-    pub fn stop_sharing(&mut self) {
-        self.end_casts(|_| true, true);
+    pub fn stop_sharing(&mut self, which: Option<u64>) {
+        info!("the user stops sharing");
+        self.end_casts(|c| which.is_none_or(|id| c.cast.id == id), true);
     }
 
     /// Ends what is over: windows that are closed. Runs every loop.

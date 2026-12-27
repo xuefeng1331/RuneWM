@@ -643,7 +643,7 @@ impl Rune {
             *moving |= t < 1.0;
             pen.appear(effect, &menu.picture.buffer, menu.rect, t, &mut out);
             // switching windows is quick; the screen shouldn't flicker for it
-            if menu.kind != MenuKind::Windows {
+            if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_)) {
                 shade = shade.max(t);
             }
         }

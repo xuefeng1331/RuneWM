@@ -8,6 +8,7 @@ use crate::{
     canvas::{Canvas, Px, px},
     config::{Config, Look},
     display::{self, Mode, Screen},
+    frame,
     keys,
     lists::{self, Choices},
     menu::{Choice, Key},
@@ -222,7 +223,9 @@ impl Panel {
     }
 
     pub fn fits(room: Px) -> (i32, i32) {
-        (1040.min(room.size.w - 2 * PAD).max(1), 760.min(room.size.h - 2 * PAD).max(1))
+        // whole letters, for the frames that are made of them
+        let whole = |n: i32, one: i32| (n / one * one).max(1);
+        (whole(1040.min(room.size.w - 2 * PAD), CW), whole(760.min(room.size.h - 2 * PAD), CH))
     }
 
     /// Shows the settings as they are now, on a screen that may have changed with them.
@@ -1090,10 +1093,31 @@ impl Panel {
 
     // ---- what the mouse does
 
-    pub fn click(&mut self, x: i32) -> Option<Choice> {
+    /// A click on nothing. Gives nothing back if there was nothing to leave, or else what comes of it.
+    pub fn leave(&mut self) -> Option<Option<Choice>> {
+        let listened = self.listen.take().is_some();
+        if !listened && self.edit.is_none() {
+            return None;
+        }
         self.stamp += 1;
         self.says = None;
-        let spot = self.hot?;
+        let mut done = None;
+        // looking into a list changes nothing; what was typed counts
+        if self.edit.as_ref().is_some_and(|e| !e.fresh) && !self.pick.as_ref().is_some_and(|p| p.strict) {
+            if let Some(pick) = &mut self.pick {
+                pick.at = None;
+            }
+            done = self.commit();
+        }
+        (self.edit, self.pick) = (None, None);
+        self.lay();
+        Some(done)
+    }
+
+    pub fn click(&mut self, x: i32) -> Option<Choice> {
+        let Some(spot) = self.hot else { return self.leave().flatten() };
+        self.stamp += 1;
+        self.says = None;
         if let (Spot::Pick(n), Some(pick)) = (spot, &mut self.pick) {
             pick.at = Some(n);
             return self.commit();
@@ -1102,6 +1126,10 @@ impl Panel {
         let same = matches!(spot, Spot::Field(i) | Spot::What(i) | Spot::Row(i) | Spot::Press(i) if i == self.at);
         if let Some(edit) = &self.edit {
             if same {
+                // a second click closes the list again
+                if edit.fresh && self.pick.is_some() {
+                    self.leave();
+                }
                 return None;
             }
             // looking into a list changes nothing
@@ -1207,10 +1235,7 @@ impl Panel {
     pub fn paint(&self, look: &Look, fonts: &mut Fonts, now: Duration) -> Canvas {
         let t = &look.theme;
         let (w, h) = self.size;
-        let mut c = Canvas::new(w, h);
-        c.round(px(0, 0, w, h), 14, t.surface);
-        c.ring(px(0, 0, w, h), 14, 1, |_, _| t.line);
-        let mut pen = Pen { c, fonts, look, written: self.written(now), magic: look.magic().into_iter().filter(|ch| char_cols(*ch) == 1).collect() };
+        let mut pen = Pen { c: frame::sheet(look, w, h), fonts, look, written: self.written(now), magic: look.magic().into_iter().filter(|ch| char_cols(*ch) == 1).collect() };
         self.paint_pages(&mut pen);
         self.paint_head(&mut pen);
         let shown = self.shown_from(self.top);
@@ -1299,7 +1324,9 @@ impl Panel {
         let t = pen.look.theme;
         let y = (HEAD - 10 - CH) / 2;
         pen.c.rect(px(PAD, HEAD - 9, self.size.0 - 2 * PAD, 1), t.line);
-        if self.side() > 100 {
+        // a frame of letters says it already
+        let titled = pen.look.frame.written();
+        if self.side() > 100 && !titled {
             pen.c.text(pen.fonts, PAD + 10, y, "Settings", t.text, true);
         }
         let tops = self.tops();
@@ -1312,7 +1339,7 @@ impl Panel {
             pen.switch(px(r.loc.x + 6, r.loc.y + 5, 34, 18), is, hot);
             pen.c.text(pen.fonts, r.loc.x + 48, y, s.name, if is || hot { t.text } else { quiet(&t) }, false);
         }
-        let left = self.side() + PAD;
+        let left = if titled { PAD } else { self.side() + PAD };
         let right = tops.last().map_or(self.size.0 - PAD - 8, |(_, r)| r.loc.x - 12);
         if let Some((s, _)) = &self.mixing {
             pen.say(left + 10, y, s.name, t.text, true);

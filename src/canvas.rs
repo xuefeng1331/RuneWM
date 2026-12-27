@@ -78,6 +78,21 @@ impl Canvas {
         Self { w, h, zoom: 1.0, strength: 1.0, wide: w, high: h, data }
     }
 
+    /// Puts another canvas with the same zoom on this one, over what is there.
+    pub fn paste(&mut self, other: &Canvas, x: i32, y: i32) {
+        let (x, y) = (self.real(x), self.real(y));
+        for row in 0..other.high.min(self.high - y) {
+            for column in 0..other.wide.min(self.wide - x) {
+                let from = ((row * other.wide + column) * 4) as usize;
+                let to = (((y + row) * self.wide + x + column) * 4) as usize;
+                let clear = 255 - other.data[from + 3] as u32;
+                for i in 0..4 {
+                    self.data[to + i] = (other.data[from + i] as u32 + (self.data[to + i] as u32 * clear + 127) / 255) as u8;
+                }
+            }
+        }
+    }
+
     pub fn data(&self) -> &[u8] {
         &self.data
     }

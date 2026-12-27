@@ -8,6 +8,8 @@ use std::{
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
+    /// com.example.App, the name of its entry
+    pub id: String,
     pub name: String,
     /// ready for `sh -c`
     pub command: String,
@@ -33,8 +35,9 @@ pub fn installed(terminal: &str) -> Vec<App> {
                     // the user's own copy of an entry hides the system's
                     && seen.insert(path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('/', "-"))
                     && let Ok(text) = std::fs::read(&path)
-                    && let Some(app) = parse(&String::from_utf8_lossy(&text), terminal, in_path)
+                    && let Some(mut app) = parse(&String::from_utf8_lossy(&text), terminal, in_path)
                 {
+                    app.id = path.file_stem().unwrap_or_default().to_string_lossy().into();
                     apps.push(app);
                 }
             }
@@ -73,7 +76,7 @@ fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<Ap
         command = format!("cd '{}' && {command}", unescape(dir).replace('\'', r"'\''"));
     }
     let words = ["GenericName", "Keywords", "Exec"].iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ").to_lowercase();
-    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { name, command, words })
+    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { id: String::new(), name, command, words })
 }
 
 /// The escapes every value in a .desktop file may have.

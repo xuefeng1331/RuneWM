@@ -31,9 +31,14 @@ def choose(n, text):
 
 
 def stop(n):
-    """a click on the mark in the bar"""
+    """a click on the mark in the bar tells who sees it, and only its last line ends that"""
     n.until(lambda: "bar-sharing" in n.msg("state"), "the mark in the bar")
     n.click(*n.bar("sharing"))
+    n.until(lambda: n.menu(), "the menu of the mark")
+    n.settle()
+    assert "bar-sharing" in n.msg("state"), "looking must not stop it"
+    x, y, _ = next(row for row in n.menu() if "Stop" in row[2])
+    n.click(x, y)
 
 
 def frames(n, name):

@@ -1209,6 +1209,7 @@ impl Rune {
             self.dnd_icon = None;
         }
         self.tidy_casts();
+        self.renew_drop();
         self.ask_next();
         self.space.refresh();
         self.popups.cleanup();
