@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{Mutex, mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -12,6 +13,7 @@ use smithay::reexports::calloop::channel;
 
 use crate::{
     apps::App,
+    art,
     canvas::{Canvas, zoom},
     config::{AppOrder, Look},
     state::Rune,
@@ -232,22 +234,73 @@ pub fn web(engine: &str, words: &str) -> String {
 /// Pictures of icons by their name. None is one that can't be shown.
 pub type Icons = HashMap<String, Option<Canvas>>;
 
-/// An icon as a canvas has it, from the disk if it was made before.
-/// shortcut: old ones are never thrown away, they are 10 kB each; clean up when icons get big
-fn made(name: &str, real: i32, folder: &Path) -> Option<Vec<u8>> {
-    let file = tray::find_for(name, real)?;
+fn cache(name: &str) -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")).join("runewm").join(name)
+}
+
+/// The pixels of a file, `wide` times `high` of them, from the disk if they were made before.
+/// shortcut: old ones are never thrown away, an icon is 10 kB and a wallpaper 100 kB; clean up when that gets big
+fn kept(file: &Path, (wide, high): (i32, i32), folder: &Path, make: impl FnOnce() -> Option<Vec<u8>>) -> Option<Vec<u8>> {
     let mut hash = DefaultHasher::new();
-    (&file, file.metadata().ok().and_then(|m| m.modified().ok()), real).hash(&mut hash);
+    (file, file.metadata().ok().and_then(|m| m.modified().ok()), wide, high).hash(&mut hash);
     let kept = folder.join(format!("{:016x}", hash.finish()));
-    if let Some(data) = std::fs::read(&kept).ok().filter(|d| d.len() == (real * real * 4) as usize) {
+    let fits = |data: &Vec<u8>| data.len() == (wide * high * 4) as usize;
+    if let Some(data) = std::fs::read(&kept).ok().filter(fits) {
         return Some(data);
     }
-    let data = tray::load(&file, real)?;
+    let data = make().filter(fits)?;
     let _ = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(&kept, &data));
     Some(data)
 }
 
+/// An icon as a canvas has it.
+fn made(name: &str, real: i32, folder: &Path) -> Option<Vec<u8>> {
+    let file = tray::find_for(name, real)?;
+    kept(&file, (real, real), folder, || tray::load(&file, real))
+}
+
+/// A picture as small as it is in the gallery; what is too much at the sides is cut off.
+fn smaller(file: &Path, (wide, high): (i32, i32)) -> Option<Vec<u8>> {
+    let size = format!("{wide}x{high}");
+    // big pictures would take all threads and a lot of memory for something this small
+    let mut make = Command::new("magick");
+    make.env("MAGICK_THREAD_LIMIT", "2").args(["-limit", "memory", "256MiB", "-limit", "map", "512MiB", "-define", &format!("jpeg:size={}x{}", wide * 2, high * 2)])
+        .arg(format!("{}[0]", file.display()))
+        .args(["-auto-orient", "-thumbnail", &format!("{size}^"), "-gravity", "center", "-extent", &size, "-colorspace", "sRGB", "-background", "black", "-alpha", "remove", "-alpha", "on", "-depth", "8", "bgra:-"]);
+    make.stdin(Stdio::null()).stderr(Stdio::null()).output().ok().map(|out| out.stdout)
+}
+
 impl Rune {
+    /// Makes pictures small for the gallery in the settings. They come one by one.
+    pub fn fetch_papers(&self, files: Vec<(String, (i32, i32))>) {
+        let (out, news) = channel::channel::<(String, (i32, i32), Option<Vec<u8>>)>();
+        let added = self.handle.insert_source(news, |event, _, state| {
+            // the settings may be closed again
+            if let (channel::Event::Msg((name, size, data)), Some(panel)) = (event, state.ui.menu.as_mut().and_then(|m| m.panel.as_mut())) {
+                panel.small_one(name, size, data);
+                state.queue_redraw();
+            }
+        });
+        if added.is_err() {
+            return;
+        }
+        let (folder, zoom) = (cache("papers"), zoom());
+        std::thread::spawn(move || {
+            // one at a time, however fast somebody scrolls
+            static TURN: Mutex<()> = Mutex::new(());
+            for (name, size) in files {
+                let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+                let file = PathBuf::from(art::file_of(&Look { wallpaper: name.clone(), ..Default::default() }));
+                let real = ((size.0 as f32 * zoom).ceil() as i32, (size.1 as f32 * zoom).ceil() as i32);
+                let data = kept(&file, real, &folder, || smaller(&file, real));
+                if out.send((name, size, data)).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
     /// Looks for the icons of the apps in the menu, the first ones first. They come one by one.
     pub fn fetch_icons(&self, names: Vec<String>, size: i32) {
         let real = (size as f32 * zoom()).ceil() as i32;
@@ -264,8 +317,7 @@ impl Rune {
         if added.is_err() || names.is_empty() {
             return;
         }
-        let folder = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")).join("runewm/icons");
+        let folder = cache("icons");
         std::thread::spawn(move || {
             let (ask, asks) = mpsc::channel();
             names.into_iter().for_each(|name| ask.send(name).unwrap());

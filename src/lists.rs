@@ -46,8 +46,10 @@ pub fn find(list: List) -> Choices {
         }
         List::Pictures => {
             let own = crate::art::OWN.map(|n| (n.to_string(), n.to_string()));
-            let dirs = [home.join("Pictures"), Config::dir(), "/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()];
-            let found = files(&dirs, &["png", "jpg", "jpeg", "webp", "avif", "txt"], 3);
+            let ends = ["png", "jpg", "jpeg", "webp", "avif", "txt"];
+            // those of the user first
+            let mut found = files(&[home.join("Pictures"), Config::dir()], &ends, 3);
+            found.extend(files(&["/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], &ends, 3));
             own.into_iter().chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
         List::Shaders => {

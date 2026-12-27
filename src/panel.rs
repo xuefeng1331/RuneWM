@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use crate::{
     apps,
-    art::noise,
+    art::{self, noise},
     canvas::{self, Canvas, Px, px},
     config::{Config, Look},
     display::{self, Mode, Screen},
@@ -42,6 +42,18 @@ const OTHERS: [(&str, &[(&str, &str)]); 3] = [
     ("Printers", &[("system-config-printer", ""), ("plasma-open-settings", "kcm_printer_manager")]),
 ];
 
+/// A picture for the gallery.
+enum Small {
+    Coming,
+    Wrong,
+    Is(Canvas),
+}
+
+/// The same picture has other pixels on a screen with another scale.
+fn zoom() -> i32 {
+    (canvas::zoom() * 100.0) as i32
+}
+
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     /// what the lines below are, and a word about them; it can't be marked
@@ -62,8 +74,10 @@ enum Row {
     Open(&'static str, String),
     /// only to be read
     Fact(&'static str, String),
-    /// some of the looks beside each other, from this one on
+    /// some of the looks or wallpapers beside each other, from this one on
     Looks(usize),
+    /// there are this many pictures, and only the first ones are seen
+    AllPapers(usize),
     SaveLook,
     /// the look before this one
     LookBack,
@@ -171,12 +185,19 @@ pub struct Panel {
     fonts: Vec<String>,
     facts: Vec<(&'static str, String)>,
     sound: Sound,
-    /// all whole looks, ours first; which of them is on, and which is marked
+    /// what the gallery of this page shows, ours first: whole looks, or wallpapers
     looks: Vec<String>,
+    /// so many of them are ours
+    ours: usize,
+    /// which of them is on, and which is marked
     worn: Option<usize>,
     look: usize,
+    /// not only the first pictures of the user
+    all: bool,
     /// small pictures of them, painted when they are seen
-    small: RefCell<HashMap<(String, i32), Option<Canvas>>>,
+    small: RefCell<HashMap<(String, i32), Small>>,
+    /// pictures that have to be made smaller first, and how small
+    wanted: RefCell<Vec<(String, (i32, i32))>>,
     /// what was looked up already
     lists: RefCell<HashMap<List, Choices>>,
     /// the app that was in front, for a rule about it
@@ -227,14 +248,14 @@ impl Panel {
         let Around { modes, fonts, facts, app } = around;
         let mut panel = Self {
             config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), lists: Default::default(), app,
-            looks: Vec::new(), worn: None, look: 0, small: Default::default(),
+            looks: Vec::new(), ours: 0, worn: None, look: 0, all: false, small: Default::default(), wanted: Default::default(),
             page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
             edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(room), spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
         panel.looked();
-        panel.look = panel.worn.unwrap_or(0);
         panel.fill();
+        panel.mark_look(panel.worn.unwrap_or(0));
         panel.stay();
         panel
     }
@@ -250,7 +271,14 @@ impl Panel {
 
     /// Shows the settings as they are now, on a screen that may have changed with them.
     pub fn refresh(&mut self, config: &Config, room: Px) {
+        if self.config.look.theme != config.look.theme || self.config.look.letters != config.look.letters {
+            // our wallpapers have the colours of the theme
+            self.small.borrow_mut().retain(|(name, _), _| !name.starts_with('\0'));
+        }
         (self.config, self.usual) = (config.clone(), usual(config));
+        if self.on_papers() {
+            self.looked();
+        }
         self.themes = theme::all();
         self.size = Self::fits(room);
         // the marked line stays marked, even if others came or went above it
@@ -263,12 +291,25 @@ impl Panel {
         }
     }
 
-    /// Looks up which looks there are, and which one is on.
+    /// Looks up which looks or wallpapers there are, and which one is on.
     pub fn looked(&mut self) {
+        if self.on_papers() {
+            let now = self.config.value("wallpaper");
+            self.ours = art::OWN.len();
+            self.looks = self.lists.borrow_mut().entry(List::Pictures).or_insert_with(|| lists::find(List::Pictures)).iter().map(|(file, _)| file.clone()).collect();
+            // the one that is on comes first, wherever it is from
+            if !self.looks[..self.ours].contains(&now) {
+                self.looks.retain(|file| *file != now);
+                self.looks.insert(self.ours, now.clone());
+            }
+            self.worn = self.looks.iter().position(|file| *file == now);
+            return;
+        }
+        self.ours = looks::OURS.len();
         self.looks = looks::OURS.iter().map(|(n, _)| n.to_string()).chain(looks::own()).collect();
         self.worn = self.looks.iter().position(|name| looks::on(&self.config, name));
         // one of the user's own may be another one now
-        self.small.borrow_mut().retain(|(name, _), _| looks::OURS.iter().any(|(n, _)| n == name));
+        self.small.borrow_mut().retain(|(name, _), _| !looks::own().contains(name));
         if self.on_looks() {
             self.fill();
         }
@@ -285,6 +326,28 @@ impl Panel {
 
     fn on_looks(&self) -> bool {
         PAGES[self.page].name == "Looks" && self.query.is_empty() && self.mixing.is_none()
+    }
+
+    fn on_papers(&self) -> bool {
+        PAGES[self.page].name == "Wallpaper" && self.query.is_empty() && self.mixing.is_none()
+    }
+
+    /// So many of the gallery can be marked.
+    fn seen(&self) -> usize {
+        if self.on_papers() && !self.all { self.looks.len().min(self.ours + self.beside() as usize) } else { self.looks.len() }
+    }
+
+    /// The pictures that have to be made smaller, each only once.
+    pub fn wanted(&self) -> Vec<(String, (i32, i32))> {
+        self.wanted.take()
+    }
+
+    /// One of them is there, or can't be read.
+    pub fn small_one(&mut self, name: String, size: (i32, i32), data: Option<Vec<u8>>) {
+        let mut canvas = Canvas::new(size.0, size.1);
+        let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d));
+        self.small.borrow_mut().insert((name, size.0 * zoom()), fits.map_or(Small::Wrong, |()| Small::Is(canvas)));
+        self.stamp += 1;
     }
 
     /// The speakers and microphones there are.
@@ -319,7 +382,7 @@ impl Panel {
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
             rows.push(Row::AsTheme);
         } else if self.on_looks() {
-            let (ours, many) = (looks::OURS.len(), self.beside() as usize);
+            let (ours, many) = (self.ours, self.beside() as usize);
             rows.push(Row::Head("Ready-made", "Changes colors, frames, wallpaper and more, but not your programs"));
             rows.extend((0..ours).step_by(many).map(Row::Looks));
             rows.push(Row::Head("Your own", "Files in the folder looks beside the settings, easy to share"));
@@ -330,6 +393,18 @@ impl Panel {
             }
         } else if query.is_empty() {
             let page = &PAGES[self.page];
+            if self.on_papers() {
+                let many = self.beside() as usize;
+                rows.push(Row::Head("Drawings", "Painted in letters, with the colors of your theme"));
+                rows.extend((0..self.ours).step_by(many).map(Row::Looks));
+                rows.push(Row::Head("Your pictures", "Your folder Pictures first, then what came with the system"));
+                rows.extend((self.ours..self.seen()).step_by(many).map(Row::Looks));
+                if self.looks.len() == self.ours {
+                    rows.push(Row::Nothing("Pictures in your folder Pictures show up here"));
+                } else if self.seen() < self.looks.len() {
+                    rows.push(Row::AllPapers(self.looks.len() - self.ours));
+                }
+            }
             for group in page.groups {
                 let mut lines = Vec::new();
                 for s in group.all.iter().filter(|s| smith(s) && s.matters(|key| c.value(key))) {
@@ -442,7 +517,7 @@ impl Panel {
 
     /// The looks in a line.
     fn in_line(&self, from: usize) -> std::ops::Range<usize> {
-        let end = if from < looks::OURS.len() { looks::OURS.len() } else { self.looks.len() };
+        let end = if from < self.ours { self.ours } else { self.seen() };
         from..(from + self.beside() as usize).min(end)
     }
 
@@ -484,7 +559,7 @@ impl Panel {
             // the same place in the line as in the one before
             let (line, many) = (self.in_line(from), self.beside() as usize);
             if !line.contains(&self.look) {
-                let ours = looks::OURS.len();
+                let ours = self.ours;
                 let column = if self.look < ours { self.look % many } else { (self.look - ours) % many };
                 self.look = (from + column).min(line.end - 1);
             }
@@ -511,6 +586,10 @@ impl Panel {
     }
 
     /// Opens the page with this name.
+    pub fn page_name(&self) -> &'static str {
+        PAGES[self.page].name
+    }
+
     pub fn go_to(&mut self, name: &str) {
         if let Some(page) = PAGES.iter().position(|p| p.name == name) {
             self.go(page);
@@ -521,9 +600,16 @@ impl Panel {
         self.page = page % PAGES.len();
         self.query.clear();
         (self.at, self.top, self.mixing, self.edit, self.pick, self.listen, self.says) = (0, 0, None, None, None, None, None);
+        self.all = false;
+        if self.on_looks() || self.on_papers() {
+            self.looked();
+        }
         self.fill();
         self.top = 0;
         self.lay();
+        if self.on_looks() || self.on_papers() {
+            self.mark_look(self.worn.filter(|n| *n < self.seen()).unwrap_or(0));
+        }
         self.stay();
         self.turned = true;
     }
@@ -658,7 +744,7 @@ impl Panel {
                 }
                 Row::Mix(_) => spots.push((Self::mix_track(r), Spot::Track(i))),
                 Row::Looks(from) => spots.extend(self.in_line(*from).map(|n| (at(self.card(n - from), r), Spot::Look(n)))),
-                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) => spots.push((r, Spot::Press(i))),
+                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => spots.push((r, Spot::Press(i))),
             }
         }
         if let (Some((r, _)), Some(pick)) = (self.pick_at(), &self.pick) {
@@ -755,7 +841,7 @@ impl Panel {
                 self.lay();
             }
             Key::Side(by) if matches!(self.rows.get(self.at), Some(Row::Looks(_))) => {
-                let to = (self.look as i32 + by).rem_euclid(self.looks.len() as i32) as usize;
+                let to = (self.look as i32 + by).rem_euclid(self.seen() as i32) as usize;
                 self.mark_look(to);
             }
             Key::Side(by) => return self.turn(self.at, by),
@@ -1131,7 +1217,17 @@ impl Panel {
                 return Some(Choice::Set(key, String::new()));
             }
             Row::SaveTheme | Row::SaveLook => self.edit = Some(Edit::new("", false)),
+            Row::Looks(_) if self.on_papers() => {
+                let file = self.looks.get(self.look)?.clone();
+                return self.set("wallpaper", &file);
+            }
             Row::Looks(_) => return self.looks.get(self.look).cloned().map(Choice::Look),
+            Row::AllPapers(_) => {
+                self.all = true;
+                // the mark stays where it is, on the first new line
+                self.fill();
+                self.lay();
+            }
             Row::LookBack => return Some(Choice::Look(looks::BACK.into())),
             Row::File => return Some(Choice::EditConfig),
             Row::Open(_, command) => return Some(Choice::Run(command)),
@@ -1563,7 +1659,7 @@ impl Panel {
             }
             Row::Nothing(why) => { pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (r.size.h - CH) / 2, why, quiet(&t), false); }
             Row::Looks(from) => self.in_line(*from).for_each(|n| self.paint_look(pen, n, at(self.card(n - from), r), on)),
-            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) => {
+            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => {
                 let (sign, text) = match &self.rows[i] {
                     Row::AsTheme => ("↺", "As in the theme".to_string()),
                     Row::SaveTheme => ("+", "Save the colors as a theme".into()),
@@ -1571,6 +1667,7 @@ impl Panel {
                     Row::LookBack => ("↺", "Back to the look before".into()),
                     Row::File => ("≡", "Open the file with all settings".into()),
                     Row::Open(name, _) => ("›", name.to_string()),
+                    Row::AllPapers(many) => ("+", format!("Show all {many} pictures")),
                     Row::Hidden(many) => ("ᚱ", format!("Show {many} more for runesmiths")),
                     Row::Add(s) => ("+", add(s.key).into()),
                     _ => ("+", "Add".into()),
@@ -1586,22 +1683,35 @@ impl Panel {
     fn paint_look(&self, pen: &mut Pen, n: usize, r: Px, on: bool) {
         let (t, name) = (pen.look.theme, &self.looks[n]);
         let size = (r.size.w - 8, (r.size.w - 8) * 9 / 16);
-        let (on, hot, zoom) = (on && n == self.look, self.hot == Some(Spot::Look(n)), (canvas::zoom() * 100.0) as i32);
+        let (on, hot, papers) = (on && n == self.look, self.hot == Some(Spot::Look(n)), self.on_papers());
         let mut small = self.small.borrow_mut();
-        let picture = small.entry((name.clone(), size.0 * zoom)).or_insert_with(|| looks::picture(name, size, pen.fonts));
+        // a look of the user may have the name of a wallpaper of ours
+        let key = if papers && art::ours(name) { format!("\0{name}") } else { name.clone() };
+        let picture = small.entry((key, size.0 * zoom())).or_insert_with(|| {
+            if !papers {
+                return looks::picture(name, size, pen.fonts).map_or(Small::Wrong, Small::Is);
+            }
+            if art::ours(name) || name.ends_with(".txt") {
+                return Small::Is(looks::paper(&Look { wallpaper: name.clone(), signature: String::new(), wallpaper_dim: 0, ..self.config.look.clone() }, size, pen.fonts));
+            }
+            self.wanted.borrow_mut().push((name.clone(), size));
+            Small::Coming
+        });
         if on || hot {
             pen.c.round(r, 8, mix(t.surface, t.accent, if on { 0.3 } else { 0.16 }));
         }
         match picture {
-            Some(picture) => pen.c.paste(picture, r.loc.x + 4, r.loc.y + 4),
-            None => {
+            Small::Is(picture) => pen.c.paste(picture, r.loc.x + 4, r.loc.y + 4),
+            Small::Coming => pen.c.rect(px(r.loc.x + 4, r.loc.y + 4, size.0, size.1), t.raised),
+            Small::Wrong => {
                 pen.c.rect(px(r.loc.x + 4, r.loc.y + 4, size.0, size.1), t.raised);
-                let why = "it has a mistake";
+                let why = if papers { "it can't be read" } else { "it has a mistake" };
                 pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (size.1 - CH) / 2, why, t.alert, false);
             }
         }
         let y = r.loc.y + size.1 + 4 + (r.size.h - size.1 - 4 - CH) / 2;
         let worn = self.worn == Some(n);
+        let name = if papers { std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name) } else { name };
         pen.say(r.loc.x + 10, y, &fit(name, (r.size.w - 20) / CW - 2), if on || hot || worn { t.text } else { quiet(&t) }, on);
         if worn {
             pen.say(r.loc.x + r.size.w - 10 - CW, y, "●", t.accent, true);
@@ -1690,6 +1800,7 @@ impl Panel {
                 Row::AsTheme => "As in the theme".into(),
                 Row::SaveTheme => "Save the colors as a theme".into(),
                 Row::Looks(from) => self.in_line(*from).map(|n| format!("{}{}{}", if n == self.look { ">" } else { "" }, self.looks[n], if self.worn == Some(n) { "!" } else { "" })).collect::<Vec<_>>().join(", "),
+                Row::AllPapers(many) => format!("All {many} pictures"),
                 Row::SaveLook => "Save the look".into(),
                 Row::LookBack => "Look before".into(),
                 Row::File => "Open the file".into(),

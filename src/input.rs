@@ -115,6 +115,8 @@ pub enum Action {
     Windows,
     Power,
     Settings,
+    /// one of the pages of the settings
+    Page(&'static str),
     /// keep it over all others, or no longer
     Top,
     /// a command of the user's own
@@ -273,6 +275,7 @@ impl Rune {
             (Action::Windows, _) => self.open_menu(Kind::Windows),
             (Action::Power, _) => self.open_menu(Kind::Power),
             (Action::Settings, _) => self.open_menu(Kind::Settings),
+            (Action::Page(name), _) => self.open_page(name),
             (Action::Run(command), _) => self.spawn(&command),
             (Action::Set(key, value), _) => {
                 self.change(&key, &value);
@@ -386,6 +389,17 @@ impl Rune {
     pub fn menu_room(&self) -> crate::canvas::Px {
         let size = self.output_size();
         crate::bar::free_of_bar(&self.config.look, (size.w, size.h))
+    }
+
+    /// Opens a page of the settings; the same one again closes them.
+    pub fn open_page(&mut self, name: &str) {
+        if !self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.page_name() != name) {
+            self.open_menu(Kind::Settings);
+        }
+        if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+            panel.go_to(name);
+        }
+        self.queue_redraw();
     }
 
     /// Opens a menu; the same one again closes it.
@@ -773,7 +787,7 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Quit)) {
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Page(_) | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));

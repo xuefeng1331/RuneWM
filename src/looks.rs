@@ -191,6 +191,33 @@ pub fn picture(name: &str, (w, h): (i32, i32), fonts: &mut Fonts) -> Option<Canv
     Some(small(&config.look, (w, h), fonts))
 }
 
+/// Only the wallpaper, small. Of a picture file there is nothing but the background.
+pub fn paper(look: &Look, (w, h): (i32, i32), fonts: &mut Fonts) -> Canvas {
+    let mut c = Canvas::new(w, h);
+    c.rect(px(0, 0, w, h), look.theme.background);
+    let cell = (5, 10);
+    let (cols, rows) = (w / cell.0 + 1, h / cell.1 + 1);
+    let grid = if art::ours(&look.wallpaper) {
+        art::paper(look, cols, rows, 40)
+    } else if look.wallpaper.ends_with(".txt") && let Ok(art::Made::Letters(grid)) = art::picture(look, cols, rows) {
+        grid
+    } else {
+        return c;
+    };
+    for y in 0..grid.h {
+        for x in 0..grid.w {
+            let Some(one) = grid.get(x, y).filter(|c| c.ch != '\0') else { continue };
+            if one.bg != look.theme.background {
+                c.rect(px(x * cell.0, y * cell.1, cell.0, cell.1), one.bg);
+            }
+            if one.ch != ' ' {
+                c.letters(fonts, (x * cell.0, y * cell.1), one.ch.encode_utf8(&mut [0; 4]), one.fg, one.bold, cell);
+            }
+        }
+    }
+    c
+}
+
 fn small(look: &Look, (w, h): (i32, i32), fonts: &mut Fonts) -> Canvas {
     const SCREEN: (i32, i32) = (1920, 1080);
     // a corner of the desktop, so there is something to see
@@ -198,23 +225,8 @@ fn small(look: &Look, (w, h): (i32, i32), fonts: &mut Fonts) -> Canvas {
     let k = w as f32 / part(SCREEN.0) as f32;
     let s = |n: i32| (n as f32 * k).round() as i32;
     let t = &look.theme;
-    let mut c = Canvas::new(w, h);
-    c.rect(px(0, 0, w, h), t.background);
+    let mut c = paper(look, (w, h), fonts);
     let cell = (5, 10);
-    if art::ours(&look.wallpaper) {
-        let paper = art::paper(look, w / cell.0 + 1, h / cell.1 + 1, 40);
-        for y in 0..paper.h {
-            for x in 0..paper.w {
-                let Some(one) = paper.get(x, y).filter(|c| c.ch != '\0') else { continue };
-                if one.bg != t.background {
-                    c.rect(px(x * cell.0, y * cell.1, cell.0, cell.1), one.bg);
-                }
-                if one.ch != ' ' {
-                    c.letters(fonts, (x * cell.0, y * cell.1), one.ch.encode_utf8(&mut [0; 4]), one.fg, one.bold, cell);
-                }
-            }
-        }
-    }
     let screen = (part(SCREEN.0), part(SCREEN.1));
     // the bar
     let (strip, dress) = (bar_strip(look, screen), dress(look, 0.0));

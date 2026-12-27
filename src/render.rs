@@ -1009,7 +1009,11 @@ impl Rune {
             None => out.extend(paper),
         }
         let turning = pen.turning;
-        if falling && !*moving {
+        let still_falling = falling && !*moving;
+        if let Some(files) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
+            self.fetch_papers(files);
+        }
+        if still_falling {
             self.wake_in(1, Duration::from_millis(33));
         }
         if turning && !self.moving {

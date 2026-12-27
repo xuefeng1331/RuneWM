@@ -640,10 +640,7 @@ impl Rune {
                 self.change("brightness", &to.to_string());
             }
             Act::Page(name) => {
-                self.open_menu(Kind::Settings);
-                if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
-                    panel.go_to(name);
-                }
+                self.open_page(name);
             }
             Act::Set(key, value) => self.change(key, &value),
             Act::Desk(what) => self.desk_act(what),

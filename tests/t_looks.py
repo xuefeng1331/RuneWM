@@ -1,4 +1,5 @@
 """Whole looks: put on, taken off, saved, and nothing else in the file touched."""
+import subprocess
 import time
 
 from t_overview import NEW, do
@@ -119,5 +120,72 @@ def test_at_night(n):
     n.until(lambda: n.pixel(3, 500)[0] > 200, "the morning", 65)
 
 
-for test in [test_at_night, test_on_and_off, test_gallery, test_the_change, test_with_included_files]:
+def pictures(n):
+    """nine pictures of the user: two that are fine, art in letters, a huge one, a broken one and some more"""
+    folder = n.dir / "home/Pictures/deep"
+    folder.mkdir(parents=True)
+    make = lambda name, *how: subprocess.run(["magick", *how, str(folder / name)], check=True)
+    make("a red one.png", "-size", "400x900", "xc:#c03030"), make("b green.jpg", "-size", "1600x900", "xc:#30a030")
+    (folder / "c broken.png").write_text("not a picture"), (folder / "d art.txt").write_text("hello\n wide\n  world")
+    make("e big.jpg", "-size", "9000x6000", "xc:#3030c0")
+    for c in "fghi":
+        make(f"{c}.png", "-size", "64x64", "xc:#808080")
+
+
+def test_paper_cards(n):
+    do(n, "settings wallpaper"), n.still()
+    all, marked, on = cards(n)
+    home = "~/Pictures/deep/"
+    assert all == ["mountains", "aurora", "ocean", "city", "yggdrasil", "stars", "runes", "plain"] + [home + f for f in ("a red one.png", "b green.jpg", "c broken.png", "d art.txt")], all
+    assert marked == on == n.msg("get", "wallpaper").strip(), (marked, on)
+    do(n, "settings"), do(n, "settings wallpaper"), n.still()
+    place = lambda name: next((x, y) for x, y, b in buttons(n) if b.endswith("look " + home + name))
+    # they come one by one, and nobody has to wait for them
+    x, y = place("a red one.png")
+    n.until(lambda: n.pixel(x, y - 20)[0] > 150, "the red one", 15)
+    x, y = place("b green.jpg")
+    n.until(lambda: n.pixel(x, y - 20)[1] > 120, "the green one", 15)
+    # to the end of what is seen and around, never to a picture that is not
+    n.keys("home"), n.still()
+    at = cards(n)[0].index(cards(n)[1])
+    for _ in range(12 - at):
+        n.keys("right")
+    assert cards(n)[1] == "mountains", cards(n)
+    n.keys("left")
+    assert cards(n)[1] == home + "d art.txt", cards(n)
+    # one press puts it on, and the mark says so
+    n.click(*place("b green.jpg")), n.still()
+    assert n.msg("get", "wallpaper").strip() == home + "b green.jpg" and cards(n)[2] == home + "b green.jpg", cards(n)
+    n.keys("esc"), n.keys("esc"), n.still()
+    assert n.pixel(3, 500)[1] > n.pixel(3, 500)[0], n.pixel(3, 500)
+    # all of them; the one that is on is the first now
+    do(n, "settings wallpaper"), n.still()
+    assert cards(n)[0][8] == home + "b green.jpg", cards(n)
+    x, y = next((x, y) for x, y, t in n.menu() if " pictures" in t and "- All" in t)
+    n.click(x, y), n.still()
+    # the mark is on the first new line, and the arrows go through all of them
+    assert cards(n)[1] == home + "e big.jpg", cards(n)
+    for name in "f", "g", "h":
+        n.keys("right")
+    assert cards(n)[1] == home + "h.png", cards(n)
+    x, y = place("e big.jpg")
+    n.until(lambda: n.pixel(x, y - 20)[2] > 150, "the big one", 20)
+    # a page further and back again starts from the beginning
+    do(n, "settings theme"), do(n, "settings wallpaper")
+    assert len(cards(n)[0]) == 12
+    # the same shortcut again closes it
+    do(n, "settings wallpaper"), n.still()
+    assert not n.menu(), n.menu()
+
+
+def test_paper_from_afar(n):
+    do(n, "settings wallpaper"), n.still()
+    # one from far away, that the search would never find
+    (n.dir / "far").mkdir(), subprocess.run(["magick", "-size", "64x64", "xc:#30a030", str(n.dir / "far/away.png")], check=True)
+    do(n, f"set wallpaper {n.dir}/far/away.png"), n.still()
+    assert cards(n)[2] == f"{n.dir}/far/away.png", cards(n)
+
+
+for test in [test_at_night, test_on_and_off, test_gallery, test_the_change, test_with_included_files, test_paper_cards, test_paper_from_afar]:
     test.nest = dict(config="# my file\nterminal = foot\nrepeat_delay = 1000\n" + NEW)
+test_paper_cards.nest = dict(test_paper_cards.nest, before=pictures)

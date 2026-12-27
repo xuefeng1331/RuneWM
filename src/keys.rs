@@ -113,6 +113,8 @@ const WORDS: &[(&str, &str)] = &[
     ("apps", "Show all apps"),
     ("windows", "Switch between windows"),
     ("settings", "Open the settings"),
+    ("settings wallpaper", "Choose a wallpaper"),
+    ("settings looks", "Choose a look"),
     ("power", "Lock, sleep or shut down"),
     ("lock", "Lock the screen"),
     ("close", "Close the window"),
@@ -180,6 +182,7 @@ pub fn words(action: &str) -> String {
     let (first, rest) = action.split_once(' ').unwrap_or((action, ""));
     match first {
         "run" => format!("Start {rest}"),
+        "settings" if !rest.is_empty() => format!("Open the settings: {rest}"),
         "tiling" => format!("Tiles: {}", crate::settings::word("tiling", rest).unwrap_or(rest)),
         "focus" => format!("Go to the window {}", side(rest)),
         "push" => format!("Move the window {}", side(rest)),
@@ -544,7 +547,9 @@ pub fn action(text: &str) -> Result<Action, String> {
         "apps" => A::Apps,
         "windows" => A::Windows,
         "power" => A::Power,
-        "settings" => A::Settings,
+        "settings" if rest.is_empty() => A::Settings,
+        "settings" => return crate::settings::PAGES.iter().find(|p| p.name.eq_ignore_ascii_case(rest)).map(|p| A::Page(p.name))
+            .ok_or_else(|| format!("settings has the pages {}, got {rest:?}", crate::settings::PAGES.iter().map(|p| p.name.to_lowercase()).collect::<Vec<_>>().join(", "))),
         "lock" => A::Lock,
         "mute" => A::Mute,
         "mic" => A::MuteMic,

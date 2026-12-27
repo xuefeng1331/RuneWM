@@ -240,7 +240,7 @@ pub const PAGES: &[Page] = &[
             s("snow_over", "Snow over windows", ON, "It also snows in front of them; this keeps the screen busy").when("snow=on"),
         ]),
     ]},
-    Page { name: "Desktop", icon: '\u{f0379}', groups: &[
+    Page { name: "Desktop", icon: '\u{f072c}', groups: &[
         g("Icons", &[
             s("icons", "Icons", What::Switch, "Your files, folders and apps on the wallpaper"),
             s("icons_look", "Look", Names(IconLook::NAMES), "Drawn with letters, simple symbols, or the usual pictures").when("icons=on")
@@ -489,7 +489,7 @@ pub const PAGES: &[Page] = &[
             s("screen_shader", "Screen shader", Pick(List::Shaders), "A shader file that the whole screen goes through").expert(),
         ]),
     ]},
-    Page { name: "Bar", icon: '\u{f035c}', groups: &[
+    Page { name: "Bar", icon: '\u{f1513}', groups: &[
         g("Bar", &[
             s("bar", "Place", Names(Bar::NAMES), "Where the bar is on the screen"),
             s("bar_style", "Style", Names(BarStyle::NAMES), "Pills float, an island is one pill for everything").when("bar!=off"),
@@ -586,7 +586,7 @@ pub const PAGES: &[Page] = &[
             s("module_click", "A click on your own parts", Lines, "The name of a part, and a command").expert().note("module_click = disk dolphin /"),
         ]),
     ]},
-    Page { name: "Menus", icon: '\u{f035c}', groups: &[
+    Page { name: "Menus", icon: '\u{f0bab}', groups: &[
         g("All menus", &[
             s("menu_row", "Height of a line", n(22.0, 80.0, 2.0, "px"), "More room makes lines easier to hit"),
             s("menu_mark", "Marked line", Names(MenuMark::NAMES), "What shows the line that Enter would take"),
