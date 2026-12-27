@@ -145,6 +145,31 @@ named!(/// Where notifications show up.
     Corner { TopRight = "topright", Top = "top", TopLeft = "topleft", BottomRight = "bottomright", Bottom = "bottom", BottomLeft = "bottomleft" });
 named!(NoteStyle { Card = "card", Small = "small", Line = "line" });
 named!(NotePicture { Off = "off", Picture = "picture", Letters = "letters" });
+named!(/// The way letters behind the pointer go.
+    TrailWay { Fall = "fall", Rise = "rise", Burst = "burst", Stay = "stay" });
+named!(/// How a picked color is written.
+    ColorAs { Hex = "hex", Plain = "plain", Rgb = "rgb", Hsl = "hsl" });
+
+/// What the pointer does by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pointing {
+    /// how many times as big it gets when the mouse is shaken; 0 is off
+    pub shake: f32,
+    /// letters that stay behind it
+    pub trail: String,
+    /// in milliseconds
+    pub trail_time: i32,
+    pub trail_way: TrailWay,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Zooming {
+    /// percent
+    pub step: i32,
+    pub most: f32,
+    pub sharp: bool,
+}
+
 named!(/// Where a new floating window opens.
     FloatPlace { Middle = "middle", Mouse = "mouse", Room = "room" });
 named!(/// What a press on a title does.
@@ -840,6 +865,9 @@ pub struct Config {
     pub night_theme: String,
     pub night_wallpaper: String,
     pub night_hours: Night,
+    pub pointer: Pointing,
+    pub zoom: Zooming,
+    pub pick_as: ColorAs,
     pub float_place: FloatPlace,
     pub float_remember: bool,
     /// two quick presses, the middle button and the right one
@@ -1137,7 +1165,7 @@ impl Default for Config {
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
-            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, float_place: FloatPlace::Middle, float_remember: false, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
@@ -1341,6 +1369,8 @@ fields! {
     "wallpaper_time" => look.wallpaper_time,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
+    "cursor_shake" => pointer.shake, "cursor_trail" => pointer.trail, "cursor_trail_time" => pointer.trail_time, "cursor_trail_way" => pointer.trail_way,
+    "zoom_step" => zoom.step, "zoom_most" => zoom.most, "zoom_sharp" => zoom.sharp, "pick_as" => pick_as,
     "float_place" => float_place, "float_remember" => float_remember, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
     "quick" => quick.show, "quick_for" => quick.of, "quick_style" => quick.style, "quick_letters" => quick.letters, "quick_at" => quick.at,
     "quick_length" => quick.length, "quick_time" => quick.time, "volume_most" => volume_most,

@@ -6,6 +6,7 @@ use crate::{
     input::{Action, Area},
     config::Field,
     layout::{Dir, Tiling},
+    lens::Zoom,
     shell::WORKSPACES,
     snap::EDGES,
 };
@@ -40,6 +41,10 @@ super+m = minimize
 super+shift+m = restore
 super+d = desktop
 super+o = overview
+super+equal = zoom in
+super+minus = zoom out
+super+backspace = zoom off
+super+shift+c = pick color
 super+v = clipboard
 super+left = focus left
 super+right = focus right
@@ -104,7 +109,9 @@ ctrl+alt+backspace = quit
 super+click = drag
 super+rightclick = stretch
 super+scrollup = workspace previous
-super+scrolldown = workspace next";
+super+scrolldown = workspace next
+super+ctrl+scrollup = zoom in
+super+ctrl+scrolldown = zoom out";
 
 /// What a shortcut can do, and how people say that.
 const WORDS: &[(&str, &str)] = &[
@@ -127,6 +134,10 @@ const WORDS: &[(&str, &str)] = &[
     ("restore", "Bring hidden windows back"),
     ("desktop", "Show the desktop"),
     ("overview", "Show all workspaces at once"),
+    ("zoom in", "Magnify the screen"),
+    ("zoom out", "Magnify it less"),
+    ("zoom off", "Stop magnifying"),
+    ("pick color", "Copy a color from the screen"),
     ("screen off", "Turn the screen off until you come back"),
     ("float", "Float the window, or tile it again"),
     ("flip", "Tiles beside or below each other"),
@@ -194,6 +205,7 @@ pub fn words(action: &str) -> String {
         "send" => format!("Send the window to workspace {rest}"),
         "volume" if rest.starts_with('-') => format!("Volume down by {}%", &rest[1..]),
         "volume" => format!("Volume up by {}%", rest.trim_start_matches('+')),
+        "zoom" => format!("Magnify the screen {rest} times, or not"),
         "pocket" => format!("Take out the pocket {}", rest.split(' ').next().unwrap_or("")),
         "mode" => format!("Shortcuts of the mode {rest}"),
         "set" => match rest.split_once(' ').or(Some((rest, ""))).and_then(|(key, value)| Some((crate::settings::find(key)?, value.trim()))) {
@@ -541,6 +553,13 @@ pub fn action(text: &str) -> Result<Action, String> {
         "restore" => A::RestoreAll,
         "desktop" => A::Desktop,
         "overview" => A::Overview,
+        "pick" if rest == "color" => return Ok(A::Pick),
+        "zoom" => return match rest {
+            "in" => Ok(A::Zoom(Zoom::By(1))),
+            "out" => Ok(A::Zoom(Zoom::By(-1))),
+            "off" => Ok(A::Zoom(Zoom::To(1.0))),
+            _ => rest.trim_end_matches('x').parse().ok().filter(|n| (1.0..=30.0).contains(n)).map(|n| A::Zoom(Zoom::To(n))).ok_or(format!("zoom needs in, out, off or a number from 1 to 30, got {rest:?}")),
+        },
         "show" => return rest.parse().map(A::Show).map_err(|_| format!("show needs the number of a window, as runewm msg json has it, got {rest:?}")),
         "drag" => A::Drag,
         "stretch" => A::Stretch,

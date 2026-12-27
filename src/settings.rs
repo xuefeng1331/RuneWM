@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -664,6 +664,14 @@ pub const PAGES: &[Page] = &[
             s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min|never"), "Films and games keep it on"),
             s("suspend_after", "Sleep after", n(0.0, 1440.0, 5.0, "min|never"), "The computer sleeps until you wake it"),
         ]),
+        g("Magnifier", &[
+            s("zoom_step", "One step", n(5.0, 200.0, 5.0, "%"), "Hold Super and Ctrl and turn the wheel, or press Super and ="),
+            s("zoom_most", "Biggest", n(2.0, 30.0, 1.0, "x"), "It doesn't get closer than this"),
+            s("zoom_sharp", "Sharp pixels", ON, "Off makes them soft, which is nicer for pictures"),
+        ]),
+        g("Color picker", &[
+            s("pick_as", "Copy colors as", Names(ColorAs::NAMES), "Press Super+Shift+C and click on any color on the screen"),
+        ]),
         g("Screenshots", &[
             s("shots_save", "Save them", ON, "As a file, in the folder below"),
             s("shots_folder", "Folder", Text, "It is made if it isn't there yet").note("a path such as ~/Pictures/Shots").empty("Screenshots, in your pictures").when("shots_save=on"),
@@ -763,6 +771,12 @@ pub const PAGES: &[Page] = &[
             s("cursor", "Pointer theme", Pick(List::Cursors), "What the mouse pointer looks like"),
             s("cursor_size", "Pointer size", n(8.0, 256.0, 4.0, "px"), "Bigger is easier to find"),
             s("cursor_hide", "Hide the pointer after", n(0.0, 600.0, 1.0, "s|never"), "Until the mouse moves again"),
+            s("cursor_shake", "Shake to find it", n(0.0, 10.0, 1.0, "x|off"), "Shake the mouse and the pointer is this much bigger").when("animations=on||cursor_shake!=0"),
+        ]),
+        g("Rune trail", &[
+            s("cursor_trail", "Letters behind the pointer", Ideas(&["", "ᚠᚢᚦᚨᚱᚲ", "❄ * ·", "✦ ✧ ·", "♥ ♡", "01"]), "They fade away, and games and films don't get them").empty("none"),
+            s("cursor_trail_way", "They", Names(TrailWay::NAMES), "The way of each letter after the pointer has left it").when("cursor_trail!="),
+            s("cursor_trail_time", "They last", n(100.0, 5000.0, 100.0, "ms"), "Until a letter is gone").when("cursor_trail!="),
         ]),
     ]},
     Page { name: "Keyboard", icon: '\u{f030c}', groups: &[
@@ -866,6 +880,14 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("switch_way", "auto") => "like the bar",
         ("switch_way", "across") => "side by side",
         ("switch_way", "down") => "below each other",
+        ("pick_as", "hex") => "#ff9ec4",
+        ("pick_as", "plain") => "ff9ec4",
+        ("pick_as", "rgb") => "rgb(255, 158, 196)",
+        ("pick_as", "hsl") => "hsl(336, 100%, 81%)",
+        ("cursor_trail_way", "fall") => "fall down",
+        ("cursor_trail_way", "rise") => "rise up",
+        ("cursor_trail_way", "burst") => "fly apart",
+        ("cursor_trail_way", "stay") => "stay there",
         ("float_place", "middle") => "in the middle",
         ("float_place", "mouse") => "at the mouse",
         ("float_place", "room") => "where there is room",

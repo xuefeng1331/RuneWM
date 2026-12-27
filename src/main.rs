@@ -21,6 +21,7 @@ mod input;
 mod ipc;
 mod keys;
 mod launch;
+mod lens;
 mod layout;
 mod lists;
 mod looks;

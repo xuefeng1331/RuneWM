@@ -6,7 +6,7 @@ use smithay::{
     backend::{
         allocator::Fourcc,
         renderer::{
-            Bind, ExportMem, Offscreen,
+            Bind, ExportMem, Offscreen, Renderer, TextureFilter,
             damage::OutputDamageTracker,
             element::{
                 Element, Id, Kind, RenderElement, RenderElementStates, UnderlyingStorage, default_primary_scanout_output_compare,
@@ -549,7 +549,7 @@ impl Rune {
             return Outcome::Paused;
         }
         let (now, zoom) = (self.time(), self.zoom());
-        let turning = self.turn_light(now);
+        let turning = self.turn_light(now) | self.step_lens();
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
         let mut elements = zoomed(backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default(), zoom);
         let shown = self.through_screen(&mut backend, &elements, now);
@@ -560,7 +560,14 @@ impl Rune {
         if light != [1.0; 3] {
             elements.insert(0, Tint { id: self.ui.tint.clone(), area: Rectangle::from_size(self.pixels()), light }.into());
         }
+        let sharp = self.lens.zoom > 1.0 && self.config.zoom.sharp;
+        if let Some(renderer) = backend.renderer().filter(|_| sharp) {
+            let _ = renderer.upscale_filter(TextureFilter::Nearest);
+        }
         let result = backend.draw(&elements);
+        if let Some(renderer) = backend.renderer().filter(|_| sharp) {
+            let _ = renderer.upscale_filter(TextureFilter::Linear);
+        }
         if light != [1.0; 3] {
             elements.remove(0);
         }
@@ -605,13 +612,14 @@ impl Rune {
         outcome
     }
 
-    /// The screen as a shader of the user's shows it, if there is one.
+    /// The screen as a shader of the user's shows it, or the magnifier, if one of them is on.
     fn through_screen(&mut self, backend: &mut Backend, elements: &[Final], now: Duration) -> Option<Final> {
+        let view = self.lens_view();
         let (size, fx) = (self.pixels(), self.fx.as_mut()?);
-        let renderer = backend.renderer().filter(|_| fx.screen.is_some())?;
         let old = fx.screen_shot.take();
+        let renderer = backend.renderer().filter(|_| fx.screen.is_some() || view.is_some())?;
         let shot = fx.paint(renderer, (size.w, size.h).into(), (size.w, size.h).into(), elements, old)?;
-        let elem = fx.through_screen(shot, &self.config.look, now)?;
+        let elem = fx.through_screen(shot, view, &self.config.look, now);
         Some(RescaleRenderElement::from_element(elem, (0, 0).into(), 1.0).into())
     }
 
@@ -662,7 +670,11 @@ impl Rune {
 
         let mut out = Vec::new();
         if with_cursor {
+            self.pick_elements(renderer, &mut out);
             self.cursor_elements(renderer, self.pointer.current_location(), &mut out);
+            if !self.lock.on {
+                self.trail_elements(renderer, &mut out);
+            }
         }
         self.pointer_parts = out.len();
         if self.lock.on {
@@ -1134,8 +1146,22 @@ impl Rune {
         // the monitor puts a cursor on top by itself, and that one wouldn't be tinted
         let kind = if self.light() == [1.0; 3] { Kind::Cursor } else { Kind::Unspecified };
         let zoom = self.zoom();
-        match &self.cursor_status {
+        let grown = self.lens.grown;
+        match &self.pointer_now() {
             _ if self.cursor_away => {}
+            CursorImageStatus::Named(icon) if grown > 1.0 => {
+                let usual = self.cursor.frame(*icon, Duration::ZERO).0.image.size;
+                let frame = self.big_cursor(*icon);
+                let (real, scale) = (frame.buffer.size(), usual as f64 / frame.image.size.max(1) as f64 * grown / zoom);
+                let hot = Point::from((frame.hot.0 as f64 * scale, frame.hot.1 as f64 * scale));
+                let at = (at - hot).to_physical(1.0).to_i32_round::<i32>();
+                let whole = Rectangle::from_size((real.w as f64, real.h as f64).into());
+                let size = Size::from(((real.w as f64 * scale).round() as i32, (real.h as f64 * scale).round() as i32));
+                match MemoryRenderBufferRenderElement::from_buffer(renderer, at.to_f64(), &frame.buffer, None, Some(whole), Some(size), Kind::Unspecified) {
+                    Ok(elem) => out.push(elem.into()),
+                    Err(err) => warn!("could not upload the cursor: {err}"),
+                }
+            }
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Surface(surface) => {
                 let hot = with_states(surface, |states| {

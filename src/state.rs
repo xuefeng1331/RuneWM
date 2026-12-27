@@ -167,6 +167,7 @@ pub struct Rune {
     pub poke_stats: Option<Poke>,
     pub clips: crate::clips::Clips,
     pub places: crate::places::Places,
+    pub lens: crate::lens::Lens,
     /// to the services behind parts of the bar
     pub lines: Lines,
     pub tray: Tray,
@@ -378,6 +379,7 @@ impl Rune {
             poke_stats: None,
             clips: Default::default(),
             places: crate::places::Places::load(),
+            lens: Default::default(),
             lines: Lines::default(),
             tray: Tray::default(),
             net: Net::default(),

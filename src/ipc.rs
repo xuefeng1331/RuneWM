@@ -211,6 +211,8 @@ impl Rune {
         if let Some(tip) = self.ui.tip.as_ref().filter(|t| !t.says.is_empty()) {
             let _ = writeln!(out, "tip {} {}", rect(tip.rect), tip.says);
         }
+        let l = &self.lens;
+        let _ = writeln!(out, "lens {:.2} {:.2} {}", l.zoom, l.grown, if l.picking.is_some() { "picking" } else { "-" });
         if let Some(gauge) = &self.ui.gauge {
             let _ = writeln!(out, "quick {} {}", rect(gauge.rect), gauge.words);
         }

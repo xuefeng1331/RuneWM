@@ -357,8 +357,8 @@ impl Fx {
     }
 
     /// The whole screen as the user's shader shows it. `size` is in pixels of the monitor.
-    pub fn through_screen(&mut self, shot: Shot, look: &Look, time: Duration) -> Option<Elem> {
-        let program = self.screen.clone()?;
+    /// `view` is the part of it that fills the screen, if it isn't all of it.
+    pub fn through_screen(&mut self, shot: Shot, view: Option<Rectangle<f64, Buffer>>, look: &Look, time: Duration) -> Elem {
         let [r, g, b, _] = shapes::parts(look.theme.accent);
         let uniforms = vec![
             Uniform::new("full", pair(shot.size.w, shot.size.h)), Uniform::new("size", pair(shot.size.w, shot.size.h)),
@@ -366,9 +366,13 @@ impl Fx {
             Uniform::new("time", UniformValue::_1f((time.as_millis() % 60_000) as f32 / 1000.0)),
             Uniform::new("accent", UniformValue::_3f(r, g, b)),
         ];
-        let elem = self.element(&shot, Rectangle::from_size(shot.size), 1.0, None, Some((program, uniforms)));
+        let src = view.unwrap_or(Rectangle::from_size((shot.size.w as f64, shot.size.h as f64).into()));
+        let elem = Shown {
+            id: shot.id.clone(), shot: shot.clone(), src, at: Rectangle::from_size(shot.size).to_physical(1), alpha: 1.0, clip: None,
+            program: self.screen.clone().map(|program| (program, uniforms)), commit: CommitCounter::from(self.frame),
+        };
         self.screen_shot = Some(shot);
-        Some(elem)
+        elem.into()
     }
 
     /// The picture as it is, stretched to `at`.

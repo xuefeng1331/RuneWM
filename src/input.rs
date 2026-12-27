@@ -35,6 +35,7 @@ use crate::{
     drops::Act,
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
+    lens::Zoom,
     looks,
     menu::{Choice, Key, Kind, Menu, Power},
     panel::{Around, Panel},
@@ -103,6 +104,9 @@ pub enum Action {
     Desktop,
     /// all workspaces at once
     Overview,
+    Zoom(Zoom),
+    /// a color from the screen
+    Pick,
     ScreenOff,
     Focus(Dir),
     Push(Dir),
@@ -164,7 +168,7 @@ impl Action {
     /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
     fn over_the_map(&self) -> bool {
         use Action::*;
-        matches!(self, Overview | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
+        matches!(self, Overview | Zoom(_) | Pick | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
     }
 }
 
@@ -291,6 +295,8 @@ impl Rune {
                     self.quick(Level::Brightness);
                 }
             }
+            (Action::Zoom(zoom), _) => self.magnify(zoom),
+            (Action::Pick, _) => self.pick_color(),
             (Action::Many(all), _) => all.into_iter().for_each(|one| self.run(one)),
             (Action::Mode(mode), _) => self.set_mode(mode),
             (Action::Drag, _) => if let Some(id) = self.under_mouse() { self.start_move(id) },
@@ -800,10 +806,14 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Zoom(_) | Action::Apps | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
+            }
+            if this.lens.picking.is_some() && sym == Some(Keysym::Escape) {
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(Some(Held::Action(Action::Pick)));
             }
             let map = this.ui.map.as_ref().is_some_and(|m| m.open()) && !this.lock.on;
             if map && action.as_ref().is_none_or(|a| !a.over_the_map()) {
@@ -853,7 +863,7 @@ impl Rune {
                 self.run(action);
             }
             Some(Held::Action(action)) => {
-                if matches!(action, Action::Volume(_)) {
+                if matches!(action, Action::Volume(_) | Action::Zoom(Zoom::By(_))) {
                     self.start_repeat(code, Held::Action(action.clone()));
                 }
                 self.run(action);
@@ -924,6 +934,20 @@ impl Rune {
     }
 
     /// A shortcut with the mouse, if there is one for this. Returns whether there was.
+    /// The magnifier works wherever the pointer is, and needs no keys while a color is picked.
+    fn wheel_zooms(&mut self, notches: f64) -> bool {
+        let mods = self.mods(self.keyboard.modifier_state());
+        let zoom = match self.config.binds.find(&self.mode, mods, crate::keys::scroll(notches > 0.0), false).map(|b| &b.action) {
+            Some(Action::Zoom(zoom)) => *zoom,
+            _ if self.lens.picking.is_some() => Zoom::By(-notches.signum() as i32),
+            _ => return false,
+        };
+        if !self.lock.on {
+            self.magnify(zoom);
+        }
+        !self.lock.on
+    }
+
     fn mouse_bind(&mut self, sym: Keysym) -> bool {
         if self.ui.menu.is_some() || self.lock.on {
             return false;
@@ -1077,6 +1101,7 @@ impl Rune {
     pub fn on_motion_to(&mut self, at: Point<f64, Logical>, time: u32) {
         let at = self.clamp_to_output(at);
         let pointer = self.pointer.clone();
+        self.follow_pointer(pointer.current_location(), at);
         let serial = SERIAL_COUNTER.next_serial();
         self.drag_to(at);
         if self.ui.map.is_some() {
@@ -1211,6 +1236,10 @@ impl Rune {
 
     /// Presses that are for the WM. Returns false when the app should get it.
     fn press(&mut self, button: u32, hit: &Hit) -> bool {
+        if self.lens.picking.is_some() && !self.lock.on {
+            self.end_pick(button == LEFT);
+            return true;
+        }
         let window = self.window_at(hit);
         self.enough_said();
         if let (Hit::Bar(_), Some(name)) = (hit, match button { LEFT => Some("left"), MIDDLE => Some("middle"), RIGHT => Some("right"), _ => None })
@@ -1366,6 +1395,9 @@ impl Rune {
         self.tap = None;
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
+        if notches != 0.0 && self.wheel_zooms(notches) {
+            return;
+        }
         if let Some(menu) = &mut self.ui.menu {
             menu.wheel(notches.signum() as i32 * (notches != 0.0) as i32);
             self.queue_redraw();
