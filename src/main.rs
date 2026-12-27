@@ -27,6 +27,7 @@ mod share;
 mod shell;
 mod snap;
 mod snow;
+mod source;
 mod state;
 mod stats;
 mod text;
@@ -167,8 +168,9 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     state.start_xwayland();
     state.load_paper();
     state.show_wrong();
-    if let Err(err) = config::Config::watch(&handle) {
-        tracing::warn!("changes to the settings need a restart: {err}");
+    match state.config.watch(&handle) {
+        Ok(watch) => state.watch = Some(watch),
+        Err(err) => tracing::warn!("changes to the settings need a restart: {err}"),
     }
     let bus = session::begin(&mut state, session);
     state.start_modules();

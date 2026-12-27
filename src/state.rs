@@ -108,6 +108,8 @@ pub struct Rune {
     pub socket: String,
     /// where apps come in; its files go when it is taken out of the loop
     pub door: RegistrationToken,
+    /// tells when somebody writes the settings
+    pub watch: Option<std::fs::File>,
     pub clock: Clock<Monotonic>,
     pub config: Config,
     /// what is wrong with the settings file
@@ -292,6 +294,7 @@ impl Rune {
             dh,
             socket,
             door,
+            watch: None,
             clock,
             config,
             config_wrong,
@@ -361,6 +364,9 @@ impl Rune {
             return;
         }
         info!("new settings");
+        if let Some(Err(err)) = self.watch.as_ref().map(|watch| config.watch_files(watch)) {
+            warn!("changes to some of the settings need a restart: {err}");
+        }
         let monitor = |c: &Config| (c.screen.resolution, c.screen.refresh, c.screen.scale, c.screen.rotate);
         let old = std::mem::replace(&mut self.config, config);
         let new = &mut self.config;

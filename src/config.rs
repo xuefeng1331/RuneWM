@@ -22,6 +22,7 @@ use crate::{
     rules::Rule,
     settings::{self, What},
     snap::{Snap, Zone},
+    source,
     state::Rune,
     text::{Rgb, char_cols, text_cols},
     theme::{self, Theme},
@@ -186,8 +187,12 @@ pub struct Config {
     pub screen: Screen,
     pub snap: Snap,
     pub look: Look,
-    /// what the file says about settings that can be there many times, word for word
-    lines: Vec<(&'static str, String)>,
+    /// what the file says about settings that can be there many times, word for word; and whether an included file says it
+    lines: Vec<(&'static str, String, bool)>,
+    /// `$word`s and what they stand for
+    words: Vec<(String, String)>,
+    /// files that belong to it
+    pub included: Vec<PathBuf>,
 }
 
 impl Look {
@@ -258,20 +263,47 @@ impl Default for Look {
     }
 }
 
+/// Programs that ask for the password when another one needs to be root, in the places where systems have them.
+const AGENTS: &[&str] = &[
+    "/usr/lib/polkit-kde-authentication-agent-1", "/usr/libexec/kf6/polkit-kde-authentication-agent-1",
+    "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1", "/usr/lib/hyprpolkitagent/hyprpolkitagent",
+    "/usr/libexec/hyprpolkitagent", "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
+    "/usr/libexec/polkit-gnome-authentication-agent-1", "/usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1",
+    "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1", "/usr/libexec/polkit-mate-authentication-agent-1",
+];
+
+/// Whether there is such a program. Each is only looked for once.
+fn installed(program: &str) -> bool {
+    static KNOWN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|err| err.into_inner());
+    if let Some((_, there)) = known.iter().find(|(name, _)| name == program) {
+        return *there;
+    }
+    // join leaves a whole path as it is
+    let there = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).any(|dir| dir.join(program).is_file());
+    known.push((program.into(), there));
+    there
+}
+
+/// The first of these that is there, or simply the first.
+fn usual(programs: &[&str]) -> String {
+    programs.iter().find(|p| installed(p)).unwrap_or(&programs[0]).to_string()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
-            terminal: "kitty".into(),
-            files: "dolphin".into(),
-            browser: "chromium".into(),
-            lock: "hyprlock".into(),
+            terminal: usual(&["kitty", "foot", "alacritty", "ghostty", "wezterm", "konsole", "gnome-terminal", "xterm"]),
+            files: usual(&["dolphin", "nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm"]),
+            browser: usual(&["chromium", "firefox", "brave", "google-chrome-stable", "zen-browser", "librewolf", "vivaldi"]),
+            lock: usual(&["hyprlock", "swaylock", "gtklock", "waylock"]),
             keyboard: "us".into(),
             keyboard_options: String::new(),
             repeat_delay: 250,
             repeat_rate: 40,
             mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false },
-            cursor: "Chibi-Chisa-BLZ-x-VSThemesORG".into(),
-            cursor_size: 48,
+            cursor: std::env::var("XCURSOR_THEME").ok().filter(|c| !c.is_empty()).unwrap_or("default".into()),
+            cursor_size: std::env::var("XCURSOR_SIZE").ok().and_then(|n| n.parse().ok()).filter(|n| (8..=256).contains(n)).unwrap_or(24),
             cursor_hide: 0.0,
             new_windows: NewWindows::Tile,
             follow_mouse: true,
@@ -279,16 +311,19 @@ impl Default for Config {
             notes: Corner::TopRight,
             notes_time: 6,
             quiet: false,
-            // what fcitx needs for apps that don't speak Wayland's own input method protocol
-            env: [("XMODIFIERS", "@im=fcitx"), ("QT_IM_MODULE", "fcitx"), ("SDL_IM_MODULE", "fcitx"), ("GLFW_IM_MODULE", "ibus"), ("QT_QPA_PLATFORMTHEME", "qt6ct")]
-                .map(|(k, v)| (k.into(), v.into())).into(),
-            // the second one asks for the password when a program needs to be root
-            start: vec!["fcitx5 -d".into(), "/usr/lib/polkit-kde-authentication-agent-1".into()],
+            // what an input method needs for apps that don't speak Wayland's own protocol for it
+            env: [("fcitx5", "XMODIFIERS", "@im=fcitx"), ("fcitx5", "QT_IM_MODULE", "fcitx"), ("fcitx5", "SDL_IM_MODULE", "fcitx"),
+                ("fcitx5", "GLFW_IM_MODULE", "ibus"), ("qt6ct", "QT_QPA_PLATFORMTHEME", "qt6ct")]
+                .into_iter().filter(|(program, ..)| installed(program)).map(|(_, k, v)| (k.into(), v.into())).collect(),
+            start: installed("fcitx5").then(|| "fcitx5 -d".into()).into_iter()
+                .chain(AGENTS.iter().find(|a| installed(a)).map(|a| a.to_string())).collect(),
             binds: Binds::default(),
             screen: Screen::default(),
             snap: Snap::default(),
             look: Look::default(),
             lines: Vec::new(),
+            words: Vec::new(),
+            included: Vec::new(),
         }
     }
 }
@@ -474,7 +509,7 @@ impl Config {
     }
 
     /// Reads the file again a moment after anyone has written it.
-    pub fn watch(handle: &LoopHandle<'static, Rune>) -> std::io::Result<()> {
+    pub fn watch(&self, handle: &LoopHandle<'static, Rune>) -> std::io::Result<std::fs::File> {
         // SAFETY: plain calls; the descriptor is ours alone from here on
         let watch = unsafe {
             let fd = libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC);
@@ -483,17 +518,8 @@ impl Config {
             }
             std::fs::File::from(OwnedFd::from_raw_fd(fd))
         };
-        // the folders, because many editors put a new file in place of the old; and the real one behind a link
-        let path = Self::path();
-        let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let themes = Some(theme::folder()).filter(|t| t.is_dir());
-        for dir in [path.parent(), real.parent(), themes.as_deref()].into_iter().flatten() {
-            let Ok(dir) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else { continue };
-            // SAFETY: the string outlives the call
-            if unsafe { libc::inotify_add_watch(watch.as_raw_fd(), dir.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) } < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
+        let ours = watch.try_clone()?;
+        self.watch_files(&ours)?;
         let _ = handle.insert_source(Generic::new(watch, Interest::READ, Mode::Level), move |_, watch, state| {
             let mut buffer = [0; 4096];
             while (&**watch).read(&mut buffer).is_ok_and(|n| n > 0) {}
@@ -508,46 +534,65 @@ impl Config {
             }
             Ok(PostAction::Continue)
         });
+        Ok(ours)
+    }
+
+    /// Looks after every file that has a say. Ones that are watched already don't mind.
+    pub fn watch_files(&self, watch: &std::fs::File) -> std::io::Result<()> {
+        let path = Self::path();
+        // the folders, because many editors put a new file in place of the old; and the real one behind a link
+        let files = [std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone()), path, theme::folder().join("any")];
+        for dir in files.iter().chain(&self.included).filter_map(|f| f.parent()).filter(|d| d.is_dir()) {
+            let Ok(dir) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else { continue };
+            // SAFETY: the string outlives the call
+            if unsafe { libc::inotify_add_watch(watch.as_raw_fd(), dir.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) } < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
         Ok(())
     }
 
     fn parse(text: &str) -> (Self, Vec<String>) {
-        let mut config = Self::default();
-        let mut wrong = Vec::new();
-        let mut lines = Vec::new();
-        for (i, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
-            match line.split_once('=') {
-                Some((key, value)) => lines.push((i, key.trim(), value.trim())),
-                None => wrong.push((i, format!("no '=' in {line:?}"))),
-            }
-        }
+        let source::Source { mut lines, words, files, mut wrong, .. } = source::read(text, &Self::dir());
+        let mut config = Self { words, included: files, ..Self::default() };
         // the first `start` takes the place of the usual ones
-        if lines.iter().any(|(_, key, _)| *key == "start") {
+        if lines.iter().any(|l| l.key == "start") {
             config.start.clear();
         }
         // others build on these, wherever they stand in the file
-        lines.sort_by_key(|(_, key, _)| !["theme", "module"].contains(key));
-        for (i, key, value) in lines {
-            if let Err(why) = config.set(key, value) {
-                wrong.push((i, why));
+        lines.sort_by_key(|l| !["theme", "module"].contains(&l.key.as_str()));
+        for line in lines {
+            if let Err(why) = config.set(&line.key, &line.value, line.own) {
+                wrong.push((line.n, format!("{}: {why}", line.at)));
             }
         }
-        wrong.sort_by_key(|(i, _)| *i);
-        (config, wrong.into_iter().map(|(i, why)| format!("line {}: {why}", i + 1)).collect())
+        wrong.sort_by_key(|(n, _)| *n);
+        (config, wrong.into_iter().map(|(_, why)| why).collect())
     }
 
-    /// Does what one line of the file says.
-    fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
+    /// Does what one line of the file says, or of an included one.
+    fn set(&mut self, key: &str, value: &str, own: bool) -> Result<(), String> {
         let setting = settings::find(key).ok_or(format!("unknown key {key:?}"))?;
+        if setting.what == What::Lines {
+            return self.add_line(setting.key, value, own);
+        }
+        let value = source::expand(value, &self.words);
+        let value = value.trim();
         let one_of = |names: &[&str]| Err(format!("{key} is one of {}, not {value:?}", names.join(", ")));
         match setting.what {
-            What::Lines => return self.add_line(setting.key, value),
             What::Theme => {
                 (self.look.theme, self.look.theme_name) = (theme::load(value)?, value.into());
                 return Ok(());
             }
             // back to what the theme says
-            What::Colour if value.is_empty() => return Ok(()),
+            What::Colour if value.is_empty() => {
+                let mut plain = Self::default();
+                plain.look.theme = theme::load(&self.look.theme_name)?;
+                if let Some(field) = self.field_mut(key) {
+                    field.put(&plain.value(key));
+                }
+                return Ok(());
+            }
             What::Names(names) if !names.contains(&value) => return one_of(names),
             What::Number(from, to, ..) if !value.parse::<f32>().is_ok_and(|n| (from..=to).contains(&n)) => {
                 return Err(format!("{key} must be {from} to {to}, got {value:?}"));
@@ -586,7 +631,9 @@ impl Config {
     }
 
     /// One more of something there can be many of.
-    fn add_line(&mut self, key: &'static str, value: &str) -> Result<(), String> {
+    fn add_line(&mut self, key: &'static str, line: &str, own: bool) -> Result<(), String> {
+        let value = source::expand(line, &self.words);
+        let value = value.trim();
         match key {
             "bind" => self.binds.add(value)?,
             "rule" => self.rules.push(Rule::parse(value)?),
@@ -624,7 +671,7 @@ impl Config {
                 own.click = command.trim().into();
             }
         }
-        self.lines.push((key, value.into()));
+        self.lines.push((key, line.into(), own));
         Ok(())
     }
 
@@ -659,10 +706,11 @@ impl Config {
 
     /// All of a setting that can be there many times, as in the file.
     pub fn values(&self, key: &str) -> Vec<String> {
-        match key {
-            "start" => self.start.clone(),
-            _ => self.lines.iter().filter(|(k, _)| *k == key).map(|(_, v)| v.clone()).collect(),
+        if key == "start" && !self.lines.iter().any(|(k, ..)| *k == key) {
+            return self.start.clone();
         }
+        // an empty `start =` is there to say that there is none
+        self.lines.iter().filter(|(k, v, _)| *k == key && !v.is_empty()).map(|(_, v, _)| v.clone()).collect()
     }
 
     /// What a setting would become with `+2`, `-2`, `toggle` or a new value, if it can be that.
@@ -689,7 +737,7 @@ impl Config {
     pub fn checked(&self, key: &str, value: &str) -> Result<String, String> {
         let value = value.replace(['\n', '\r'], " ").trim().to_string();
         let mut then = self.clone();
-        then.set(key, &value)?;
+        then.set(key, &value, true)?;
         // a colour goes back to the theme's with nothing
         Ok(if value.is_empty() { value } else { then.value(key) })
     }
@@ -704,18 +752,31 @@ impl Config {
             "module" => then.look.own.clear(),
             _ => {}
         }
-        lines.iter().try_for_each(|line| then.add_line(key, line))
+        lines.iter().try_for_each(|line| then.add_line(key, line, true))
     }
 
     /// Changes one setting in the file and leaves everything else in it alone.
     pub fn save(key: &str, value: &str) -> std::io::Result<()> {
-        Self::rewrite(|text| with(text, key, value))
+        Self::rewrite(|text| {
+            let new = with(text, key, value);
+            // an included file that comes later has the last word, so it has to come after that
+            let theirs = source::read(&new, &Self::dir()).lines.iter().rfind(|l| l.key == key).is_some_and(|l| !l.own);
+            if theirs { with(&(with_all(text, key, &[]) + &format!("{key} =\n")), key, value) } else { new }
+        })
     }
 
     /// The same for all lines of a setting that can be there many times. A new part goes into the bar, one that is gone out of it.
     pub fn save_lines(&self, key: &str, lines: &[String]) -> std::io::Result<()> {
         let name = |line: &String| line.split_whitespace().next().unwrap_or("").to_string();
         let names: Vec<String> = lines.iter().map(name).collect();
+        // what other files say stays there
+        let mut lines = lines.to_vec();
+        for (_, theirs, _) in self.lines.iter().filter(|(k, _, own)| *k == key && !own) {
+            let at = lines.iter().position(|l| l == theirs)
+                .ok_or_else(|| std::io::Error::other(format!("{theirs:?} is in a file that is included, please change it there")))?;
+            lines.remove(at);
+        }
+        let lines = lines.as_slice();
         Self::rewrite(|text| {
             let mut text = with_all(text, key, lines);
             if key != "module" {
@@ -840,7 +901,7 @@ mod tests {
         let (c, wrong) = Config::parse("# hi\nterminal = foot -e x=1\nstart = a\nstart = b --c\ncursor_size = 9000\nwhat\nnope = 1\ngaps = -3\ntheme = blue\naccent = red\nbind = super+nokey = close\nbar_left = apps clok\n");
         assert_eq!(c.terminal, "foot -e x=1");
         assert_eq!(c.start, ["a", "b --c"]);
-        assert_eq!((c.cursor_size, &c.look), (48, &Look::default()));
+        assert_eq!((c.cursor_size, &c.look), (Config::default().cursor_size, &Look::default()));
         assert_eq!(c.values("start"), ["a", "b --c"]);
         assert_eq!(wrong.len(), 8, "{wrong:?}");
         assert!(wrong[0].starts_with("line 5: "), "{wrong:?}");
@@ -927,6 +988,15 @@ mod tests {
             assert_eq!(Config::parse(bad).1.len(), 1, "{bad}");
         }
         assert!(c.check_lines("module", &["a 1 ls".into(), "b x ls".into()]).is_err() && c.check_lines("rule", &["app:x float".into()]).is_ok());
+    }
+
+    #[test]
+    fn words_that_stand_for_others() {
+        let (c, wrong) = Config::parse("accent = $pink\n$pink = #$raw\n$raw = ff9ec4\n$mod = super\nbind = $mod+g = run echo $HOME $raw\nstart = $mod $1\ngaps = $none");
+        assert_eq!((c.look.theme.accent, c.start.as_slice()), (0xff9ec4, &["super $1".to_string()][..]));
+        assert_eq!((c.values("bind"), wrong.len()), (vec!["$mod+g = run echo $HOME $raw".to_string()], 1), "{wrong:?}");
+        assert_eq!(read("accent = #010203\naccent =").look.theme.accent, theme::THEMES[0].1.accent);
+        assert_eq!((c.values("start"), read("").values("start")), (vec!["$mod $1".to_string()], Config::default().start));
     }
 
     #[test]

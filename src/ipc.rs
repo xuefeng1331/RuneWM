@@ -111,6 +111,11 @@ impl Rune {
         let time = self.time().as_millis() as u32;
         match command {
             "state" => return Ok(self.describe()),
+            "get" => {
+                let setting = crate::settings::find(rest).ok_or(format!("unknown key {rest:?}"))?;
+                let all = if setting.what == crate::settings::What::Lines { self.config.values(rest) } else { vec![self.config.value(rest)] };
+                return Ok(all.iter().map(|v| format!("{v}\n")).collect());
+            }
             "exec" => self.spawn(rest),
             "quit" => self.running = false,
             "do" => self.run(crate::keys::action(rest)?),

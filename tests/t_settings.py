@@ -111,6 +111,34 @@ def test_panel_by_keyboard(n):
     n.settle()
 
 
+def test_files_in_files(n):
+    """Settings in more than one file: all of them are watched, and what is changed in RuneWM still counts."""
+    get = lambda key: n.msg("get", key).splitlines()
+    home = config(n).parent
+    (home / "rice").mkdir()
+    (home / "rice/look.conf").write_text("gaps = 20\n$pink = #ff9ec4\nbind = super+g = run true\n")
+    config(n).write_text(NEW + "gaps = 2\naccent = $pink\n$pink = #000000\ninclude = rice\ninclude = later.conf\n")
+    n.until(lambda: get("gaps") == ["20"], "the other file")
+    assert get("accent") == ["#ff9ec4"] and get("bind") == ["super+g = run true"]
+    # a change in it, a new one in the folder, one that wasn't there, and its own folder
+    (home / "rice/look.conf").write_text("gaps = 22\n")
+    n.until(lambda: get("gaps") == ["22"] and get("accent") == ["#000000"], "a change")
+    (home / "rice/z.conf").write_text("gaps = 24\n")
+    n.until(lambda: get("gaps") == ["24"], "a new one")
+    (home / "later.conf").write_text("gaps = 26\ninclude = deep/er.conf\n")
+    n.until(lambda: get("gaps") == ["26"], "the one that came later")
+    # what is changed here goes below all that
+    n.msg("do", "set", "gaps", "6")
+    n.until(lambda: get("gaps") == ["6"], "our own")
+    n.msg("do", "set", "gaps", "8")
+    n.until(lambda: get("gaps") == ["8"], "our own again")
+    assert saved(n)[-1] == "gaps = 8" and sum(l.startswith("gaps") for l in saved(n)) == 1, saved(n)
+    assert (home / "later.conf").read_text().startswith("gaps = 26"), "other files are left alone"
+    # one that is gone, and one that goes in circles: a message, and the rest still counts
+    (home / "rice/z.conf").write_text("include = z.conf\nborder = 3\n")
+    n.until(lambda: get("border") == ["3"] and "z.conf" in n.msg("state"), "the message")
+
+
 def test_own_colours_become_a_theme(n):
     n.keys("super", "comma")
     write(n, "accent"), n.keys("enter")
