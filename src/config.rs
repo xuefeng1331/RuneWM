@@ -737,6 +737,11 @@ pub struct Lists {
     pub windows_width: i32,
     pub windows_size: i32,
     pub windows_at: MenuAt,
+    /// how many copied texts are remembered
+    pub clips: i32,
+    pub clips_rows: i32,
+    pub clips_width: i32,
+    pub clips_at: MenuAt,
 }
 
 impl Default for Lists {
@@ -749,6 +754,7 @@ impl Default for Lists {
             power_items: "lock suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
             power_size: 38, power_at: MenuAt::Middle,
             windows_view: WindowsView::List, windows_of: WindowsOf::All, windows_width: 760, windows_size: 300, windows_at: MenuAt::Middle,
+            clips: 0, clips_rows: 10, clips_width: 640, clips_at: MenuAt::Middle,
         }
     }
 }
@@ -1284,6 +1290,7 @@ fields! {
     "power_size" => look.lists.power_size, "power_at" => look.lists.power_at,
     "windows_view" => look.lists.windows_view, "windows_of" => look.lists.windows_of, "windows_width" => look.lists.windows_width,
     "windows_size" => look.lists.windows_size, "windows_at" => look.lists.windows_at,
+    "clips" => look.lists.clips, "clips_rows" => look.lists.clips_rows, "clips_width" => look.lists.clips_width, "clips_at" => look.lists.clips_at,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,

@@ -40,6 +40,7 @@ super+m = minimize
 super+shift+m = restore
 super+d = desktop
 super+o = overview
+super+v = clipboard
 super+left = focus left
 super+right = focus right
 super+up = focus up
@@ -112,6 +113,7 @@ const WORDS: &[(&str, &str)] = &[
     ("browser", "Open the browser"),
     ("apps", "Show all apps"),
     ("windows", "Switch between windows"),
+    ("clipboard", "What you copied before"),
     ("settings", "Open the settings"),
     ("settings wallpaper", "Choose a wallpaper"),
     ("settings looks", "Choose a look"),
@@ -546,6 +548,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "quiet" => A::Set("quiet".into(), "toggle".into()),
         "apps" => A::Apps,
         "windows" => A::Windows,
+        "clipboard" => A::Clips,
         "power" => A::Power,
         "settings" if rest.is_empty() => A::Settings,
         "settings" => return crate::settings::PAGES.iter().find(|p| p.name.eq_ignore_ascii_case(rest)).map(|p| A::Page(p.name))

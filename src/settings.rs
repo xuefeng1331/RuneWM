@@ -629,6 +629,12 @@ pub const PAGES: &[Page] = &[
             s("windows_of", "Which windows", Names(WindowsOf::NAMES), "All there are, or those you see"),
             s("windows_at", "Place of the windows", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens"),
         ]),
+        g("Clipboard", &[
+            s("clips", "Copied texts to remember", n(0.0, 200.0, 10.0, "|none"), "For Super+V, until you log out; never what is marked secret"),
+            s("clips_rows", "Height of the list", n(3.0, 40.0, 1.0, "lines"), "Delete takes the marked text out of it").when("clips!=0"),
+            s("clips_width", "Width of the texts", n(300.0, 3000.0, 20.0, "px"), "More room shows more of each text").when("clips!=0"),
+            s("clips_at", "Place of the list", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens").when("clips!=0"),
+        ]),
     ]},
     Page { name: "Screen", icon: '\u{f0379}', groups: &[
         g("Screen", &[

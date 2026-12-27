@@ -72,7 +72,9 @@ pub struct ClientState {
 }
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}
-    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {
+        crate::clips::LEFT.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 /// Protocol bookkeeping that is only ever handed back to Smithay.
@@ -163,6 +165,7 @@ pub struct Rune {
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
+    pub clips: crate::clips::Clips,
     /// to the services behind parts of the bar
     pub lines: Lines,
     pub tray: Tray,
@@ -372,6 +375,7 @@ impl Rune {
             paper_since: Duration::ZERO,
             repeat: None,
             poke_stats: None,
+            clips: Default::default(),
             lines: Lines::default(),
             tray: Tray::default(),
             net: Net::default(),

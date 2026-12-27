@@ -115,6 +115,8 @@ pub enum Action {
     Windows,
     Power,
     Settings,
+    /// what was copied before
+    Clips,
     /// one of the pages of the settings
     Page(&'static str),
     /// keep it over all others, or no longer
@@ -188,9 +190,13 @@ enum Held {
     Map(Keysym),
 }
 
+/// One word for the shell, whatever is in it.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 /// What the shell has to do for a picture of the screen; `region` says which part.
 fn picture_script(region: &str, set: &Shots) -> String {
-    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
     // one of them it has to be, or the picture is lost
     let copy = set.copy || !set.save && set.then.is_empty();
     let folder = match set.folder.strip_prefix("~/") {
@@ -276,6 +282,7 @@ impl Rune {
             (Action::Power, _) => self.open_menu(Kind::Power),
             (Action::Settings, _) => self.open_menu(Kind::Settings),
             (Action::Page(name), _) => self.open_page(name),
+            (Action::Clips, _) => self.open_menu(Kind::Clips),
             (Action::Run(command), _) => self.spawn(&command),
             (Action::Set(key, value), _) => {
                 self.change(&key, &value);
@@ -419,6 +426,7 @@ impl Rune {
             let mut menu = match kind {
                 Kind::Apps => Menu::apps(installed(&self.config.terminal), look, screen, run),
                 Kind::Windows => Menu::windows(&self.wm, look, screen, run),
+                Kind::Clips => Menu::clips(self.clips.items(look.lists.clips as usize), look, screen, run),
                 Kind::Settings => {
                     let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
                     let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
@@ -548,15 +556,21 @@ impl Rune {
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
             Choice::Look(name) => return self.wear(&name.clone()),
+            Choice::Forget(which) => return self.forget_clip(which.clone()),
+            Choice::Remember => {
+                self.change("clips", "50");
+                return self.renew_clips();
+            }
             Choice::Act(act) => return self.act(act.clone()),
             _ => {}
         }
         let ask = self.take_ask();
         self.close_menu();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Act(_) => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
+            Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
-            Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
+            Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
             Choice::Run(command) => self.spawn(&command),
             Choice::App(id, command) => {
                 crate::launch::Used::note(&id);
@@ -564,7 +578,7 @@ impl Rune {
             }
             Choice::Copy(text) if crate::apps::in_path("wl-copy") => self.spawn(&format!("printf %s '{text}' | wl-copy")),
             Choice::Copy(text) => self.say(&text, "Install wl-clipboard to have it copied."),
-            Choice::Web(address) => self.spawn(&format!("xdg-open '{address}'")),
+            Choice::Web(address) => self.spawn(&format!("xdg-open {}", quoted(&address))),
             Choice::Window(id) => self.show(id),
             Choice::Power(Power::Lock) => self.run(Action::Lock),
             Choice::Power(Power::LogOut) => self.running = false,
@@ -787,7 +801,7 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Page(_) | Action::Quit)) {
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));

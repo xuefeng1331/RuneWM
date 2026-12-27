@@ -402,9 +402,14 @@ delegate_output!(Rune);
 // ---- clipboard and drag and drop
 
 impl SelectionHandler for Rune {
-    type SelectionUserData = ();
+    /// a text of ours; nothing if an X11 app has it
+    type SelectionUserData = Option<std::sync::Arc<str>>;
 
     fn new_selection(&mut self, target: SelectionTarget, source: Option<SelectionSource>, _: Seat<Self>) {
+        if target == SelectionTarget::Clipboard {
+            let kinds = source.as_ref().map(|s| s.mime_types()).unwrap_or_default();
+            self.copied(source.clone(), kinds);
+        }
         if let Some(wm) = &mut self.x11.wm
             && let Err(err) = wm.new_selection(target, source.map(|s| s.mime_types()))
         {
@@ -412,8 +417,11 @@ impl SelectionHandler for Rune {
         }
     }
 
-    /// Only X11 apps leave a selection with us instead of with a Wayland client.
-    fn send_selection(&mut self, target: SelectionTarget, mime: String, fd: OwnedFd, _: Seat<Self>, _: &()) {
+    /// Only X11 apps leave a selection with us instead of with a Wayland client, and we have what was copied before.
+    fn send_selection(&mut self, target: SelectionTarget, mime: String, fd: OwnedFd, _: Seat<Self>, own: &Self::SelectionUserData) {
+        if let Some(text) = own {
+            return crate::clips::hand_over(text.clone(), fd);
+        }
         if let Some(wm) = &mut self.x11.wm
             && let Err(err) = wm.send_selection(target, mime, fd, self.handle.clone())
         {

@@ -1,6 +1,6 @@
 //! What opens over everything: apps, windows, settings, power, and the small menus of the bar.
 
-use std::{collections::HashMap, time::Duration};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use smithay::input::keyboard::{Keysym, ModifiersState};
 
@@ -35,6 +35,8 @@ pub enum Kind {
     Windows,
     Settings,
     Power,
+    /// what was copied before
+    Clips,
     /// what an app may see of the screen
     Share,
     /// belongs to something in the bar
@@ -108,6 +110,12 @@ pub enum Choice {
     /// a look to put on, or `save` and a name
     Look(String),
     EditConfig,
+    /// a text that was copied before
+    Clip(Arc<str>),
+    /// one of them, or all
+    Forget(Option<Arc<str>>),
+    /// begins to remember them
+    Remember,
     /// or nothing at all
     Share(Option<What>),
     /// something in a menu of the bar, which stays open
@@ -159,6 +167,15 @@ impl Item {
 
     pub fn act(form: Form, icon: char, label: impl Into<String>, note: impl Into<String>, act: Act) -> Self {
         Self { form, icon, ..Self::new(label, note, Choice::Act(act)) }
+    }
+
+    pub fn with_icon(self, icon: char) -> Self {
+        Self { icon, ..self }
+    }
+
+    /// Other words it can be found by.
+    pub fn found_by(self, words: String) -> Self {
+        Self { words, ..self }
     }
 
     pub fn head(label: &str) -> Self {
@@ -273,7 +290,7 @@ impl Menu {
         let mut menu = Self {
             kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
-            rect: px(0, 0, width, 0), rim, head: if kind == Kind::Apps || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None,
+            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None,
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
@@ -338,7 +355,7 @@ impl Menu {
             self.rows = (cols * lines) as usize;
             (cols * wide + 2 * PAD, self.head + lines * high + if self.kind == Kind::Power { PAD } else { PAD / 2 })
         } else {
-            let wanted = if self.kind == Kind::Apps { set.apps_rows } else { count };
+            let wanted = match self.kind { Kind::Apps => set.apps_rows, Kind::Clips => set.clips_rows.min(count.max(3)), _ => count };
             let rows = wanted.min((room.1 - self.head - PAD) / row).max(1);
             self.rows = rows as usize;
             let w = width.min(room.0);
@@ -383,6 +400,7 @@ impl Menu {
             Kind::Apps => self.set.apps_at,
             Kind::Power => self.set.power_at,
             Kind::Windows => self.set.windows_at,
+            Kind::Clips => self.set.clips_at,
             _ => MenuAt::Middle,
         }
     }
@@ -438,6 +456,24 @@ impl Menu {
         }
         menu.still();
         menu
+    }
+
+    /// Texts that were copied before, the newest first.
+    pub fn clips(items: Vec<Item>, look: &Look, screen: Px, open: Run) -> Self {
+        Self::new(Kind::Clips, "Clipboard", items, look.lists.clips_width, look, screen, open)
+    }
+
+    /// Other lines for the same menu; what was typed stays, and the mark as far as it can.
+    pub fn other(&mut self, items: Vec<Item>) {
+        let at = self.at;
+        (self.base, self.items) = (items.len(), items);
+        self.search();
+        self.mark(at);
+    }
+
+    /// Whether what is typed looks for a line.
+    fn sifts(&self) -> bool {
+        matches!(self.kind, Kind::Apps | Kind::Clips)
     }
 
     pub fn share(title: String, choices: Vec<(String, String, Option<What>)>, look: &Look, screen: Px, open: Run) -> Self {
@@ -607,7 +643,7 @@ impl Menu {
             return panel.key(key);
         }
         match key {
-            Key::Type(c) if self.kind == Kind::Apps => {
+            Key::Type(c) if self.sifts() => {
                 self.query.push(c);
                 self.search();
             }
@@ -620,13 +656,17 @@ impl Menu {
                     self.mark(line);
                 }
             }
-            Key::Erase if self.kind != Kind::Apps => { self.query.pop(); }
-            Key::Clear if self.kind != Kind::Apps => self.query.clear(),
+            Key::Erase if !self.sifts() => { self.query.pop(); }
+            Key::Clear if !self.sifts() => self.query.clear(),
             Key::Erase if self.query.pop().is_some() => self.search(),
             Key::Clear if !self.query.is_empty() => {
                 self.query.clear();
                 self.search();
             }
+            Key::Delete => return match self.item(self.at)?.choice.clone() {
+                Choice::Clip(text) => Some(Choice::Forget(Some(text))),
+                _ => None,
+            },
             Key::Move(by) => self.step_down(by),
             Key::Tab(by) => self.step(by),
             Key::Side(by) if self.cards() => self.step(by),
@@ -877,9 +917,9 @@ impl Menu {
         }
 
         let (left, right, y) = (PAD + 12, w - PAD - 12, (HEAD - CH) / 2);
-        if self.kind == Kind::Apps {
+        if self.sifts() {
             c.icon(fonts, '\u{f0349}', (left + 9, HEAD / 2), 18, t.accent);
-            let count = self.shown.len().to_string();
+            let count = (0..self.shown.len()).filter(|i| self.item(*i).is_some_and(|i| !matches!(i.choice, Choice::Forget(_)))).count().to_string();
             let end = right - text_cols(&count) * CW;
             c.text(fonts, end, y, &count, t.dim, false);
             // the end of a long search is what matters
@@ -896,7 +936,7 @@ impl Menu {
             c.rect(px(PAD, HEAD - 5, w - 2 * PAD, 1), t.line);
         }
 
-        let query = if self.kind == Kind::Apps { self.query.trim().to_lowercase() } else { String::new() };
+        let query = if self.sifts() { self.query.trim().to_lowercase() } else { String::new() };
         // names begin at the same place, whether they have a picture or not
         let icons = self.items.iter().any(|i| i.icon != ' ');
         let icons = icons || !self.cards() && self.items.iter().any(|i| i.tile.is_some());
@@ -904,6 +944,8 @@ impl Menu {
             let says = match self.kind {
                 Kind::Apps => format!("No app is called {}", self.query.trim()),
                 Kind::Windows => "No window is open".into(),
+                Kind::Clips if self.items.is_empty() => "Nothing was copied yet".into(),
+                Kind::Clips => format!("Nothing you copied has {}", self.query.trim()),
                 _ => String::new(),
             };
             let says = fit(&says, (right - left) / CW);
@@ -1030,7 +1072,7 @@ impl Menu {
 
     /// What it says, line by line, each with its middle on screen; the first is the search or the title.
     pub fn lines(&self) -> Vec<(i32, i32, String)> {
-        let head = if self.kind == Kind::Apps { format!("> {}", self.query) } else { self.title.clone() };
+        let head = if self.sifts() { format!("> {}", self.query) } else { self.title.clone() };
         let (left, top) = self.inside();
         let at = |r: Px| (left + r.loc.x + r.size.w / 2, top + r.loc.y + r.size.h / 2);
         let mut out = vec![(self.rect.loc.x + self.rect.size.w / 2, if self.head == HEAD { top + HEAD / 2 } else { self.rect.loc.y + CH / 2 }, head)];

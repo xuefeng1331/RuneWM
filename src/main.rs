@@ -7,6 +7,7 @@ mod bridge;
 mod bus;
 mod canvas;
 mod cast;
+mod clips;
 mod config;
 mod cursor;
 mod desk;
@@ -248,6 +249,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
 
     while state.running {
         state.tidy();
+        state.save_clip();
         state.tell_news();
         state.redraw_if_needed();
         state.dh.flush_clients()?;

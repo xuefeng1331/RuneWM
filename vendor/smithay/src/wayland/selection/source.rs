@@ -28,6 +28,13 @@ impl SelectionSource {
     }
 }
 
+// runewm: to know when what was copied is gone with its app
+impl IsAlive for SelectionSource {
+    fn alive(&self) -> bool {
+        self.provider.alive()
+    }
+}
+
 /// Provider of the selection data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SelectionSourceProvider {

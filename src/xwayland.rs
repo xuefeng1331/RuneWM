@@ -295,6 +295,9 @@ impl XwmHandler for Rune {
     }
 
     fn send_selection(&mut self, _: XwmId, target: SelectionTarget, mime: String, fd: OwnedFd) {
+        if target == SelectionTarget::Clipboard && let Some(text) = self.own_clip() {
+            return crate::clips::hand_over(text, fd);
+        }
         let sent = match target {
             SelectionTarget::Clipboard => request_data_device_client_selection(&self.seat, mime, fd).map_err(|e| e.to_string()),
             SelectionTarget::Primary => request_primary_client_selection(&self.seat, mime, fd).map_err(|e| e.to_string()),
@@ -306,13 +309,18 @@ impl XwmHandler for Rune {
 
     fn new_selection(&mut self, _: XwmId, target: SelectionTarget, mimes: Vec<String>) {
         match target {
-            SelectionTarget::Clipboard => set_data_device_selection(&self.dh, &self.seat, mimes, ()),
-            SelectionTarget::Primary => set_primary_selection(&self.dh, &self.seat, mimes, ()),
+            SelectionTarget::Clipboard => {
+                set_data_device_selection(&self.dh, &self.seat, mimes.clone(), None);
+                self.copied(None, mimes);
+            }
+            SelectionTarget::Primary => set_primary_selection(&self.dh, &self.seat, mimes, None),
         }
     }
 
     fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
         match target {
+            // what is ours stays, and what the app left behind is kept
+            SelectionTarget::Clipboard if self.own_clip().is_some() || self.last_clip() => {}
             SelectionTarget::Clipboard if current_data_device_selection_userdata(&self.seat).is_some() => {
                 clear_data_device_selection(&self.dh, &self.seat);
             }
