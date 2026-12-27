@@ -188,6 +188,28 @@ impl Session for LibSeatSession {
 }
 
 impl LibSeatSessionNotifier {
+    /// runewm: waits until the session is in front, for the time before the event loop runs. Devices that are
+    /// opened while the consoles are being switched can't be used.
+    pub fn wait_active(&mut self, timeout: std::time::Duration) -> bool {
+        let end = std::time::Instant::now() + timeout;
+        loop {
+            // what has come already counts, even when it is active now
+            let answered = self.internal.seat.borrow_mut().dispatch(if self.internal.active.load(Ordering::SeqCst) { 0 } else { 100 });
+            while let Ok(event) = self.rx.try_recv() {
+                let active = matches!(event, SeatEvent::Enable);
+                self.internal.active.store(active, Ordering::SeqCst);
+                if !active {
+                    // the seat waits for this before it goes on
+                    let _ = self.internal.seat.borrow_mut().disable();
+                }
+            }
+            let active = self.internal.active.load(Ordering::SeqCst);
+            if active || answered.is_err() || std::time::Instant::now() > end {
+                return active;
+            }
+        }
+    }
+
     /// Creates a new session object belonging to this notifier.
     pub fn session(&self) -> LibSeatSession {
         LibSeatSession {

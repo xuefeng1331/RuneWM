@@ -169,6 +169,20 @@ where
                 let surface = &data.wl_surface;
                 let shell = &data.wm_base;
 
+                // runewm: a menu that is its own parent, or its parent's parent, and whoever looks for the
+                // window below it would never come back
+                let mut above = parent_surface.clone();
+                while let Some(parent) = above {
+                    if parent == *surface {
+                        shell.post_error(xdg_wm_base::Error::InvalidPopupParent, "A popup can't be its own parent.");
+                        return;
+                    }
+                    above = compositor::with_states(&parent, |states| {
+                        let popup = states.data_map.get::<XdgPopupSurfaceData>()?;
+                        popup.lock().unwrap().parent.clone()
+                    });
+                }
+
                 let attributes = XdgPopupSurfaceRoleAttributes {
                     parent: parent_surface,
                     server_pending: Some(PopupState {

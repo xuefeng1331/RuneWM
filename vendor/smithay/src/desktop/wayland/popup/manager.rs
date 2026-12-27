@@ -258,7 +258,8 @@ pub fn get_popup_toplevel_coords(popup: &PopupKind) -> Point<i32, Logical> {
                 .geometry
                 .loc
         });
-        parent = with_states(&parent, |states| {
+        // runewm: a menu may still wait for its parent, that was an unwrap
+        let Some(next) = with_states(&parent, |states| {
             states
                 .data_map
                 .get::<Mutex<XdgPopupSurfaceRoleAttributes>>()
@@ -268,8 +269,10 @@ pub fn get_popup_toplevel_coords(popup: &PopupKind) -> Point<i32, Logical> {
                 .parent
                 .as_ref()
                 .cloned()
-                .unwrap()
-        });
+        }) else {
+            break;
+        };
+        parent = next;
     }
 
     offset

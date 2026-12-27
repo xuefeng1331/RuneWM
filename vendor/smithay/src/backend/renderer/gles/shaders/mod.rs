@@ -128,19 +128,9 @@ pub(super) unsafe fn texture_program(
                 shader
             }),
         );
-        let debug_shader = src.replace(
-            "//_DEFINES_",
-            &defines
-                .iter()
-                .chain(&[shaders::DEBUG_FLAGS])
-                .fold(String::new(), |mut shader, define| {
-                    let _ = writeln!(shader, "#define {}", define);
-                    shader
-                }),
-        );
-
         let program = unsafe { link_program(gl, shaders::VERTEX_SHADER, &shader)? };
-        let debug_program = unsafe { link_program(gl, shaders::VERTEX_SHADER, debug_shader.as_ref())? };
+        // runewm: no second one for debugging, nobody uses it and every program costs memory in the driver
+        let debug_program = program;
 
         let vert = c"vert";
         let vert_position = c"vert_position";

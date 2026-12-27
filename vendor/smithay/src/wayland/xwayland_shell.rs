@@ -112,9 +112,10 @@ impl XWaylandShellState {
     }
 
     /// Retrieves the surface for a given serial.
-    pub fn surface_for_serial(&self, serial: u64) -> Option<WlSurface> {
+    pub fn surface_for_serial(&mut self, serial: u64) -> Option<WlSurface> {
         // runewm: a restarted Xwayland counts from 1 again, and would get the surfaces of the last one
-        self.by_serial.get(&serial).filter(|s| s.is_alive()).cloned()
+        // runewm: was a get, and nothing ever left the list: every window stayed in memory with its picture
+        self.by_serial.remove(&serial).filter(|s| s.is_alive())
     }
 }
 
@@ -299,9 +300,10 @@ fn serial_commit_hook<D: XWaylandShellHandler + XwmHandler + 'static>(
                     }
                 } else {
                     // this is necessary for the atom-handler to look up the matching surface
-                    XWaylandShellHandler::xwayland_shell_state(state)
-                        .by_serial
-                        .insert(serial, surface.clone());
+                    let waiting = &mut XWaylandShellHandler::xwayland_shell_state(state).by_serial;
+                    // runewm: those whose window never came
+                    waiting.retain(|_, s| s.is_alive());
+                    waiting.insert(serial, surface.clone());
                 }
             }
         }

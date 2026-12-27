@@ -179,6 +179,10 @@ impl XWayland {
                 for &socket in socket_fds.iter() {
                     unset_cloexec(socket)?;
                 }
+                // runewm: when memory runs out this one ends, not the desktop
+                if let Ok(file) = rustix::fs::open(c"/proc/self/oom_score_adj", rustix::fs::OFlags::WRONLY | rustix::fs::OFlags::CLOEXEC, rustix::fs::Mode::empty()) {
+                    let _ = rustix::io::write(&file, b"500");
+                }
 
                 Ok(())
             });

@@ -418,6 +418,10 @@ impl PrivateSurfaceData {
     /// Fails if `relative_to` is not a sibling or parent of `surface`.
     pub fn reorder(surface: &WlSurface, to: Location, relative_to: &WlSurface) -> Result<(), ()> {
         let parent = Self::get_parent(surface).ok_or(())?;
+        // runewm: above itself is no place, and there was a panic
+        if surface == relative_to {
+            return Err(());
+        }
 
         fn index_of(surface: &WlSurface, slice: &[WlSurface]) -> Option<usize> {
             for (i, s) in slice.iter().enumerate() {
@@ -429,7 +433,8 @@ impl PrivateSurfaceData {
         }
 
         let mut parent_guard = Self::lock_user_data(&parent);
-        let my_index = index_of(surface, &parent_guard.children).unwrap();
+        // runewm: was an unwrap, but the parent may have lost it already
+        let my_index = index_of(surface, &parent_guard.children).ok_or(())?;
         let mut other_index = match index_of(relative_to, &parent_guard.children) {
             Some(idx) => idx,
             None => return Err(()),

@@ -68,9 +68,7 @@ impl Drop for GlesTexProgramInner {
             let _ = self
                 .destruction_callback_sender
                 .send(CleanupResource::Program(variant.normal.program));
-            let _ = self
-                .destruction_callback_sender
-                .send(CleanupResource::Program(variant.debug.program));
+            // runewm: the one for debugging is the same
         }
     }
 }
@@ -118,8 +116,6 @@ impl Drop for GlesPixelProgramInner {
         let _ = self
             .destruction_callback_sender
             .send(CleanupResource::Program(self.normal.program));
-        let _ = self
-            .destruction_callback_sender
-            .send(CleanupResource::Program(self.debug.program));
+        // runewm: the one for debugging is the same
     }
 }

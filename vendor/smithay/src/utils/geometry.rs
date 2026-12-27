@@ -355,19 +355,10 @@ impl<N, Kind> Point<N, Kind> {
 impl<N: Coordinate, Kind> Point<N, Kind> {
     /// Convert this [`Point`] to a [`Size`] with the same coordinates
     ///
-    /// Checks that the coordinates are positive with a `debug_assert!()`.
+    /// runewm: coordinates below zero become zero, as in `Size::new`.
     #[inline]
     pub fn to_size(self) -> Size<N, Kind> {
-        debug_assert!(
-            self.x.non_negative() && self.y.non_negative(),
-            "Attempting to create a `Size` of negative size: {:?}",
-            (self.x, self.y)
-        );
-        Size {
-            w: self.x,
-            h: self.y,
-            _kind: std::marker::PhantomData,
-        }
+        Size::new(self.x, self.y)
     }
 
     /// Convert this [`Point`] to a [`Size`] with the same coordinates
@@ -711,11 +702,8 @@ pub struct Size<N, Kind> {
 impl<N: Coordinate, Kind> Size<N, Kind> {
     /// Create a new Size
     pub fn new(w: N, h: N) -> Size<N, Kind> {
-        debug_assert!(
-            w.non_negative() && h.non_negative(),
-            "Attempting to create a `Size` of negative size: {:?}",
-            (w, h)
-        );
+        // runewm: was a debug_assert, but apps can send any number they like
+        let (w, h) = (if w.non_negative() { w } else { N::ZERO }, if h.non_negative() { h } else { N::ZERO });
         Size {
             w,
             h,

@@ -357,6 +357,15 @@ impl Default for MemoryRenderBuffer {
 }
 
 impl MemoryRenderBuffer {
+    /// runewm: lets go of the pixels once a renderer has them. Whoever wants to change the picture needs a new buffer.
+    pub fn forget_pixels(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        let commit = inner.damage_bag.current_commit();
+        if !inner.renderer_seen.is_empty() && inner.renderer_seen.values().all(|seen| *seen == commit) {
+            inner.mem.mem = Default::default();
+        }
+    }
+
     /// Initialize a empty [`MemoryRenderBuffer`]
     pub fn new(
         format: Fourcc,

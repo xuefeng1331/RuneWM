@@ -1848,8 +1848,8 @@ impl GlesRenderer {
 
         let shader = format!("#version 100\n{}", src.as_ref());
         let program = unsafe { link_program(&self.gl, shaders::VERTEX_SHADER, &shader)? };
-        let debug_shader = format!("#version 100\n#define {}\n{}", shaders::DEBUG_FLAGS, src.as_ref());
-        let debug_program = unsafe { link_program(&self.gl, shaders::VERTEX_SHADER, &debug_shader)? };
+        // runewm: no second one for debugging, as in texture_program
+        let debug_program = program;
 
         let vert = c"vert";
         let vert_position = c"vert_position";
