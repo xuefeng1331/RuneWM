@@ -89,6 +89,14 @@ named!(/// What an icon on the desktop looks like: drawn with letters, a symbol,
     IconLook { Letters = "letters", Symbols = "symbols", Pictures = "pictures" });
 named!(/// Own is wherever the user put them.
     IconOrder { Own = "own", Name = "name", Kind = "kind", Date = "date", Size = "size" });
+named!(/// Where the name of an icon is.
+    NameAt { Below = "below", Beside = "beside" });
+named!(/// What is behind an icon.
+    Plate { None = "none", Panel = "panel", Frame = "frame" });
+named!(/// How an icon looks that is picked, or under the pointer.
+    Mark { Panel = "panel", Frame = "frame", Corners = "corners", Invert = "invert" });
+named!(/// How the icons come when the desktop can be seen again.
+    Arrive { Fade = "fade", Wave = "wave", Drop = "drop", Off = "off" });
 named!(Clicks { Double = "double", Single = "single" });
 named!(WidgetFrame { Frame = "frame", Panel = "panel", None = "none" });
 named!(/// What the big numbers of the clock are made of.
@@ -329,6 +337,29 @@ pub struct Icons {
     pub order: IconOrder,
     pub open: Clicks,
     pub names: bool,
+    pub name_at: NameAt,
+    /// letters in a line of the name, and lines
+    pub name_size: (i32, i32),
+    /// behind the name, so it can be read on any wallpaper
+    pub name_shade: bool,
+    pub name_color: Blend,
+    /// whether names end with .png and the like
+    pub endings: bool,
+    /// pixels between them, and to the edge of the screen
+    pub gap: i32,
+    pub margin: i32,
+    /// they fill rows, not columns
+    pub rows: bool,
+    /// they start at the bottom
+    pub bottom: bool,
+    pub folders_first: bool,
+    pub reverse: bool,
+    pub plate: Plate,
+    pub mark: Mark,
+    pub arrive: Arrive,
+    pub colors: Blend,
+    /// a file with drawings of the user's own
+    pub drawings: String,
     pub home: bool,
     pub trash: bool,
     pub hidden: bool,
@@ -405,7 +436,10 @@ impl Default for Icons {
     fn default() -> Self {
         Self {
             on: true, folder: String::new(), look: IconLook::Letters, size: 64, side: Side::Left, order: IconOrder::Own, open: Clicks::Double,
-            names: true, home: true, trash: true, hidden: false,
+            names: true, name_at: NameAt::Below, name_size: (12, 2), name_shade: true, name_color: Blend::default(), endings: true,
+            gap: 0, margin: 10, rows: false, bottom: false, folders_first: true, reverse: false,
+            plate: Plate::None, mark: Mark::Panel, arrive: Arrive::Fade, colors: Blend::default(), drawings: String::new(),
+            home: true, trash: true, hidden: false,
         }
     }
 }
@@ -897,6 +931,10 @@ fields! {
     "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
     "icons" => icons.on, "icons_folder" => icons.folder, "icons_look" => icons.look, "icons_size" => icons.size, "icons_side" => icons.side,
     "icons_order" => icons.order, "icons_open" => icons.open, "icons_names" => icons.names, "icons_home" => icons.home, "icons_trash" => icons.trash, "icons_hidden" => icons.hidden,
+    "icons_name_at" => icons.name_at, "icons_name_width" => icons.name_size.0, "icons_name_lines" => icons.name_size.1, "icons_name_shade" => icons.name_shade,
+    "icons_name_color" => icons.name_color, "icons_endings" => icons.endings, "icons_gap" => icons.gap, "icons_margin" => icons.margin,
+    "icons_rows" => icons.rows, "icons_bottom" => icons.bottom, "icons_folders_first" => icons.folders_first, "icons_reverse" => icons.reverse,
+    "icons_plate" => icons.plate, "icons_mark" => icons.mark, "icons_arrive" => icons.arrive, "icons_colors" => icons.colors, "icons_drawings" => icons.drawings,
     "widget_frame" => widgets.frame, "widget_opacity" => widgets.opacity, "widget_fixed" => widgets.fixed,
     "widget_clock_style" => widgets.clock_style, "widget_clock_size" => widgets.clock_size, "widget_clock_text" => widgets.clock_text,
     "widget_clock_date" => widgets.clock_date, "widget_clock_letter" => widgets.clock_letter,

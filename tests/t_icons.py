@@ -43,7 +43,7 @@ def icons(n):
     for key, value in n.raw.items():
         if key.startswith("icon"):
             x, y, w, h, sign, *name = value
-            out[" ".join(name)] = (int(x) + int(w) / 2, int(y) + 30, sign == "*")
+            out[" ".join(name)] = (int(x) + int(w) / 2, int(y) + min(30, int(h) / 2), sign == "*")
     return out
 
 
@@ -346,3 +346,77 @@ for name, test in list(globals().items()):
         test.nest = dict(config=NEW, before=before)
 test_own_widget.nest["config"] += "widget = grow topleft 1 echo x >> ~/n; cat ~/n\nwidget_click = grow opened it\nicons_side = right\n"
 test_corners.nest["config"] += "corner_topleft = apps\n"
+
+
+def test_icons_your_way(n):
+    for name in ["bb.txt", "c.txt", "a.md"]:
+        (desk(n) / name).write_text(name[0] * 100 if name[0] == "a" else name)
+    at(n, "a.md")
+    do = lambda key, value: n.msg("do", "set", key, value)
+    order = lambda: list(icons(n))
+    grid = lambda: [icons(n)[name][:2] for name in order()]
+    # wherever they are, a click on one picks that one
+    def hits(why):
+        n.still()
+        for name in order():
+            n.click(*icons(n)[name][:2])
+            assert picked(n) == [name], (why, name, picked(n))
+    do("icons_order", "name"), do("icons_folders_first", "off")
+    n.until(lambda: order()[2] == "a.md", "the files between the folders")
+    files = order()[2:]
+    do("icons_reverse", "on")
+    n.until(lambda: order() == ["Home", "Trash"] + files[::-1], f"them the other way round, not {order()}")
+    do("icons_order", "size")
+    n.until(lambda: order()[-1] == "a.md", "the biggest one last")
+    do("icons_reverse", "off"), do("icons_order", "name")
+    n.until(lambda: order() == ["Home", "Trash"] + files, "the usual order")
+    # down, or side by side; from each corner
+    assert grid()[0][0] == grid()[1][0] and grid()[0][1] < grid()[1][1]
+    hits("at first")
+    do("icons_rows", "on")
+    assert grid()[0][1] == grid()[1][1] and grid()[0][0] < grid()[1][0]
+    before = grid()[1][0] - grid()[0][0]
+    do("icons_gap", "40")
+    assert grid()[1][0] - grid()[0][0] == before + 40
+    do("icons_bottom", "on"), do("icons_side", "right")
+    assert grid()[0][0] > 1700 and grid()[0][1] > 900 and grid()[1][0] < grid()[0][0]
+    hits("bottom right")
+    do("icons_margin", "200"), do("icons_name_at", "beside"), do("icons_size", "24"), do("icons_name_lines", "1")
+    assert 1400 < grid()[0][0] < 1720 and grid()[0][1] < 880
+    hits("beside")
+    # everything they can look like can be drawn, picked or not
+    for key, values in [("icons_plate", "panel frame none"), ("icons_mark", "frame corners invert panel"), ("icons_look", "symbols letters"), ("icons_name_width", "4 40"),
+                        ("icons_name_lines", "5"), ("icons_size", "256"), ("icons_colors", "#ff0000"), ("icons_endings", "off"), ("icons_names", "off on"), ("icons_name_shade", "off")]:
+        for value in values.split():
+            do(key, value)
+            n.still()
+    hits("big")
+    # drawings of one's own, and what is said about a file that isn't there
+    (n.dir / "home/art.txt").write_text("[.txt]\n████████\n████████\n████████\n████████\n")
+    do("icons_look", "letters"), do("icons_size", "64"), do("icons_name_at", "below"), do("icons_name_width", "12"), do("icons_drawings", "~/art.txt")
+    n.click(5, 1000), n.still()
+    x, y = icons(n)["c.txt"][:2]
+    red = lambda: sum(p[0] > 240 and p[1] < 20 for p in n.pixels(int(x) - 60, int(y) - 40, 120, 80)) / 9600
+    n.until(lambda: red() > 0.3, "my drawing")
+    do("icons_drawings", "~/nothing.txt")
+    n.until(lambda: "read your drawings" in n.msg("state"), "a word about it")
+    n.until(lambda: red() < 0.2, "the usual drawing")
+
+
+def test_icons_arrive(n):
+    n.msg("do", "set", "animations", "on")
+    at(n, "a.txt")
+    for how in "wave", "drop", "fade", "off":
+        n.msg("do", "set", "icons_arrive", how)
+        n.app("in front")
+        n.until(lambda: not icons(n), "them to go")
+        n.msg("do", "close")
+        # they can be used before the last one has come
+        n.until(lambda: "a.txt" in icons(n), "them to come")
+        n.click(*icons(n)["a.txt"][:2])
+        assert picked(n) == ["a.txt"], how
+        n.still()
+
+
+for test in test_icons_your_way, test_icons_arrive:
+    test.nest = dict(config=NEW, before=before)

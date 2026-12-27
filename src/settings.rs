@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall},
+    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive},
     ways::{Pattern, Travel, Way},
 };
 
@@ -228,12 +228,36 @@ pub const PAGES: &[Page] = &[
             s("icons", "Icons", What::Switch, "Your files, folders and apps on the wallpaper"),
             s("icons_look", "Look", Names(IconLook::NAMES), "Drawn with letters, simple symbols, or the usual pictures").when("icons=on")
                 .note("pictures need ImageMagick and an icon theme"),
-            s("icons_size", "Size", n(32.0, 160.0, 16.0, "pixels"), "How big each icon is").when("icons=on"),
-            s("icons_names", "Names", What::Switch, "Write the name below each icon").when("icons=on"),
-            s("icons_order", "Order", Names(IconOrder::NAMES), "Own keeps them where you drag them").when("icons=on"),
-            s("icons_side", "Begin at", Names(Side::NAMES), "The side of the screen where the icons start").when("icons=on"),
+            s("icons_size", "Size", n(24.0, 256.0, 8.0, "pixels"), "How big each icon is").when("icons=on"),
+            s("icons_colors", "Colors", Text, "One or more, from the top of an icon to its bottom").empty("the colors of the theme").when("icons=on&icons_look!=pictures"),
+            s("icons_plate", "Behind each icon", Names(Plate::NAMES), "A panel or a frame of its own for every icon").when("icons=on"),
+            s("icons_mark", "Picked icons get", Names(Mark::NAMES), "Also the one under the pointer, only quieter").when("icons=on"),
+            s("icons_arrive", "Icons appear", Names(Arrive::NAMES), "When the last window in front of them is gone").when("icons=on&animations=on"),
             s("icons_open", "Open with a", Names(Clicks::NAMES), "How many clicks it takes to open something").when("icons=on")
                 .note("double or single"),
+            s("icons_drawings", "Own drawings", Text, "A text file with your own icons made of letters").empty("the ones of RuneWM").when("icons=on&icons_look=letters")
+                .note("a path; the wiki shows how such a file looks").expert(),
+        ]),
+        g("Places of the icons", &[
+            s("icons_order", "Order", Names(IconOrder::NAMES), "Own keeps them where you drag them").when("icons=on"),
+            s("icons_folders_first", "Folders first", ON, "Folders stand before everything else").when("icons=on&icons_order!=kind"),
+            s("icons_reverse", "The other way round", ON, "Z before A, old before new, small before big").when("icons=on&icons_order!=own"),
+            s("icons_side", "Begin at", Names(Side::NAMES), "The side of the screen where the icons start").when("icons=on"),
+            s("icons_bottom", "Begin at the bottom", ON, "They grow upwards from the lower corner").when("icons=on"),
+            s("icons_rows", "Fill rows first", ON, "Side by side first, and only then below each other").when("icons=on"),
+            s("icons_gap", "Space between them", n(0.0, 120.0, 4.0, "pixels"), "0 is as close as their names allow").when("icons=on"),
+            s("icons_margin", "Space to the edge", n(0.0, 400.0, 10.0, "pixels"), "How far they stay away from the edge of the screen").when("icons=on"),
+        ]),
+        g("Names of the icons", &[
+            s("icons_names", "Names", ON, "Write the name of each icon").when("icons=on"),
+            s("icons_name_at", "Where", Names(NameAt::NAMES), "Beside looks like a list").when("icons=on&icons_names=on"),
+            s("icons_name_width", "Letters in a line", n(4.0, 40.0, 1.0, ""), "Longer names go on in the next line").when("icons=on&icons_names=on"),
+            s("icons_name_lines", "Lines", n(1.0, 5.0, 1.0, ""), "What doesn't fit ends with three dots").when("icons=on&icons_names=on"),
+            s("icons_name_shade", "Shade behind names", ON, "Keeps them readable on any wallpaper").when("icons=on&icons_names=on"),
+            s("icons_name_color", "Color of the names", Text, "One or more, from the first letter to the last").empty("the color of the text").when("icons=on&icons_names=on"),
+            s("icons_endings", "Endings", ON, "Show the .png in picture.png").when("icons=on&icons_names=on"),
+        ]),
+        g("What is on the desktop", &[
             s("icons_home", "Home folder", What::Switch, "Show an icon for your home folder").when("icons=on"),
             s("icons_trash", "Trash", What::Switch, "Drop files on it to throw them away").when("icons=on"),
             s("icons_hidden", "Hidden files", What::Switch, "Show files whose names begin with a dot, too").when("icons=on"),
@@ -619,6 +643,10 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("wallpaper_colors", "own") => "its own",
         ("wallpaper_colors", "theme") => "from the theme",
         ("wallpaper_order", "name") => "by name",
+        ("icons_plate", "none") => "nothing",
+        ("icons_mark", "invert") => "swapped colors",
+        ("icons_arrive", "wave") => "one after the other",
+        ("icons_arrive", "drop") => "falling into place",
         ("window_mode", "tiles") => "tiles, like Hyprland",
         ("window_mode", "free") => "free, like Windows",
         ("new_tiles", "auto") => "where there is more room",

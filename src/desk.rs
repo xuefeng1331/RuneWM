@@ -16,7 +16,7 @@ use smithay::{
 use crate::{
     art::noise,
     canvas::{Canvas, Picture, Px, px, zoom},
-    config::{Clicks, Config, IconLook, IconOrder, Icons, Look, PaperOrder, Place, Side},
+    config::{Clicks, Config, IconLook, IconOrder, Icons, Look, Mark, NameAt, PaperOrder, Place, Plate, Side, Arrive},
     drops::{Act, Do, Page},
     files::{self, Ask, File, Found, Job, Kind, News, Wanted},
     input::Hit,
@@ -66,37 +66,50 @@ pub struct Desk {
     /// nothing covers it, and since when that is so
     pub open: bool,
     faded: Option<Run>,
+    /// drawings of the user's own: what they are for, and four lines
+    art: Vec<(Vec<String>, [String; 4])>,
+    art_file: String,
     ids: Option<[smithay::backend::renderer::element::Id; 2]>,
 }
 
 /// The room icons have, cut into places.
 #[derive(Clone, Copy)]
-struct Slots { room: Px, size: (i32, i32), many: (i32, i32), right: bool }
+struct Slots { room: Px, size: (i32, i32), gap: i32, many: (i32, i32), right: bool, bottom: bool, rows: bool }
 
 const PAD: i32 = 6;
 
 impl Slots {
     fn new(icons: &Icons, room: Px) -> Self {
-        let room = px(room.loc.x + 10, room.loc.y + 10, room.size.w - 20, room.size.h - 20);
-        let size = if icons.names { ((icons.size + 2 * PAD).max(12 * CW + 2 * PAD), icons.size + 3 * PAD + 2 * CH) } else { (icons.size + 4 * PAD, icons.size + 4 * PAD) };
-        Self { room, size, many: ((room.size.w / size.0).max(1), (room.size.h / size.1).max(1)), right: icons.side == Side::Right }
+        let (own, gap, edge) = (icons.size, icons.gap, icons.margin.min(room.size.w / 3).min(room.size.h / 3).max(0));
+        let room = px(room.loc.x + edge, room.loc.y + edge, room.size.w - 2 * edge, room.size.h - 2 * edge);
+        let (wide, tall) = (icons.name_size.0 * CW, icons.name_size.1 * CH);
+        let size = match icons.name_at {
+            _ if !icons.names => (own + 4 * PAD, own + 4 * PAD),
+            NameAt::Below => ((own + 2 * PAD).max(wide + 2 * PAD), own + 3 * PAD + tall),
+            NameAt::Beside => (own + wide + 5 * PAD, own.max(tall) + 2 * PAD),
+        };
+        let many = (((room.size.w + gap) / (size.0 + gap)).max(1), ((room.size.h + gap) / (size.1 + gap)).max(1));
+        Self { room, size, gap, many, right: icons.side == Side::Right, bottom: icons.bottom, rows: icons.rows }
     }
 
     fn rect(&self, (column, row): (i32, i32)) -> Px {
-        let far = column * self.size.0;
+        let (far, down) = (column * (self.size.0 + self.gap), row * (self.size.1 + self.gap));
         let x = if self.right { self.room.loc.x + self.room.size.w - self.size.0 - far } else { self.room.loc.x + far };
-        px(x, self.room.loc.y + row * self.size.1, self.size.0, self.size.1)
+        let y = if self.bottom { self.room.loc.y + self.room.size.h - self.size.1 - down } else { self.room.loc.y + down };
+        px(x, y, self.size.0, self.size.1)
     }
 
     /// The place under this point, or the nearest one.
     fn at(&self, p: Point<i32, Logical>) -> (i32, i32) {
         let x = if self.right { self.room.loc.x + self.room.size.w - 1 - p.x } else { p.x - self.room.loc.x };
-        (x.div_euclid(self.size.0).clamp(0, self.many.0 - 1), (p.y - self.room.loc.y).div_euclid(self.size.1).clamp(0, self.many.1 - 1))
+        let y = if self.bottom { self.room.loc.y + self.room.size.h - 1 - p.y } else { p.y - self.room.loc.y };
+        (x.div_euclid(self.size.0 + self.gap).clamp(0, self.many.0 - 1), y.div_euclid(self.size.1 + self.gap).clamp(0, self.many.1 - 1))
     }
 
-    /// From the corner down, then the next column.
+    /// From the corner down, then the next column; or in rows.
     fn all(self) -> impl Iterator<Item = (i32, i32)> {
-        (0..self.many.0).flat_map(move |c| (0..self.many.1).map(move |r| (c, r)))
+        let (first, then) = if self.rows { (self.many.1, self.many.0) } else { self.many };
+        (0..first).flat_map(move |a| (0..then).map(move |b| if self.rows { (b, a) } else { (a, b) }))
     }
 }
 
@@ -110,15 +123,26 @@ fn arrange(files: &[File], kept: &HashMap<String, (i32, i32)>, own: bool, slots:
     places
 }
 
-fn sort(files: &mut [File], order: IconOrder) {
-    // ours come first, then folders, whatever the order
-    let first = |f: &File| f.kind.min(Kind::App);
-    match order {
-        IconOrder::Own | IconOrder::Name => files.sort_by_key(first),
-        IconOrder::Kind => files.sort_by_key(|f| f.kind),
-        IconOrder::Date => files.sort_by_key(|f| (f.real(), std::cmp::Reverse(f.changed))),
-        IconOrder::Size => files.sort_by_key(|f| (first(f), std::cmp::Reverse(if f.kind == Kind::Folder { 0 } else { f.size }))),
+fn sort(files: &mut [File], icons: &Icons) {
+    let order = icons.order;
+    // however they were sorted before
+    files.sort_by_cached_key(|f| f.name.to_lowercase());
+    if icons.reverse && order != IconOrder::Own {
+        files.reverse();
     }
+    let turned = |o: std::cmp::Ordering| if icons.reverse { o.reverse() } else { o };
+    match order {
+        IconOrder::Own | IconOrder::Name => {}
+        IconOrder::Kind => files.sort_by(|a, b| turned(a.kind.cmp(&b.kind))),
+        IconOrder::Date => files.sort_by(|a, b| turned(b.changed.cmp(&a.changed))),
+        IconOrder::Size => {
+            let size = |f: &File| if f.kind == Kind::Folder { 0 } else { f.size };
+            files.sort_by(|a, b| turned(size(b).cmp(&size(a))));
+        }
+    }
+    // ours come first whatever the order, then folders
+    let groups = icons.folders_first && order != IconOrder::Kind && order != IconOrder::Date;
+    files.sort_by_key(|f| if !f.real() { f.kind } else if groups { f.kind.min(Kind::App) } else { Kind::Folder });
 }
 
 /// The places are kept in a file of their own: `column row name` in each line.
@@ -170,6 +194,17 @@ impl Rune {
         if self.desk.kept.is_empty() {
             self.desk.kept = read_kept(&std::fs::read_to_string(kept_file()).unwrap_or_default());
         }
+        let file = self.config.icons.drawings.clone();
+        // said once, not after every other change
+        let new = std::mem::replace(&mut self.desk.art_file, file.clone()) != file;
+        self.desk.art = if file.is_empty() { Vec::new() } else {
+            std::fs::read_to_string(full(&file)).map(|text| read_art(&text)).unwrap_or_else(|err| {
+                if new {
+                    self.say("I can't read your drawings", &format!("{file}: {err}"));
+                }
+                Vec::new()
+            })
+        };
         // sizes and frames are other pictures
         self.desk.icons.clear();
         self.desk.pictures.clear();
@@ -225,7 +260,7 @@ impl Rune {
     }
 
     fn sort_desk(&mut self) {
-        sort(&mut self.desk.found.files, self.config.icons.order);
+        sort(&mut self.desk.found.files, &self.config.icons);
         self.place_icons();
     }
 
@@ -572,7 +607,10 @@ impl Rune {
         let open = !self.wm.visible().iter().any(|w| !w.floating || w.maximized || w.fullscreen);
         if open != self.desk.open {
             self.desk.open = open;
-            self.desk.faded = Some(Run::new(now, 220, &self.config.look));
+            // one after the other takes longer, but only on the way in
+            let icons = &self.config.icons;
+            let millis = match icons.arrive { Arrive::Off if icons.on => 0, Arrive::Wave | Arrive::Drop if open => 700, _ => 220 };
+            self.desk.faded = Some(Run::new(now, millis, &self.config.look));
             if !open {
                 self.desk.held = None;
             }
@@ -617,7 +655,7 @@ impl Rune {
             let picked = self.desk.picked.contains(&file.path);
             let what = (self.config.look.stamp, &file.name, file.kind, file.full, file.strange, picked, hot == Some(i), file.picture.as_ref().map(|p| (p.len(), std::sync::Arc::as_ptr(p) as usize)));
             self.desk.icons.entry(file.path.clone()).or_default()
-                .show(what, || icon(file, picked, hot == Some(i), slots.size, &self.config.icons, &self.config.look, &mut self.fonts));
+                .show(what, || icon(file, (picked, hot == Some(i)), slots.size, &self.config.icons, &self.config.look, &self.desk.art, &mut self.fonts));
         }
         if ticks {
             self.wake_in(4, Duration::from_millis(1000 - now.subsec_millis() as u64 % 1000));
@@ -662,12 +700,21 @@ impl Desk {
             }
         }
         let carried = match &self.held { Some(Held::Icons { from, moved: true }) => pointer - *from, _ => (0, 0).into() };
+        let along = self.faded.filter(|_| self.open).map(|run| run.at(now));
+        let many = self.places.len().max(1) as f32;
         for front in [true, false] {
-            for (file, place) in self.found.files.iter().zip(&self.places) {
+            for (i, (file, place)) in self.found.files.iter().zip(&self.places).enumerate() {
+                // the last one starts when half of the time is over
+                let own = along.map_or(1.0, |t| config.look.curve.at(((t - i as f32 / many * 0.5) * 2.0).clamp(0.0, 1.0)));
+                let (alpha, up) = match config.icons.arrive {
+                    Arrive::Wave | Arrive::Drop if config.look.calm || config.icons.arrive == Arrive::Wave => (if self.open { own } else { alpha }, 0),
+                    Arrive::Drop => (if self.open { own } else { alpha }, ((1.0 - own) * -60.0) as i32),
+                    _ => (alpha, 0),
+                };
                 let moves = carried != (0, 0).into() && self.picked.contains(&file.path);
                 let (Some(place), Some(picture)) = (place, self.icons.get(&file.path)) else { continue };
                 if moves == front {
-                    let at = slots.rect(*place).loc + if moves { carried } else { (0, 0).into() };
+                    let at = slots.rect(*place).loc + if moves { carried } else { (0, up).into() };
                     render::picture(renderer, &picture.buffer, at, None, alpha * if moves { 0.8 } else { 1.0 }, out);
                 }
             }
@@ -692,6 +739,36 @@ impl Desk {
         let buttons = self.shown.iter().flat_map(|w| w.buttons.iter().map(|(r, _)| px(r.loc.x + w.place.loc.x, r.loc.y + w.place.loc.y, r.size.w, r.size.h)));
         if !self.open { Vec::new() } else { icons.chain(widgets).chain(buttons.enumerate().map(|(i, r)| format!("widget-button{i} {}", rect(r)))).collect() }
     }
+}
+
+/// Drawings of the user's own. Each starts with a line such as `[folder]`, `[.png .jpg]` or `[name of a file]`.
+fn read_art(text: &str) -> Vec<(Vec<String>, [String; 4])> {
+    let mut all: Vec<(Vec<String>, Vec<&str>)> = Vec::new();
+    for line in text.lines() {
+        if let Some(what) = line.trim_end().strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            // a file can have spaces in its name, the others can't
+            let mut names: Vec<String> = what.split_whitespace().map(str::to_lowercase).collect();
+            names.push(what.trim().to_lowercase());
+            all.push((names, Vec::new()));
+        } else if let Some((_, lines)) = all.last_mut() && lines.len() < 4 {
+            lines.push(line);
+        }
+    }
+    let eight = |line: &str| {
+        let mut wide = 0;
+        let mut own: String = line.chars().filter(|c| !c.is_control()).take_while(|c| { wide += char_cols(*c); wide <= 8 }).collect();
+        own.push_str(&" ".repeat((8 - text_cols(&own)).max(0) as usize));
+        own
+    };
+    all.into_iter().map(|(names, lines)| (names, std::array::from_fn(|i| eight(lines.get(i).unwrap_or(&""))))).collect()
+}
+
+/// The user's own drawing for this one: by its name, else by its ending, else by its kind.
+fn own_drawing(file: &File, art: &[(Vec<String>, [String; 4])]) -> Option<[String; 4]> {
+    let kind = if file.kind == Kind::Trash && file.full { "full trash".into() } else { format!("{:?}", file.kind).to_lowercase() };
+    let end = file.path.extension().map(|e| format!(".{}", e.to_string_lossy().to_lowercase()));
+    [Some(file.name.to_lowercase()), end, Some(kind)].into_iter().flatten()
+        .find_map(|what| art.iter().find(|(names, _)| names.contains(&what))).map(|(_, lines)| lines.clone())
 }
 
 /// Four lines of eight letters.
@@ -741,43 +818,88 @@ fn symbol(file: &File) -> char {
     }
 }
 
-/// A name in at most two lines.
-fn split(name: &str, cols: i32) -> Vec<String> {
-    if text_cols(name) <= cols {
-        return vec![name.into()];
+/// A name in at most this many lines.
+fn split(name: &str, cols: i32, lines: i32) -> Vec<String> {
+    if text_cols(name) <= cols || lines <= 1 {
+        return vec![fit(name, cols)];
     }
     let mut width = 0;
     let end = name.char_indices().find(|(_, c)| { width += char_cols(*c); width > cols }).map_or(name.len(), |(i, _)| i);
     // rather between two words
     let cut = name[..end].char_indices().filter(|(i, c)| *i > 0 && " -_.".contains(*c)).map(|(i, c)| if c == ' ' { i } else { i + c.len_utf8() }).next_back().filter(|i| *i * 2 > end).unwrap_or(end);
-    vec![name[..cut].trim().into(), fit(name[cut..].trim(), cols)]
+    // one letter can be wider than the line
+    if cut == 0 {
+        return vec![fit(name, cols)];
+    }
+    let mut all = vec![name[..cut].trim().into()];
+    all.extend(split(name[cut..].trim(), cols, lines - 1));
+    all
 }
 
-fn icon(file: &File, picked: bool, hot: bool, (w, h): (i32, i32), set: &Icons, look: &Look, fonts: &mut Fonts) -> Canvas {
+fn icon(file: &File, (picked, hot): (bool, bool), (w, h): (i32, i32), set: &Icons, look: &Look, art: &[(Vec<String>, [String; 4])], fonts: &mut Fonts) -> Canvas {
     let t = &look.theme;
     let mut c = Canvas::new(w, h);
+    let (all, corner) = (px(1, 1, w - 2, h - 2), if look.frame.written() { 0 } else { 8 });
+    let edge = |c: &mut Canvas, ink: Rgb, long: i32| {
+        let (x, y, r, b) = (2, 2, w - 2, h - 2);
+        // the whole side, or only the corners
+        let (across, down) = (long.min((w - 4 + 1) / 2), long.min((h - 4 + 1) / 2));
+        for (from, to) in [(x, x + across), (r - across, r)] {
+            c.rect(px(from, y, to - from, 2), ink);
+            c.rect(px(from, b - 2, to - from, 2), ink);
+        }
+        for (from, to) in [(y, y + down), (b - down, b)] {
+            c.rect(px(x, from, 2, to - from), ink);
+            c.rect(px(r - 2, from, 2, to - from), ink);
+        }
+    };
+    match set.plate {
+        Plate::None => {}
+        Plate::Panel => {
+            c.strength = 0.8;
+            c.round(all, corner, t.surface);
+            c.strength = 1.0;
+        }
+        Plate::Frame => {
+            c.strength = 0.8;
+            c.round(all, 0, t.background);
+            c.strength = 1.0;
+            edge(&mut c, t.line, w.max(h));
+        }
+    }
+    let swapped = set.mark == Mark::Invert && picked;
     if picked || hot {
-        c.strength = if picked { 0.32 } else { 0.14 };
-        c.round(px(1, 1, w - 2, h - 2), if look.frame.written() { 0 } else { 8 }, t.accent);
-        c.strength = 1.0;
+        match set.mark {
+            Mark::Panel | Mark::Invert => {
+                c.strength = if swapped { 1.0 } else if picked { 0.32 } else { 0.14 };
+                c.round(all, corner, t.accent);
+                c.strength = 1.0;
+            }
+            Mark::Frame => edge(&mut c, if picked { t.accent } else { mix(t.background, t.accent, 0.5) }, w.max(h)),
+            Mark::Corners => edge(&mut c, if picked { t.accent } else { mix(t.background, t.accent, 0.5) }, 12),
+        }
     }
     let size = set.size;
-    let (left, top) = ((w - size) / 2, if set.names { PAD } else { (h - size) / 2 });
+    let beside = set.names && set.name_at == NameAt::Beside;
+    let (left, top) = (if beside { 2 * PAD } else { (w - size) / 2 }, if set.names && !beside { PAD } else { (h - size) / 2 });
     let main: Rgb = match file.kind {
         Kind::Home | Kind::Trash | Kind::Folder => t.accent,
         Kind::App => t.accent2,
         _ => mix(t.dim, t.text, 0.7),
     };
+    // from the top to the bottom
+    let ink = |part: f32, usual: Rgb| if swapped { crate::theme::ink(t.accent) } else if set.colors.is_empty() { usual } else { set.colors.at(part) };
     match (set.look, &file.picture) {
         (IconLook::Pictures, Some(picture)) => {
             let mut inner = Canvas::new(size, size);
             inner.fill(picture.to_vec());
             c.paste(&inner, left, top);
         }
-        (IconLook::Symbols, _) => c.icon(fonts, symbol(file), (w / 2, top + size / 2), size, main),
+        (IconLook::Symbols, _) => c.icon(fonts, symbol(file), (left + size / 2, top + size / 2), size, ink(0.5, main)),
         _ => {
-            let (cell, lines) = ((size / 8, size / 4), drawing(file));
-            for (row, line) in lines.iter().enumerate() {
+            let own = own_drawing(file, art);
+            let (cell, lines) = ((size / 8, size / 4), own.clone().unwrap_or_else(|| drawing(file)));
+            for (row, line) in lines.iter().enumerate().filter(|_| own.is_none() && !swapped) {
                 // the wallpaper doesn't show through; the frame goes through the middle of its letters
                 let first = line.chars().take_while(|c| *c == ' ').count() as i32;
                 let wide = text_cols(line.trim_end()) - first;
@@ -790,10 +912,11 @@ fn icon(file: &File, picked: bool, hot: bool, (w, h): (i32, i32), set: &Icons, l
                 let (mut x, y) = (left, top + row as i32 * cell.1);
                 for ch in line.chars() {
                     // what tells them apart stands out
-                    let own = ch.is_alphanumeric() || "≡═{}▲•♪►▒>_".contains(ch) && row > 0 && row < 3 && file.real();
+                    let sign = own.is_none() && (ch.is_alphanumeric() || "≡═{}▲•♪►▒>_".contains(ch) && row > 0 && row < 3 && file.real());
+                    let colour = ink(row as f32 / 3.0, if sign { t.accent } else { main });
                     // thin lines get lost on a wallpaper
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1)].into_iter().take(if own { 1 } else { 3 }) {
-                        c.letters(fonts, (x + dx, y + dy), &ch.to_string(), if own { t.accent } else { main }, own, cell);
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1)].into_iter().take(if sign || size < 40 { 1 } else { 3 }) {
+                        c.letters(fonts, (x + dx, y + dy), &ch.to_string(), colour, sign, cell);
                     }
                     x += char_cols(ch) * cell.0;
                 }
@@ -801,17 +924,30 @@ fn icon(file: &File, picked: bool, hot: bool, (w, h): (i32, i32), set: &Icons, l
         }
     }
     if file.strange {
-        let at = px(left + size - CW - 4, top - 2, CW + 6, CH);
+        let at = px((left + size - CW - 4).max(0), (top - 2).max(0), CW + 6, CH);
         c.rect(at, t.alert);
         c.text(fonts, at.loc.x + 3, at.loc.y, "?", crate::theme::ink(t.alert), true);
     }
     if set.names {
-        for (i, line) in split(&file.name, (w - 2 * PAD) / CW).iter().enumerate() {
-            let (x, y) = ((w - text_cols(line) * CW) / 2, top + size + PAD + i as i32 * CH);
-            if !picked {
+        let bare = if set.endings || !file.real() || matches!(file.kind, Kind::Folder | Kind::App) { &file.name } else {
+            // .bashrc is all name
+            file.name.rsplit_once('.').map_or(&*file.name, |(name, _)| if name.is_empty() { &*file.name } else { name })
+        };
+        let lines = split(bare, set.name_size.0, set.name_size.1);
+        let first = if beside { (h - lines.len() as i32 * CH) / 2 } else { top + size + PAD };
+        let mut done = 0;
+        let whole: i32 = lines.iter().map(|l| text_cols(l)).sum::<i32>().max(2) - 1;
+        for (i, line) in lines.iter().enumerate() {
+            let (mut x, y) = (if beside { left + size + 2 * PAD } else { (w - text_cols(line) * CW) / 2 }, first + i as i32 * CH);
+            if !picked && set.name_shade && set.plate == Plate::None {
                 widgets::backing(&mut c, px(x, y, text_cols(line) * CW, CH), look);
             }
-            c.text(fonts, x, y, line, t.text, picked);
+            for ch in line.chars() {
+                let colour = if swapped { crate::theme::ink(t.accent) } else if set.name_color.is_empty() { t.text } else { set.name_color.at(done as f32 / whole as f32) };
+                c.text(fonts, x, y, &ch.to_string(), colour, picked);
+                x += char_cols(ch) * CW;
+                done += char_cols(ch);
+            }
         }
     }
     c
@@ -838,24 +974,50 @@ mod tests {
         assert_eq!((places[0], places[1], places[2], places[9]), (Some((2, 2)), Some((0, 0)), Some((0, 1)), None));
         assert_eq!(places.iter().flatten().collect::<HashSet<_>>().len(), 9);
         assert_eq!(arrange(&files, &kept, false, slots)[0], Some((0, 0)));
-        sort(&mut files, IconOrder::Size);
+        let by = |order, reverse, folders_first| Icons { order, reverse, folders_first, ..Default::default() };
+        sort(&mut files, &by(IconOrder::Size, true, false));
+        // a folder counts as nothing
+        assert_eq!(files.iter().map(|f| f.name.as_str()).take(3).collect::<Vec<_>>(), ["f4", "f0", "f1"]);
+        // the same again changes nothing
+        for _ in 0..3 {
+            sort(&mut files, &by(IconOrder::Name, true, false));
+            assert_eq!((files[0].name.as_str(), files[9].name.as_str()), ("f9", "f0"));
+        }
+        sort(&mut files, &by(IconOrder::Size, false, true));
         assert_eq!(files.iter().map(|f| f.name.as_str()).take(3).collect::<Vec<_>>(), ["f4", "f9", "f8"]);
         // back and forth, on both sides of the screen
-        for side in [Side::Left, Side::Right] {
-            let slots = Slots::new(&Icons { side, ..Default::default() }, px(30, 40, 1000, 700));
+        for (side, bottom, rows, gap, name_at) in [(Side::Left, false, false, 0, NameAt::Below), (Side::Right, false, true, 12, NameAt::Beside), (Side::Left, true, true, 40, NameAt::Below), (Side::Right, true, false, 4, NameAt::Beside)] {
+            let room = px(30, 40, 1000, 700);
+            let slots = Slots::new(&Icons { side, bottom, rows, gap, name_at, ..Default::default() }, room);
             for at in slots.all() {
                 let r = slots.rect(at);
                 assert_eq!(slots.at((r.loc.x + 3, r.loc.y + 3).into()), at);
+                assert!(room.contains_rect(r), "{r:?}");
             }
+            assert_eq!(slots.all().count() as i32, slots.many.0 * slots.many.1);
+            assert_eq!(slots.all().nth(1), Some(if rows { (1, 0) } else { (0, 1) }));
         }
+        // more margin and size than there is room for
+        assert_eq!(Slots::new(&Icons { size: 256, gap: 120, margin: 400, ..Default::default() }, px(0, 0, 300, 200)).many, (1, 1));
     }
 
     #[test]
     fn names_and_drawings() {
-        assert_eq!(split("short", 12), ["short"]);
-        assert_eq!(split("a-long-name-of-a-file.txt", 12), ["a-long-name-", "of-a-file.t…"]);
-        assert_eq!(split("Screenshot 2026", 12), ["Screenshot", "2026"]);
-        assert_eq!(split("雪風雪風雪風雪風", 12), ["雪風雪風雪風", "雪風"]);
+        assert_eq!(split("short", 12, 2), ["short"]);
+        assert_eq!(split("a-long-name-of-a-file.txt", 12, 2), ["a-long-name-", "of-a-file.t…"]);
+        assert_eq!(split("a-long-name-of-a-file.txt", 12, 1), ["a-long-name…"]);
+        assert_eq!(split("a-long-name-of-a-file.txt", 12, 5), ["a-long-name-", "of-a-file.", "txt"]);
+        assert_eq!(split("Screenshot 2026", 12, 2), ["Screenshot", "2026"]);
+        assert_eq!(split("雪風雪風雪風雪風", 12, 2), ["雪風雪風雪風", "雪風"]);
+        for cols in 1..6 {
+            assert!(split("雪 a-雪風 .雪", cols, 5).iter().all(|l| text_cols(l) <= cols.max(2)), "{cols}");
+        }
+        // drawings of one's own: by name before ending before kind, and any shape becomes eight by four
+        let art = read_art("nothing\n[text .md]\nabcdefghijk\n\u{1b}x\n[.txt]\n雪風雪風雪\n1\n2\n3\n4\n[My File.txt]\nmine\n");
+        let of = |name: &str, kind| own_drawing(&file(name, kind, 0), &art).map(|l| l[0].clone());
+        assert_eq!((of("a.txt", Kind::Text).as_deref(), of("my file.txt", Kind::Text).as_deref(), of("b.log", Kind::Text).as_deref()), (Some("雪風雪風"), Some("mine    "), Some("abcdefgh")));
+        assert_eq!((of("x.md", Kind::Other).as_deref(), of("x", Kind::Folder)), (Some("abcdefgh"), None));
+        assert!(art.iter().all(|(_, l)| l.iter().all(|l| text_cols(l) == 8)));
         for kind in [Kind::Home, Kind::Trash, Kind::Folder, Kind::App, Kind::Document, Kind::Text, Kind::Code, Kind::Picture, Kind::Music, Kind::Video, Kind::Archive, Kind::Other] {
             for name in ["x.png", "雪風", "", "a.verylongend", "Ünï.ÿ"] {
                 assert!(drawing(&file(name, kind, 0)).iter().all(|l| text_cols(l) == 8), "{kind:?} {name}");
