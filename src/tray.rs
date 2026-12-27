@@ -11,7 +11,6 @@ use std::{
 use zbus::{Connection, OwnedObjectPath, OwnedVariant, Variant, message::Header, names::WellKnownName, object_server::SignalEmitter};
 
 use crate::{
-    bar::TRAY,
     bus::{Line, Place, Props, call, get, is_there, listen, props},
     canvas::{Canvas, zoom},
     drops::Act,
@@ -26,7 +25,7 @@ const ITEM: &str = "org.kde.StatusNotifierItem";
 const MENU: &str = "com.canonical.dbusmenu";
 
 /// real pixels of an icon
-static SIZE: AtomicI32 = AtomicI32::new(TRAY);
+static SIZE: AtomicI32 = AtomicI32::new(18);
 /// the menu that is open: whose it is, and which part of it
 static OPEN: Mutex<Option<(u32, i32)>> = Mutex::new(None);
 /// has nothing to show for a click, so it gets its menu
@@ -308,7 +307,7 @@ pub fn load(file: &Path, size: i32) -> Option<Vec<u8>> {
 }
 
 pub fn start(state: &Rune) -> Line<Wish> {
-    SIZE.store((TRAY as f32 * zoom()).round() as i32, Relaxed);
+    SIZE.store((state.config.look.bars.tray as f32 * zoom()).round() as i32, Relaxed);
     listen(&state.handle, Place::User(state.bus_address.clone()), "The program doesn't answer", &[
         "type='signal',interface='org.kde.StatusNotifierItem'",
         "type='signal',interface='org.kde.StatusNotifierWatcher'",
@@ -329,13 +328,16 @@ impl Rune {
     /// Makes the pictures for the bar.
     pub fn paint_tray(&mut self) {
         let look = &self.config.look;
-        let size = (TRAY as f32 * zoom()).round() as i32;
+        let own = look.bars.tray;
+        let size = (own as f32 * zoom()).round() as i32;
         if SIZE.swap(size, Relaxed) != size && let Some(line) = &self.lines.tray {
             line.look();
         }
-        let [_, r, g, b] = look.theme.text.to_be_bytes();
+        // most of them are on the right
+        let hues = crate::bar::dress(look, 0.85);
+        let [_, r, g, b] = hues.text.to_be_bytes();
         self.ui.signs.tray = self.tray.icons.iter().map(|icon| {
-            let mut canvas = Canvas::new(TRAY, TRAY);
+            let mut canvas = Canvas::new(own, own);
             match &icon.pixels {
                 Some(p) if p.data.len() == canvas.data().len() => {
                     let mut data = p.data.clone();
@@ -350,10 +352,10 @@ impl Rune {
                 // no picture, but still something to click on
                 _ => {
                     let letter = icon.title.chars().find(|c| c.is_alphanumeric()).unwrap_or('?').to_uppercase().to_string();
-                    canvas.text(&mut self.fonts, (TRAY - crate::text::CW) / 2, (TRAY - crate::text::CH) / 2, &letter, look.theme.accent, true);
+                    canvas.text(&mut self.fonts, (own - crate::text::CW) / 2, (own - crate::text::CH) / 2, &letter, hues.accent, true);
                 }
             }
-            (icon.id, Rc::new(canvas))
+            (icon.id, Rc::new(canvas), icon.title.clone())
         }).collect();
     }
 

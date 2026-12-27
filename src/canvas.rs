@@ -152,6 +152,17 @@ impl Canvas {
         }
     }
 
+    /// The same with a colour for each place.
+    pub fn round_of(&mut self, r: Px, radius: i32, colour: impl Fn(i32, i32) -> Rgb) {
+        let zoom = self.zoom;
+        let (r, radius) = (self.real_rect(r), self.real(radius));
+        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high) {
+            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide) {
+                self.dot(x, y, colour((x as f32 / zoom) as i32, (y as f32 / zoom) as i32), cover(r, radius as f32, x, y));
+            }
+        }
+    }
+
     /// Just the edge of one, `width` pixels thick. It may be bigger than the picture, which then shows a part of it.
     pub fn ring(&mut self, r: Px, radius: i32, width: i32, colour: impl Fn(i32, i32) -> Rgb) {
         let zoom = self.zoom;

@@ -46,6 +46,7 @@ mod state;
 mod stats;
 mod text;
 mod theme;
+mod tips;
 mod tray;
 mod ui;
 mod ways;

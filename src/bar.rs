@@ -4,13 +4,13 @@ use std::{rc::Rc, time::Duration};
 
 use crate::{
     canvas::{Canvas, Px, px},
-    config::{Bar, BarStyle, Look, Module},
+    config::{Align, Bar, BarStyle, CpuShows, Empty, GraphStyle, Look, Marker, Module, RamShows, Shows, TitleShows},
     motion::{Run, lerp},
     shell::{WORKSPACES, Wm},
     state::Rune,
     stats::clock,
     text::{CH, CW, Fonts, Rgb, char_cols, fit, text_cols},
-    theme::{ink, mix},
+    theme::{Theme, ink, light, mix},
     ui::Ui,
 };
 
@@ -53,7 +53,8 @@ pub enum BarPart {
 pub struct Signs {
     /// the input method that is on
     pub ime: String,
-    pub tray: Vec<(u32, Rc<Canvas>)>,
+    /// with what they are called
+    pub tray: Vec<(u32, Rc<Canvas>, String)>,
     /// an icon and the name of the network; nothing on a computer without any
     pub net: Option<(char, String)>,
     /// whether it is on, and what is connected
@@ -71,6 +72,27 @@ pub fn on_side(look: &Look) -> bool {
     matches!(look.bar, Bar::Left | Bar::Right)
 }
 
+/// The colours of the bar, which may be others than those of the theme.
+pub fn dress(look: &Look, along: f32) -> Theme {
+    let (mut t, set) = (look.theme, &look.bars);
+    if !set.colors.is_empty() {
+        t.surface = set.colors.at(along);
+        // colours of the theme that can't be seen on it
+        let on = |c: Rgb| if (light(c) - light(t.surface)).abs() < 0.3 { ink(t.surface) } else { c };
+        (t.text, t.accent, t.accent2) = (on(t.text), on(t.accent), on(t.accent2));
+    }
+    if !set.text.is_empty() {
+        t.text = set.text.at(along);
+    }
+    if !set.icons.is_empty() {
+        (t.accent, t.accent2) = (set.icons.at(along), set.icons.at(along));
+    }
+    if !set.colors.is_empty() || !set.text.is_empty() {
+        (t.raised, t.dim, t.line) = (mix(t.surface, t.text, 0.14), mix(t.surface, t.text, 0.55), mix(t.surface, t.text, 0.25));
+    }
+    t
+}
+
 /// The strip of the screen the bar has to itself.
 pub fn bar_strip(look: &Look, screen: (i32, i32)) -> Px {
     let thick = match (look.bar, look.bar_style) {
@@ -81,11 +103,16 @@ pub fn bar_strip(look: &Look, screen: (i32, i32)) -> Px {
     };
     let out = look.bar_margin;
     let (w, h) = (screen.0 - 2 * out, screen.1 - 2 * out);
+    let long = |all: i32| {
+        let own = all * look.bars.length.clamp(10, 100) / 100;
+        (out + match look.bars.align { Align::Start => 0, Align::Middle => (all - own) / 2, Align::End => all - own }, own)
+    };
+    let ((x, w), (y, h)) = (long(w), long(h));
     match look.bar {
-        Bar::Left => px(out, out, thick, h),
-        Bar::Right => px(screen.0 - thick - out, out, thick, h),
-        Bar::Bottom => px(out, screen.1 - thick - out, w, thick),
-        _ => px(out, out, w, thick),
+        Bar::Left => px(out, y, thick, h),
+        Bar::Right => px(screen.0 - thick - out, y, thick, h),
+        Bar::Bottom => px(x, screen.1 - thick - out, w, thick),
+        _ => px(x, out, w, thick),
     }
 }
 
@@ -124,7 +151,6 @@ enum Bit {
 /// A part, what is in it, and what a click on it is for.
 type Part = (Module, Vec<Bit>, Option<BarPart>);
 
-const ICON: i32 = 18;
 const SLOT: i32 = 26;
 const BARS: i32 = 5;
 /// the longest a name in the bar gets, in letters
@@ -136,6 +162,12 @@ struct Ruler {
     /// how much room there is across it, in letters
     cols: i32,
     slots: i32,
+    /// how big a workspace, an icon and one of a program are
+    slot: i32,
+    icon: i32,
+    tray: i32,
+    /// how wide a step of the graph is
+    step: i32,
     /// before and after what is in a part
     pad: i32,
     tight: i32,
@@ -156,13 +188,14 @@ impl Ruler {
         match bit {
             Bit::Text(s, ..) if self.side => self.lines(s).len() as i32 * CH,
             Bit::Text(s, ..) => text_cols(s) * CW,
-            Bit::Icon(..) => ICON,
+            Bit::Icon(..) => self.icon,
             Bit::Space(n) => if self.side { n / 2 } else { *n },
             Bit::Graph(_) if self.side => CH,
-            Bit::Graph(all) => all.len() as i32 * BARS,
-            Bit::Workspaces => self.slots * SLOT,
+            Bit::Graph(all) => all.len() as i32 * self.step,
+            Bit::Workspaces => self.slots * self.slot,
             Bit::Button(_, s, ..) if !self.side => text_cols(s) * CW + 16,
-            Bit::Button(..) | Bit::Picture(..) => SLOT,
+            Bit::Button(..) => SLOT,
+            Bit::Picture(..) => self.tray + 8,
             Bit::Line => 1,
         }
     }
@@ -196,6 +229,12 @@ impl Ui {
         self.parts.iter().rfind(|(r, _)| r.contains(at)).map(|(_, part)| *part)
     }
 
+    /// Where a part is. Processor and memory open the same menu, so the one at the pointer counts first.
+    pub fn place_of(&self, part: BarPart, at: (i32, i32)) -> Option<Px> {
+        let all = || self.parts.iter().filter(|(_, p)| *p == part).map(|(r, _)| *r);
+        all().find(|r| r.contains(at)).or_else(|| all().next())
+    }
+
     /// What the user's own parts say now.
     pub fn set_says(&mut self, says: Vec<String>) {
         if says.len() != self.wide.len() {
@@ -209,15 +248,54 @@ impl Ui {
         self.says = says;
     }
 
-    /// How many workspaces the bar shows: the first few, and all up to the last one in use.
-    fn slots(wm: &Wm, few: usize, all: bool) -> usize {
-        if all { return WORKSPACES }
-        (0..WORKSPACES).rev().find(|ws| *ws == wm.ws || wm.occupied(*ws)).map_or(few, |ws| (ws + 1).max(few))
+    /// The workspaces the bar shows: the first few, and all up to the last one in use. Or only those in use.
+    fn slots(wm: &Wm, look: &Look, all: bool) -> Vec<usize> {
+        let few = look.bar_workspaces as usize;
+        let used = |ws: &usize| *ws == wm.ws || wm.occupied(*ws);
+        match look.bars.empty {
+            _ if all => (0..WORKSPACES).collect(),
+            Empty::Hidden => (0..WORKSPACES).filter(used).collect(),
+            _ => (0..(0..WORKSPACES).rev().find(used).map_or(few, |ws| (ws + 1).max(few))).collect(),
+        }
     }
 
+    /// A part as the user wants it.
     fn part(&self, module: Module, wm: &Wm, look: &Look, slots: usize) -> Option<Part> {
+        let (set, own) = (&look.bars, look.part_look(module));
+        let mut t = dress(look, 0.5);
+        if let Some(own) = own {
+            t.accent = own.colours.first().copied().unwrap_or(t.accent);
+            t.text = own.colours.get(1).copied().unwrap_or(t.text);
+        }
+        let (module, mut bits, part) = self.plain_part(module, wm, look, &t, slots)?;
+        if let (Some(icon), Some(at)) = (own.and_then(|o| o.icon.as_ref()), bits.iter().position(|b| matches!(b, Bit::Icon(..)))) {
+            let Bit::Icon(_, colour) = bits[at] else { unreachable!() };
+            match icon.chars().count() {
+                // without an icon there is still something to click on
+                0 if bits.len() > 1 => bits.drain(at..=at + matches!(bits.get(at + 1), Some(Bit::Space(_))) as usize).for_each(drop),
+                0 => {}
+                1 => bits[at] = Bit::Icon(icon.chars().next().unwrap(), colour),
+                _ => bits[at] = Bit::Text(icon.clone(), colour, true),
+            }
+        }
+        // these mean nothing without the other half
+        let whole = matches!(module, Module::Sharing | Module::Mode | Module::Traffic | Module::Notifications);
+        if let ([Bit::Icon(..), Bit::Space(_), ..], false) = (&bits[..], whole) {
+            match set.shows {
+                Shows::Icons => bits.truncate(1),
+                Shows::Text => bits.drain(..2).for_each(drop),
+                Shows::Both => {}
+            }
+        }
+        if set.bold {
+            bits.iter_mut().for_each(|b| if let Bit::Text(_, _, bold) = b { *bold = true });
+        }
+        Some((module, bits, part))
+    }
+
+    fn plain_part(&self, module: Module, wm: &Wm, look: &Look, t: &Theme, slots: usize) -> Option<Part> {
         use Bit::*;
-        let (t, s) = (&look.theme, &self.stats);
+        let (s, set) = (&self.stats, &look.bars);
         let side = on_side(look);
         // an icon, and what there is to say about it
         let sign = |icon, text: String, on: bool| {
@@ -231,26 +309,50 @@ impl Ui {
         let level = |(percent, muted): (u32, bool)| if muted { "mute".into() } else { format!("{percent:>3}%") };
         let format = |text: &str| std::ffi::CString::new(text).ok().map(|f| clock(&f));
         let (bits, part) = match module {
-            Module::Apps => (vec![Icon('❄', t.accent)], Some(BarPart::Apps)),
+            Module::Apps => {
+                let mut letters = set.apps_icon.chars();
+                let bit = match (letters.next(), letters.next()) { (Some(one), None) => Icon(one, t.accent), _ => Text(set.apps_icon.clone(), t.accent, true) };
+                (vec![bit], Some(BarPart::Apps))
+            }
             Module::Workspaces if slots > 0 => (vec![Workspaces], None),
             Module::Workspaces => return None,
             // these are cut to size later, when it is known how much room there is
             Module::Title if side => return None,
-            Module::Title => (vec![Text(wm.focused().and_then(|id| wm.get(id))?.title(), t.text, false)], None),
+            Module::Title => {
+                let win = wm.focused().and_then(|id| wm.get(id))?;
+                let (title, app) = (win.title(), win.app_id());
+                // org.kde.dolphin is dolphin
+                let app = app.rsplit('.').next().unwrap_or("").to_string();
+                let text = match set.title { TitleShows::App if !app.is_empty() => app, TitleShows::Both if !app.is_empty() && app != title => format!("{app}  {title}"), _ => title };
+                (vec![Text(fit(&text, set.title_length), t.text, false)], None)
+            }
             Module::Windows => {
                 let mut here: Vec<_> = wm.wins.iter().filter(|w| w.ws == wm.ws && w.pocket.is_none()).collect();
                 here.sort_by_key(|w| w.id);
                 let on = wm.focused();
                 (here.iter().map(|w| Button(BarPart::Window(w.id), w.title(), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
             }
-            Module::Tray => (self.signs.tray.iter().map(|(id, icon)| Picture(BarPart::Tray(*id), icon.clone())).collect(), None),
+            Module::Tray => (self.signs.tray.iter().map(|(id, icon, _)| Picture(BarPart::Tray(*id), icon.clone())).collect(), None),
             Module::Clock if side => (format(&look.clock_side)?.split_whitespace().map(|w| Text(w.into(), t.text, true)).collect(), Some(BarPart::Clock)),
             Module::Clock => (vec![Text(format(&look.clock)?, t.text, true)], Some(BarPart::Clock)),
             Module::Cpu => {
                 let now = s.cpu.back().copied().unwrap_or(0);
-                (vec![Icon('\u{f0ee0}', t.accent), Space(8), Graph(s.cpu.iter().copied().collect()), Space(8), Text(format!("{now:>3}%"), t.text, false)], Some(BarPart::System))
+                let mut bits = vec![Icon('\u{f0ee0}', t.accent)];
+                if set.cpu != CpuShows::Number {
+                    bits.extend([Space(8), Graph(s.cpu.iter().skip(s.cpu.len().saturating_sub(set.graph_length as usize)).copied().collect())]);
+                }
+                if set.cpu != CpuShows::Graph {
+                    bits.extend([Space(8), Text(format!("{now:>3}%"), t.text, false)]);
+                }
+                (bits, Some(BarPart::System))
             }
-            Module::Ram => (sign('\u{efc5}', s.ram_text(), true), Some(BarPart::System)),
+            Module::Ram => (sign('\u{efc5}', match set.ram {
+                RamShows::Used => s.ram_text(),
+                RamShows::Total if side => s.ram_text(),
+                RamShows::Total => format!("{}/{:.0}G", s.ram_text().trim_end_matches('G'), s.ram_total),
+                RamShows::Percent => format!("{:>3.0}%", 100.0 * s.ram_gib / s.ram_total.max(0.1)),
+                RamShows::Free => format!("{:>4.1}G", (s.ram_total - s.ram_gib).max(0.0)),
+            }, true), Some(BarPart::System)),
             Module::Temp => (sign('\u{f050f}', format!("{:>3}°", s.temp?), true), Some(BarPart::System)),
             Module::Disk => (sign('\u{f02ca}', format!("{:>3}%", s.disk.as_ref()?.percent()), true), Some(BarPart::System)),
             Module::Traffic => {
@@ -315,14 +417,16 @@ impl Ui {
 
     /// Draws the bar and notes where everything is. Returns whether something in it is still moving.
     #[allow(clippy::too_many_arguments)]
-    pub fn draw_bar(&mut self, wm: &Wm, look: &Look, screen: (i32, i32), hot: Option<BarPart>, dragging: bool, fonts: &mut Fonts, now: Duration) -> bool {
+    pub fn draw_bar(&mut self, wm: &Wm, look: &Look, screen: (i32, i32), hot: Option<(BarPart, (i32, i32))>, dragging: bool, fonts: &mut Fonts, now: Duration) -> bool {
         self.parts.clear();
         let strip = bar_strip(look, screen);
         if strip.size.h == 0 {
             return false;
         }
-        if self.chip.1 != wm.ws {
-            self.chip = (self.chip_at(now), wm.ws, Some(Run::new(now, 260, look)));
+        let shown = Self::slots(wm, look, dragging);
+        let current = shown.iter().position(|ws| *ws == wm.ws).unwrap_or(0);
+        if self.chip.1 != current {
+            self.chip = (self.chip_at(now), current, Some(Run::new(now, 260, look)));
         }
         let chip = self.chip_at(now);
         self.landed.take_if(|(_, run)| run.over(now));
@@ -336,12 +440,16 @@ impl Ui {
         // along the bar, and across it
         let (long, thick) = if side { (strip.size.h, strip.size.w) } else { (strip.size.w, strip.size.h) };
         let across = match style { BarStyle::Slim => thick, BarStyle::Island => thick - 8, _ if side => thick - 8, _ => (thick - 12).max(CH) };
-        let apart = match style { BarStyle::Slim | BarStyle::Island => 0, _ => 6 };
+        let set = &look.bars;
+        let gap = match style { BarStyle::Slim | BarStyle::Island => 0, _ => set.gap };
+        let between = if side { (!set.separator.is_empty()) as i32 * CH } else { text_cols(&set.separator) * CW };
+        let apart = gap + between + if between > 0 { gap } else { 0 };
         let margin = if style == BarStyle::Pills { (look.gaps / 2).max(4) } else { 4 };
-        let slots = Self::slots(wm, look.bar_workspaces as usize, dragging);
+        let slots = shown.len();
         let pad = match style { BarStyle::Slim => 8, BarStyle::Boxes => CW + 4, _ => 11 };
         let tight = match style { BarStyle::Slim => 0, BarStyle::Boxes => CW, _ => 3 };
-        let ruler = Ruler { side, cols: (across - 2) / CW, slots: slots as i32, pad: if side { 8 } else { pad }, tight: if side { 4 } else { tight } };
+        let ruler = Ruler { side, cols: (across - 2) / CW, slots: slots as i32, slot: set.slot, icon: set.icon.min(across), tray: set.tray.min(across),
+            step: if set.graph == GraphStyle::Letters { CW } else { BARS }, pad: if side { 8 } else { pad }, tight: if side { 4 } else { tight } };
 
         let mut groups: Vec<Vec<Part>> = look.modules.iter().map(|group| group.iter().filter_map(|m| self.part(*m, wm, look, slots)).collect()).collect();
         // nobody should miss it because their bar is an older one
@@ -357,25 +465,32 @@ impl Ui {
         self.squeeze(&mut groups, &ruler, long - 2 * margin, apart, island);
 
         let whole: Vec<i32> = groups.iter().map(|g| ruler.all(g, apart)).collect();
-        let middle = (long - whole[1]) / 2;
+        let middle = match set.align {
+            Align::Start if island => margin + 4,
+            Align::End if island => long - margin - 4 - whole[1],
+            _ => (long - whole[1]) / 2,
+        };
         let ends = [margin, long - margin - whole[2]];
         // what is at the ends may need some of the middle
         let middle = if whole[1] > 0 && !island { middle.min(ends[1] - apart - whole[1]).max(ends[0] + whole[0] + apart) } else { middle };
         let starts = [ends[0], middle, ends[1]];
         let place = |along: i32, from: i32, length: i32, wide: i32| if side { px(from, along, wide, length) } else { px(along, from, length, wide) };
         let top = (thick - across) / 2;
-        let mut spots = Vec::new();
+        let (mut spots, mut gaps) = (Vec::new(), Vec::new());
         for (group, start) in groups.iter().zip(starts) {
             let mut at = start;
-            for part in group {
+            for (i, part) in group.iter().enumerate() {
                 let length = ruler.part(part);
+                if i > 0 && between > 0 {
+                    gaps.push(at - gap - between);
+                }
                 let spot = place(at, top, length, across);
                 spots.push(spot);
                 self.parts.extend(part.2.map(|p| (spot, p)));
                 let mut inner = at + ruler.pad(part.0);
                 for bit in &part.1 {
                     match bit {
-                        Bit::Workspaces => self.parts.extend((0..slots).map(|ws| (place(inner + ws as i32 * SLOT, top, SLOT, across), BarPart::Workspace(ws)))),
+                        Bit::Workspaces => self.parts.extend(shown.iter().enumerate().map(|(i, ws)| (place(inner + i as i32 * ruler.slot, top, ruler.slot, across), BarPart::Workspace(*ws)))),
                         Bit::Button(p, ..) | Bit::Picture(p, _) => self.parts.push((place(inner, top, ruler.bit(bit), across), *p)),
                         _ => {}
                     }
@@ -387,12 +502,13 @@ impl Ui {
         for (r, _) in &mut self.parts {
             r.loc += strip.loc;
         }
+        // in the bar, as all that is painted
+        let hot = hot.and_then(|(part, at)| Some((part, self.place_of(part, at)?.loc - strip.loc)));
         let on_screen = |r: &Px| Px::new(r.loc + strip.loc, r.size);
         self.spots = spots.iter().map(on_screen).zip(groups.iter().flatten().map(|p| p.0)).collect();
 
-        let t = look.theme;
-        let used: Vec<bool> = (0..slots).map(|ws| wm.occupied(ws)).collect();
-        let shown: Vec<String> = groups.iter().flatten().flat_map(|p| &p.1).map(|bit| match bit {
+        let used: Vec<(usize, bool)> = shown.iter().map(|ws| (*ws, wm.occupied(*ws))).collect();
+        let says: Vec<String> = groups.iter().flatten().flat_map(|p| &p.1).map(|bit| match bit {
             Bit::Text(s, c, _) => format!("{s}{c}"),
             Bit::Icon(ch, c) => format!("{ch}{c}"),
             Bit::Graph(all) => format!("{all:?}"),
@@ -400,27 +516,82 @@ impl Ui {
             Bit::Picture(p, icon) => format!("{p:?}{:p}", Rc::as_ptr(icon)),
             _ => String::new(),
         }).collect();
-        let what = (look.stamp, (strip.size.w, strip.size.h), &shown, wm.ws, (chip * SLOT as f32) as i32, used.as_slice(), hot, glow.map(|(ws, g)| (ws, (g * 50.0) as i32)));
+        let what = (look.stamp, (strip.size.w, strip.size.h), &says, wm.ws, (chip * ruler.slot as f32) as i32, used.as_slice(), hot.map(|(p, at)| (p, at.x, at.y)), glow.map(|(ws, g)| (ws, (g * 50.0) as i32)));
         self.bar.show(what, || {
             let mut c = Canvas::new(strip.size.w, strip.size.h);
+            // where something is on its way from one end to the other
+            let along = |r: Px| (if side { r.loc.y + r.size.h / 2 } else { r.loc.x + r.size.w / 2 }) as f32 / long as f32;
+            // a bar that ends before the edges do, or is away from them, is a pill itself
+            let loose = look.bar_margin > 0 || set.length < 100;
+            // one thing with one colour after the other
+            let blend = |c: &mut Canvas, r: Px, radius: i32| {
+                let radius = radius.clamp(0, r.size.w.min(r.size.h) / 2);
+                if set.colors.is_empty() {
+                    return c.round(r, radius, look.theme.surface);
+                }
+                let (from, to) = if side { (r.loc.y, r.size.h) } else { (r.loc.x, r.size.w) };
+                c.round_of(r, radius, |x, y| set.colors.at((if side { y } else { x } - from) as f32 / to.max(1) as f32));
+            };
+            let behind: Vec<Option<Rgb>> = groups.iter().flatten().map(|p| look.part_look(p.0).and_then(|o| o.colours.get(2)).copied()).collect();
+            let round = if style == BarStyle::Boxes { 0 } else { set.radius };
             c.strength = look.bar_opacity as f32 / 100.0;
-            match style {
-                BarStyle::Pills => spots.iter().for_each(|spot| c.round(*spot, 8, t.surface)),
-                BarStyle::Boxes => spots.iter().for_each(|spot| c.rect(*spot, t.surface)),
-                BarStyle::Island => c.round(place(middle - 4, top, whole[1] + 8, across), look.radius.clamp(0, across / 2), t.surface),
-                // a bar away from the edges is a pill itself
-                _ => c.round(px(0, 0, strip.size.w, strip.size.h), if look.bar_margin > 0 && !slim { look.radius.min(thick / 2) } else { 0 }, t.surface),
+            let whole_bar = match style {
+                BarStyle::Pills | BarStyle::Boxes => None,
+                BarStyle::Island => Some((place(middle - 4, top, whole[1] + 8, across), look.radius)),
+                _ => Some((px(0, 0, strip.size.w, strip.size.h), if loose && !slim { look.radius } else { 0 })),
+            };
+            match whole_bar {
+                Some((r, radius)) => blend(&mut c, r, radius),
+                None => for (spot, own) in spots.iter().zip(&behind) {
+                    c.round(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), own.unwrap_or(dress(look, along(*spot)).surface));
+                }
             }
             c.strength = 1.0;
-            let radius = match style { BarStyle::Slim => 4, BarStyle::Boxes => 0, _ => 8 };
+            if set.border > 0 && !matches!(style, BarStyle::Boxes | BarStyle::Slim) {
+                let hues = if !set.border_colors.is_empty() { set.border_colors.clone() } else { crate::frame::blends(look)[0].clone() };
+                let hue = |x: i32, y: i32| hues.at((if side { y } else { x }) as f32 / long as f32);
+                match whole_bar {
+                    Some((r, radius)) if loose || island => c.ring(r, radius.clamp(0, r.size.w.min(r.size.h) / 2), set.border, hue),
+                    // only the side that windows are on
+                    Some((r, _)) => {
+                        let far = 2 * thick;
+                        let (w, h) = (r.size.w + 2 * far, r.size.h + 2 * far);
+                        let r = match look.bar { Bar::Top => px(-far, -far, w, far + thick), Bar::Bottom => px(-far, 0, w, h), Bar::Left => px(-far, -far, far + thick, h), _ => px(0, -far, w, h) };
+                        c.ring(r, 0, set.border, hue);
+                    }
+                    None => spots.iter().for_each(|spot| c.ring(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), set.border, hue)),
+                }
+            }
+            if whole_bar.is_some() {
+                for (spot, own) in spots.iter().zip(&behind) {
+                    if let Some(own) = own {
+                        c.round(*spot, if slim { 0 } else { round.clamp(0, spot.size.w.min(spot.size.h) / 2) }, *own);
+                    }
+                }
+            }
+            let over = hot.map(|h| h.0);
+            let radius = match style { BarStyle::Slim => 4, BarStyle::Boxes => 0, _ => set.radius.clamp(0, across / 2) };
             // the middle of the bar
             let axis = thick / 2;
-            for ((module, bits, part), spot) in groups.iter().flatten().zip(&spots) {
-                if part.is_some() && *part == hot {
+            let mid = dress(look, 0.5);
+            for at in gaps {
+                let t = dress(look, at as f32 / long as f32);
+                let (x, y) = if side { (axis - text_cols(&set.separator) * CW / 2, at) } else { (at, axis - CH / 2) };
+                c.text(fonts, x, y, &set.separator, t.dim, false);
+            }
+            for (((module, bits, part), spot), own) in groups.iter().flatten().zip(&spots).zip(&behind) {
+                let mut t = dress(look, along(*spot));
+                if let Some(own) = own {
+                    (t.surface, t.raised) = (*own, mix(*own, t.text, 0.14));
+                }
+                // it was made for the middle of the bar, the colours may be others here
+                let hue = |c: &Rgb| match *c { c if c == mid.text => t.text, c if c == mid.accent => t.accent, c if c == mid.dim => t.dim, c => c };
+                let lit = hot.is_some_and(|(p, at)| *part == Some(p) && at == spot.loc);
+                if lit {
                     c.round(*spot, radius, t.raised);
                 }
                 if style == BarStyle::Boxes && *module != Module::Line {
-                    brackets(&mut c, fonts, *spot, side, if part.is_some() && *part == hot { t.accent } else { t.line });
+                    brackets(&mut c, fonts, *spot, side, if lit { t.accent } else { t.line });
                 }
                 let mut at = if side { spot.loc.y } else { spot.loc.x } + ruler.pad(*module);
                 for bit in bits {
@@ -429,59 +600,95 @@ impl Ui {
                     let centre = (spot.loc.x + spot.size.w / 2, spot.loc.y + spot.size.h / 2);
                     let inset = if slim { 0 } else { 3 };
                     // the same, for something that can be marked by itself
-                    let slot = |at: i32| place(at, top + inset, SLOT, across - 2 * inset);
-                    let round = if style == BarStyle::Boxes { 0 } else { 6 };
+                    let slot = |at: i32, long: i32| place(at, top + inset, long, across - 2 * inset);
+                    let round = if style == BarStyle::Boxes { 0 } else { (set.radius - 2).clamp(0, across / 2 - inset) };
                     match bit {
                         Bit::Text(s, colour, bold) if side => for (i, line) in ruler.lines(s).iter().enumerate() {
-                            c.text(fonts, axis - text_cols(line) * CW / 2, at + i as i32 * CH, line, *colour, *bold);
+                            c.text(fonts, axis - text_cols(line) * CW / 2, at + i as i32 * CH, line, hue(colour), *bold);
                         },
-                        Bit::Text(s, colour, bold) => { c.text(fonts, at, axis - CH / 2, s, *colour, *bold); }
-                        Bit::Icon(ch, colour) => c.icon(fonts, *ch, centre, ICON - 2, *colour),
+                        Bit::Text(s, colour, bold) => { c.text(fonts, at, axis - CH / 2, s, hue(colour), *bold); }
+                        Bit::Icon(ch, colour) => c.icon(fonts, *ch, centre, ruler.icon - 2, hue(colour)),
                         Bit::Space(_) => {}
                         Bit::Line => c.rect(if side { px(top + 6, at, across - 12, 1) } else { px(at, top + 4, 1, across - 8) }, t.line),
                         Bit::Graph(all) => {
                             // a narrow bar shows the last of it
-                            let all = &all[all.len().saturating_sub((across / BARS) as usize).min(if side { all.len() } else { 0 })..];
-                            let (left, foot) = if side { (axis - all.len() as i32 * BARS / 2, at + 17) } else { (at, axis - CH / 2 + 17) };
+                            let step = ruler.step;
+                            let all = &all[all.len().saturating_sub((across / step) as usize).min(if side { all.len() } else { 0 })..];
+                            let (left, foot) = if side { (axis - all.len() as i32 * step / 2, at + 17) } else { (at, axis - CH / 2 + 17) };
+                            let accent = look.part_look(*module).and_then(|o| o.colours.first()).copied().unwrap_or(t.accent);
+                            let mut before = None;
                             for (i, percent) in all.iter().enumerate() {
-                                let tall = 2 + *percent as i32 * 12 / 100;
-                                c.rect(px(left + i as i32 * BARS, foot - tall, BARS - 1, tall), mix(t.accent2, t.accent, *percent as f32 / 60.0));
+                                let (x, tall) = (left + i as i32 * step, 2 + *percent as i32 * 12 / 100);
+                                let ink = mix(t.accent2, accent, *percent as f32 / 60.0);
+                                match set.graph {
+                                    GraphStyle::Bars => c.rect(px(x, foot - tall, step - 1, tall), ink),
+                                    GraphStyle::Blocks => (0..=(tall - 2) / 3).for_each(|n| c.rect(px(x, foot - 2 - n * 3, step - 1, 2), ink)),
+                                    GraphStyle::Dots => c.round(px(x, foot - tall - 1, 3, 3), 1, ink),
+                                    GraphStyle::Line => {
+                                        let to = (x as f32 + 2.0, (foot - tall) as f32);
+                                        c.stroke(before.replace(to).unwrap_or(to), to, 1.6, ink);
+                                    }
+                                    GraphStyle::Letters => {
+                                        let letter = [".", ":", "-", "=", "+", "*", "#", "%", "@"][(*percent as usize * 9 / 101).min(8)];
+                                        c.text(fonts, x, foot - 17, letter, ink, false);
+                                    }
+                                }
                             }
                         }
                         Bit::Button(p, text, colour, on) => {
                             let r = place(at + 1, top + inset, length - 2, across - 2 * inset);
-                            if *on || hot == Some(*p) {
+                            if *on || over == Some(*p) {
                                 c.round(r, round, if *on { t.accent } else { t.raised });
                             }
                             let text = if side { short(text, ruler.cols.min(3)) } else { text.clone() };
-                            c.text(fonts, centre.0 - text_cols(&text) * CW / 2, centre.1 - CH / 2, &text, if *on { ink(t.accent) } else { *colour }, *on);
+                            c.text(fonts, centre.0 - text_cols(&text) * CW / 2, centre.1 - CH / 2, &text, if *on { ink(t.accent) } else { hue(colour) }, *on);
                         }
                         Bit::Picture(p, icon) => {
-                            if hot == Some(*p) {
-                                c.round(slot(at), round, t.raised);
+                            if over == Some(*p) {
+                                c.round(slot(at, length), round, t.raised);
                             }
-                            c.paste(icon, centre.0 - TRAY / 2, centre.1 - TRAY / 2);
+                            c.paste(icon, centre.0 - icon.w / 2, centre.1 - icon.h / 2);
                         }
                         Bit::Workspaces => {
-                            for ws in 0..slots {
-                                let r = slot(at + ws as i32 * SLOT);
-                                if hot == Some(BarPart::Workspace(ws)) {
+                            for (i, (ws, _)) in used.iter().enumerate() {
+                                let (r, ws) = (slot(at + i as i32 * ruler.slot, ruler.slot), *ws);
+                                if over == Some(BarPart::Workspace(ws)) {
                                     c.round(r, round, t.raised);
                                 }
                                 if let Some((_, much)) = glow.filter(|(at, _)| *at == ws) {
                                     c.round(r, round, mix(t.surface, t.accent2, much));
                                 }
                             }
-                            c.round(slot(at + (chip * SLOT as f32).round() as i32), round, t.accent);
-                            for (ws, used) in used.iter().enumerate() {
-                                let r = slot(at + ws as i32 * SLOT);
+                            let chip = slot(at + (chip * ruler.slot as f32).round() as i32, ruler.slot);
+                            let (mid, dots) = ((chip.loc.x + chip.size.w / 2, chip.loc.y + chip.size.h / 2), set.marker == Marker::Dots);
+                            match set.marker {
+                                Marker::Block => c.round(chip, round, t.accent),
+                                Marker::Frame => c.ring(chip, round, 2, |_, _| t.accent),
+                                Marker::Line if side => c.rect(px(top + 1, chip.loc.y + 3, 3, chip.size.h - 6), t.accent),
+                                Marker::Line => c.rect(px(chip.loc.x + 3, top + across - 3, chip.size.w - 6, 3), t.accent),
+                                Marker::Dots => {
+                                    let long = (ruler.slot - 8).clamp(8, 24);
+                                    let (w, h) = if side { (8, long) } else { (long, 8) };
+                                    c.round(px(mid.0 - w / 2, mid.1 - h / 2, w, h), 4, t.accent);
+                                }
+                                Marker::Letter => {}
+                            }
+                            for (i, (ws, used)) in used.iter().enumerate() {
+                                let (r, ws) = (slot(at + i as i32 * ruler.slot, ruler.slot), *ws);
                                 let (x, y) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
                                 let number = look.workspace_letters.chars().nth(ws).map_or(String::new(), String::from);
                                 let from = (x - text_cols(&number) * CW / 2, y - CH / 2);
-                                if ws == wm.ws {
-                                    c.text(fonts, from.0, from.1, &number, ink(t.accent), true);
+                                if dots {
+                                    let size = if *used { 8 } else { 4 };
+                                    if ws != wm.ws {
+                                        c.round(px(x - size / 2, y - size / 2, size, size), size / 2, if *used { t.text } else { t.dim });
+                                    }
+                                } else if ws == wm.ws {
+                                    c.text(fonts, from.0, from.1, &number, if set.marker == Marker::Block { ink(t.accent) } else { t.accent }, true);
                                 } else if *used {
                                     c.text(fonts, from.0, from.1, &number, t.text, false);
+                                } else if set.empty == Empty::Letter {
+                                    c.text(fonts, from.0, from.1, &number, t.dim, false);
                                 } else {
                                     c.round(px(x - 2, y - 2, 4, 4), 2, t.dim);
                                 }
@@ -540,7 +747,7 @@ impl Ui {
             } - 2 * ruler.pad(part.0) - 3 * apart;
             match (&mut part.1[..], part.0) {
                 ([Bit::Text(text, ..)], _) => {
-                    let cols = (room / CW).min(if island { NAME as i32 } else { 60 });
+                    let cols = (room / CW).min(if island { NAME as i32 } else { i32::MAX });
                     if cols < 4 {
                         continue;
                     }
@@ -615,9 +822,6 @@ pub fn aside(look: &Look, strip: Px, out: f32) -> (i32, i32) {
         _ => (0, -far(strip.size.h)),
     }
 }
-
-/// How big the icons of programs are.
-pub const TRAY: i32 = 18;
 
 /// `[` and `]` around a part, or the same lying down.
 fn brackets(c: &mut Canvas, fonts: &mut Fonts, r: Px, side: bool, colour: Rgb) {

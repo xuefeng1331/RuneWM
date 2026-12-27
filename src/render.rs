@@ -661,7 +661,7 @@ impl Rune {
             }
         };
         let hot = self.hot_part();
-        let hot_bar = if let Hit::Bar(part) = self.hover { part } else { None };
+        let hot_bar = if let Hit::Bar(Some(part)) = self.hover { Some((part, self.pointer.current_location().to_i32_floor::<i32>().into())) } else { None };
         let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
         let carried = self.drag.as_ref().filter(|d| matches!(d, Drag::Move { moved: true, .. })).map(|d| d.id());
         let carrying = carried.is_some();
@@ -677,6 +677,7 @@ impl Rune {
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
+        let tip = ui.draw_tip(wm, look, bar, screen, fonts, now);
         let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
         crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config.notes), config.notes, hot_note, look, fonts, now);
         if let Some(menu) = &mut ui.menu {
@@ -744,6 +745,9 @@ impl Rune {
             if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_)) {
                 shade = shade.max(if menu.demo.is_some() { 1.0 } else { t });
             }
+        }
+        if let Some(tip) = ui.tip.as_ref().filter(|_| tip) {
+            picture(pen.renderer, &tip.picture.buffer, tip.rect.loc, None, 1.0, &mut out);
         }
         if shade > 0.0 {
             out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, 0.45 * shade, (shade * 1000.0) as usize));

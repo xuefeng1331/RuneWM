@@ -69,6 +69,8 @@ pub struct Ui {
     /// somebody sees the screen, or a part of it
     pub sharing: bool,
     pub signs: Signs,
+    /// what the pointer rests on
+    pub tip: Option<crate::tips::Tip>,
     pub mode: String,
     /// the keyboard layout that is on, if there are more
     pub language: String,
@@ -79,7 +81,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(),
+            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
         }
     }

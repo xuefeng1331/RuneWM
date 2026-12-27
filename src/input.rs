@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::{Config, Effect},
+    config::{BarWheel, Config, Effect},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -323,7 +323,7 @@ impl Rune {
                     self.before_drop(part);
                     let at = self.pointer.current_location().to_i32_floor::<i32>();
                     let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
-                        self.ui.parts.iter().find(|(_, p)| *p == part).map_or(screen, |(r, _)| *r)
+                        self.ui.place_of(part, (at.x, at.y)).unwrap_or(screen)
                     };
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
@@ -942,6 +942,7 @@ impl Rune {
             self.choose(choice);
         }
         self.feel_corner(at);
+        self.rest_on_bar();
         self.queue_redraw();
     }
 
@@ -1025,13 +1026,21 @@ impl Rune {
     /// Presses that are for the WM. Returns false when the app should get it.
     fn press(&mut self, button: u32, hit: &Hit) -> bool {
         let window = self.window_at(hit);
+        self.enough_said();
+        if let (Hit::Bar(_), Some(name)) = (hit, match button { LEFT => Some("left"), MIDDLE => Some("middle"), RIGHT => Some("right"), _ => None })
+            && !self.lock.on && self.own_click(name)
+        {
+            return true;
+        }
         // a menu that opens now comes from there
         self.ui.button = match hit {
-            Hit::Bar(Some(part)) => self.ui.parts.iter().find(|(_, p)| p == part).map(|(r, _)| *r),
+            Hit::Bar(Some(part)) => self.ui.place_of(*part, self.pointer.current_location().to_i32_floor::<i32>().into()),
             _ => None,
         };
         match (hit, window) {
             (Hit::App(..), _) => return false,
+            // nothing is there, so it is about the bar itself
+            (Hit::Bar(None), _) if button == RIGHT && !self.lock.on => self.act(Act::Page("Bar")),
             (Hit::Bar(Some(BarPart::Tray(id))), _) => self.press_tray(*id, button == LEFT, button == MIDDLE),
             // the quick way, without a menu
             (Hit::Bar(Some(part)), _) if button != LEFT => match part {
@@ -1149,6 +1158,9 @@ impl Rune {
             self.queue_redraw();
             return;
         }
+        if matches!(hit, Hit::Bar(_)) && notches != 0.0 && !self.lock.on && self.own_click(if notches > 0.0 { "down" } else { "up" }) {
+            return;
+        }
         if let Hit::Bar(Some(part)) = &hit && notches != 0.0 && !self.lock.on {
             let by = if notches > 0.0 { -5 } else { 5 };
             match part {
@@ -1161,7 +1173,20 @@ impl Rune {
             }
         }
         if notches != 0.0 && !self.lock.on && matches!(hit, Hit::Bar(_)) {
-            self.run(Action::Beside(notches.signum() as i32));
+            let by = notches.signum() as i32;
+            match self.config.look.bars.wheel {
+                BarWheel::Workspaces => self.run(Action::Beside(by)),
+                BarWheel::Volume => self.run(Action::Volume(-5 * by)),
+                BarWheel::Windows => {
+                    let mut here: Vec<u64> = self.wm.wins.iter().filter(|w| w.ws == self.wm.ws && w.pocket.is_none() && !w.minimized).map(|w| w.id).collect();
+                    here.sort_unstable();
+                    let at = here.iter().position(|id| Some(*id) == self.wm.focused()).map_or(0, |i| i as i32 + by);
+                    if let Some(id) = here.get(at.rem_euclid(here.len().max(1) as i32) as usize) {
+                        self.show(*id);
+                    }
+                }
+                BarWheel::Off => {}
+            }
             return;
         }
         if notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {

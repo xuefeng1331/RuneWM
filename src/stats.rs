@@ -12,7 +12,7 @@ use smithay::reexports::calloop::{LoopHandle, channel};
 use crate::{sound::Sound, state::Rune};
 
 /// how many measurements the bar shows
-const HISTORY: usize = 10;
+const HISTORY: usize = 60;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
@@ -350,12 +350,12 @@ mod tests {
     #[test]
     fn always_as_wide() {
         let mut s = Stats { ram_total: 15.6, ..Stats::default() };
-        for i in 0..30 {
+        for i in 0..90 {
             s.add_cpu(i);
-            s.ram_gib = i as f32 / 2.0;
+            s.ram_gib = i as f32 / 6.0;
             assert_eq!((s.cpu.len(), s.ram_text().len()), (HISTORY, 5));
         }
-        assert_eq!((s.cpu[0], s.cpu[HISTORY - 1]), (20, 29), "the newest is on the right");
+        assert_eq!((s.cpu[0], s.cpu[HISTORY - 1]), (30, 89), "the newest is on the right");
     }
 
     #[test]

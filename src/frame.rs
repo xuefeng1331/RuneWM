@@ -230,7 +230,7 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
 }
 
 /// The colours of the line with the focus, and without it.
-fn blends(look: &Look) -> [Blend; 2] {
+pub fn blends(look: &Look) -> [Blend; 2] {
     let t = &look.theme;
     let or = |own: &Blend, usual: &[Rgb]| if own.colours.is_empty() { Blend::of(usual, 45.0) } else { own.clone() };
     [or(&look.frame_colors, &[t.accent, t.accent2]), or(&look.frame_colors_inactive, &[t.line])]

@@ -380,10 +380,121 @@ def test_calendar_and_system(n):
     shows(n, "Memory"), shows(n, "Disk"), shows(n, "Running for")
 
 
-for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications]:
+def dressed(n, extra, look=NEW):
+    config(n).write_text(look + FULL + extra.replace(";", "\n") + "\n")
+    key, _, value = extra.split(";")[-1].partition(" = ")
+    n.until(lambda: n.msg("get", key).strip().strip('"') == value, f"{key} to be {value}")
+    n.still()
+
+
+LOOKS = ["bar_length = 60;bar_align = start", "bar_length = 50;bar_margin = 10;bar_border = 3;bar_align = end", "bar_shows = icons;bar_icon_size = 28;tray_size = 30",
+         "bar_shows = text;workspace_empty = hidden;bar_separator = ::", "bar_gap = 0;bar_radius = 40;workspace_size = 60", "bar_separator = ᛫;bar_gap = 12;bar_bold = on;apps_icon = MENU",
+         "graph_style = letters;graph_length = 40;ram_shows = total", "bar_colors = #ffffff #000000;workspace_marker = dots;graph_style = line",
+         "workspace_marker = line;cpu_shows = number;graph_style = dots", "part_icon = cpu none;part_color = clock #ff0000 #00ff00 #0000ff;part_icon = volume ABC;workspace_marker = frame"]
+
+
+def test_looks_of_the_bar(n):
+    """whatever it looks like, nothing is on top of anything else, on every side and in every style"""
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    n.app("a window with a long name")
+    has(n, "tray"), has(n, "network"), has(n, "media")
+    styles = ["pills", "island", "boxes", "solid", "slim"]
+    for i, look in enumerate(LOOKS):
+        for j, place in enumerate(["top", "bottom", "left", "right"]):
+            dressed(n, f"bar = {place};bar_style = {styles[(i + j) % 5]};{look}")
+            apart(n)
+            assert len(parts(n)) > 8, (look, place, parts(n))
+
+
+def test_short_bar(n):
+    dressed(n, "bar_style = solid;bar_length = 50")
+    wide = lambda: (min(r[0] for r in parts(n).values()), max(r[2] for r in parts(n).values()))
+    assert 480 <= wide()[0] and wide()[1] <= 1440, wide()
+    dressed(n, "bar_style = solid;bar_length = 50;bar_align = end")
+    assert 960 <= wide()[0] and wide()[1] <= 1920, wide()
+    # beside it, there is nothing to click on
+    n.msg("do", "workspace 3"), n.click(300, 10)
+    assert n.raw_line("workspace")[-1] == "3"
+
+
+def test_tips(n):
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    n.app("a window with a really long name")
+    has(n, "tray"), has(n, "volume")
+    tip = lambda: " ".join(n.raw["tip"][4:]) if n.state() is not None and "tip" in n.raw else ""
+    n.go(*n.bar("volume"))
+    assert tip() == "", "not at once"
+    n.until(lambda: tip() == "Sound 70%", "the tip")
+    # the next one doesn't wait, and it is on the screen
+    n.go(*n.bar("power"))
+    n.until(lambda: tip() == "Power", "the next tip", 0.4)
+    x, y, w, h = map(int, n.raw["tip"][:4])
+    assert x + w <= 1920 and y >= 36, (x, y, w, h)
+    n.go(*n.bar("workspace0"))
+    n.until(lambda: "a window with" in tip(), "the windows of a workspace")
+    # a click is enough, and so is going away
+    n.click(*n.bar("volume")), n.keys("esc")
+    n.until(lambda: tip() == "", "no tip")
+    n.go(*n.bar("power")), n.until(lambda: tip() == "Power", "the tip again"), n.go(900, 600)
+    n.until(lambda: tip() == "", "no tip")
+    n.msg("do", "set bar_tips off")
+    n.go(*n.bar("power")), time.sleep(.7)
+    assert tip() == ""
+
+
+def test_own_clicks(n):
+    """each button on each part can do something else"""
+    dressed(n, "part_click = clock right workspace 4;part_click = clock up workspace 2;part_click = power left set gaps 20;bar_wheel = windows;graph_length = 15")
+    here = lambda: n.raw_line("workspace")[-1]
+    n.click(*n.bar("clock"), RIGHT)
+    n.until(lambda: here() == "4", "workspace 4")
+    n.click(*n.bar("power"))
+    n.until(lambda: n.msg("get", "gaps").strip() == "20", "wider gaps")
+    n.state()
+    assert "menu" not in n.raw, "it doesn't do what it did before"
+    n.go(*n.bar("clock")), n.msg("axis", "-15")
+    n.until(lambda: here() == "2", "workspace 2")
+    # the wheel somewhere else goes through the windows
+    a, b = n.app("one"), n.app("two")
+    n.until(lambda: n.top == n.win("two").id, "the new window")
+    spot = lambda: n.go(*n.bar("settings"))
+    spot(), n.msg("axis", "15")
+    n.until(lambda: n.state() is not None and n.raw_line("focus")[-1] == str(n.win("one").id), "the other window")
+    # wrong ones are told, and change nothing
+    for bad in "part_click = clock nowhere quit", "part_click = clock left fly", "part_icon = nothing X", "part_color = cpu blue":
+        config(n).write_text(NEW + FULL + bad + "\n")
+        n.until(lambda: "Something in the settings is wrong" in n.msg("state"), bad)
+        config(n).write_text(NEW + FULL)
+        n.until(lambda: "Something in the settings is wrong" not in n.msg("state"), "it to be fine again")
+
+
+def test_menu_below_its_part(n):
+    """processor and memory have the same menu, but each opens it at its own place"""
+    # until all have come, they make room for each other
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    has(n, "tray"), has(n, "network"), has(n, "media"), has(n, "volume"), has(n, "bluetooth"), has(n, "ime")
+    middle = lambda part: sum(parts(n)[part][::2]) // 2
+    for part in "cpu", "ram", "disk":
+        n.click(middle(part), 20), n.still()
+        x = middle(part)
+        left, _, wide, _ = map(int, n.raw_line("menu")[-4:])
+        assert abs(left + wide / 2 - x) <= 2 or left + wide >= 1900, (part, x, left, wide)
+        n.keys("esc"), n.still()
+
+
+def test_right_click_on_the_bar(n):
+    spots = parts(n)
+    x = (spots["workspaces"][2] + spots["clock"][0]) // 2
+    n.click(x, 10, RIGHT)
+    n.until(lambda: n.state() is not None and "menu" in n.raw, "the settings")
+    assert any(t.endswith("Place top") for *_, t in n.menu()), n.menu()
+
+
+for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_looks_of_the_bar, test_tips, test_menu_below_its_part]:
     test.nest = dict(config=NEW + FULL, before=ALL)
 test_calendar_and_system.nest = dict(config=NEW)
 test_places_of_parts.nest = dict(config=NEW)
 test_own_part_wins.nest = dict(config=NEW + "bar_right = disk clock\nmodule = disk 60 echo mine\n")
 test_hiding.nest = dict(config=NEW + "bar_hide = on\n")
 test_windows_in_the_bar.nest = dict(config=NEW + FULL)
+test_short_bar.nest = test_own_clicks.nest = test_right_click_on_the_bar.nest = dict(config=NEW + FULL)

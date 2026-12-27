@@ -62,6 +62,18 @@ named!(Side { Right = "right", Left = "left" });
 named!(Bar { Top = "top", Bottom = "bottom", Left = "left", Right = "right", Off = "off" });
 named!(/// Pills is one for each part, island is one for all of them, boxes are [ brackets ].
     BarStyle { Pills = "pills", Island = "island", Boxes = "boxes", Solid = "solid", Slim = "slim" });
+named!(/// Where a bar goes that is shorter than the screen.
+    Align { Start = "start", Middle = "middle", End = "end" });
+named!(Shows { Both = "both", Icons = "icons", Text = "text" });
+named!(GraphStyle { Bars = "bars", Blocks = "blocks", Dots = "dots", Line = "line", Letters = "letters" });
+named!(CpuShows { Both = "both", Graph = "graph", Number = "number" });
+named!(RamShows { Used = "used", Total = "total", Percent = "percent", Free = "free" });
+named!(TitleShows { Title = "title", App = "app", Both = "both" });
+named!(/// What marks the current workspace.
+    Marker { Block = "block", Line = "line", Frame = "frame", Letter = "letter", Dots = "dots" });
+named!(/// What a workspace without windows shows.
+    Empty { Dot = "dot", Letter = "letter", Hidden = "hidden" });
+named!(BarWheel { Workspaces = "workspaces", Windows = "windows", Volume = "volume", Off = "off" });
 named!(/// How windows come and go.
     Effect { Runes = "runes", Unroll = "unroll", Glitch = "glitch", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
 named!(/// What shows where a window can be seen through.
@@ -123,8 +135,84 @@ impl Effect {
     pub const OR_SAME: &[&str] = &["same", "runes", "unroll", "glitch", "pop", "slide", "fade", "own", "off"];
 }
 
+/// More about the bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarLook {
+    /// percent of the screen
+    pub length: i32,
+    pub align: Align,
+    pub gap: i32,
+    pub radius: i32,
+    pub border: i32,
+    /// nothing is the frame's
+    pub border_colors: Blend,
+    /// nothing is the theme's, for these three
+    pub colors: Blend,
+    pub text: Blend,
+    pub icons: Blend,
+    pub shows: Shows,
+    pub bold: bool,
+    pub separator: String,
+    pub icon: i32,
+    pub tray: i32,
+    pub tips: bool,
+    pub wheel: BarWheel,
+    pub apps_icon: String,
+    pub graph: GraphStyle,
+    pub graph_length: i32,
+    pub cpu: CpuShows,
+    pub ram: RamShows,
+    pub title: TitleShows,
+    pub title_length: i32,
+    pub marker: Marker,
+    pub empty: Empty,
+    /// how wide a workspace is
+    pub slot: i32,
+    pub parts: Vec<PartLook>,
+}
+
+impl Default for BarLook {
+    fn default() -> Self {
+        Self {
+            length: 100, align: Align::Middle, gap: 6, radius: 8, border: 0, border_colors: Blend::default(), colors: Blend::default(), text: Blend::default(), icons: Blend::default(),
+            shows: Shows::Both, bold: false, separator: String::new(), icon: 18, tray: 18, tips: true, wheel: BarWheel::Workspaces, apps_icon: "❄".into(),
+            graph: GraphStyle::Bars, graph_length: 10, cpu: CpuShows::Both, ram: RamShows::Used, title: TitleShows::Title, title_length: 60,
+            marker: Marker::Block, empty: Empty::Dot, slot: 26, parts: Vec::new(),
+        }
+    }
+}
+
+/// What the user wants to be different about one part of the bar.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartLook {
+    pub name: String,
+    /// its icon, its text, what is behind it
+    pub colours: Vec<Rgb>,
+    /// empty for none at all
+    pub icon: Option<String>,
+    /// a button of the mouse, and what a key could do
+    pub clicks: Vec<(&'static str, String)>,
+}
+
+pub const PART_BUTTONS: [&str; 5] = ["left", "middle", "right", "up", "down"];
+
+impl Look {
+    pub fn part_name(&self, module: Module) -> &str {
+        match module {
+            Module::Own(i) => self.own.get(i).map_or("", |o| o.name.as_str()),
+            m => MODULES.iter().find(|(_, o)| *o == m).map_or("", |(n, _)| n),
+        }
+    }
+
+    /// What is different about a part, if anything is.
+    pub fn part_look(&self, module: Module) -> Option<&PartLook> {
+        let name = self.part_name(module);
+        self.bars.parts.iter().find(|p| p.name == name)
+    }
+}
+
 /// The parts the bar can show.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Module {
     Apps, Workspaces, Title, Clock, Cpu, Ram, Volume, Settings, Power,
     /// the open windows, to click on
@@ -226,6 +314,7 @@ pub struct Look {
     /// percent
     pub bar_opacity: i32,
     pub bar_workspaces: i32,
+    pub bars: BarLook,
     /// a letter for each of the ten
     pub workspace_letters: String,
     /// left, centre, right
@@ -645,6 +734,7 @@ impl Default for Look {
             bar_margin: 0,
             bar_opacity: 100,
             bar_workspaces: 5,
+            bars: BarLook::default(),
             workspace_letters: "1234567890".into(),
             modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![
                 M::Media, M::Cpu, M::Ram, M::Tray, M::Ime, M::Language, M::Volume, M::Mic, M::Network, M::Bluetooth, M::Brightness, M::Battery, M::Notifications,
@@ -940,6 +1030,13 @@ fields! {
     "runes_shuffle" => look.runes_shuffle, "runes_colors" => look.runes_colors,
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
     "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_width" => look.bar_width, "bar_hide" => look.bar_hide, "tray_theme" => look.tray_theme, "sunday" => sunday, "clock_side" => look.clock_side, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
+    "bar_length" => look.bars.length, "bar_align" => look.bars.align, "bar_gap" => look.bars.gap, "bar_radius" => look.bars.radius,
+    "bar_border" => look.bars.border, "bar_border_colors" => look.bars.border_colors, "bar_colors" => look.bars.colors, "bar_text_colors" => look.bars.text, "bar_icon_colors" => look.bars.icons,
+    "bar_shows" => look.bars.shows, "bar_bold" => look.bars.bold, "bar_separator" => look.bars.separator, "bar_icon_size" => look.bars.icon, "tray_size" => look.bars.tray,
+    "bar_tips" => look.bars.tips, "bar_wheel" => look.bars.wheel, "apps_icon" => look.bars.apps_icon,
+    "graph_style" => look.bars.graph, "graph_length" => look.bars.graph_length, "cpu_shows" => look.bars.cpu, "ram_shows" => look.bars.ram,
+    "title_shows" => look.bars.title, "title_length" => look.bars.title_length,
+    "workspace_marker" => look.bars.marker, "workspace_empty" => look.bars.empty, "workspace_size" => look.bars.slot,
     "workspace_letters" => look.workspace_letters,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
@@ -1028,6 +1125,8 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
         "workspace_letters" if value.chars().count() != 10 || value.chars().any(|c| !(1..=2).contains(&char_cols(c))) => {
             Some("needs ten letters, one for each workspace")
         }
+        "apps_icon" if !(1..=12).contains(&text_cols(value)) => Some("needs one to twelve letters"),
+        "bar_separator" if text_cols(value) > 8 => Some("has room for eight letters"),
         "snow_letters" if words.is_empty() => Some("needs a letter or more"),
         "widget_countdown_to" if crate::stats::until(value).is_none() => Some("is a day such as 2027-01-01 or 12-24, and a time such as 18:00 if you want"),
         "widget_clock_letter" if !narrow || value.chars().count() != 1 => Some("needs one narrow letter"),
@@ -1279,6 +1378,26 @@ impl Config {
                     .ok_or(format!("widget_click needs the name of a widget of yours and a command, got {value:?}"))?;
                 own.click = command.trim().into();
             }
+            "part_color" => {
+                let (name, rest) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                let colours: Option<Vec<Rgb>> = rest.split_whitespace().map(theme::parse).collect();
+                let colours = colours.filter(|c| (1..=3).contains(&c.len()))
+                    .ok_or(format!("part_color needs the name of a part and one to three colors: its icon, its text, and what is behind it; got {value:?}"))?;
+                self.part_look(name)?.colours = colours;
+            }
+            "part_icon" => {
+                let (name, icon) = value.split_once(char::is_whitespace).map(|(n, i)| (n, i.trim())).filter(|(_, i)| (1..=12).contains(&text_cols(i)))
+                    .ok_or(format!("part_icon needs the name of a part and one to twelve letters, or none; got {value:?}"))?;
+                self.part_look(name)?.icon = Some(if icon == "none" { String::new() } else { icon.into() });
+            }
+            "part_click" => {
+                let mut words = value.splitn(3, char::is_whitespace);
+                let (name, button, what) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or("").trim());
+                let button = PART_BUTTONS.iter().find(|b| **b == button).filter(|_| !what.is_empty())
+                    .ok_or(format!("part_click needs the name of a part, one of {}, and what a key can do; got {value:?}", PART_BUTTONS.join(", ")))?;
+                crate::keys::action(what)?;
+                self.part_look(name)?.clicks.push((button, what.into()));
+            }
             _ => {
                 let (name, command) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
                 let own = self.look.own.iter_mut().find(|o| o.name == name)
@@ -1288,6 +1407,19 @@ impl Config {
         }
         self.lines.push((key, line.into(), own));
         Ok(())
+    }
+
+    /// What is different about one part of the bar.
+    fn part_look(&mut self, name: &str) -> Result<&mut PartLook, String> {
+        let bars = &mut self.look.bars;
+        if !MODULES.iter().any(|(n, _)| *n == name) && !self.look.own.iter().any(|o| o.name == name) {
+            return Err(format!("the bar has no part called {name:?}"));
+        }
+        let at = bars.parts.iter().position(|p| p.name == name).unwrap_or_else(|| {
+            bars.parts.push(PartLook { name: name.into(), ..Default::default() });
+            bars.parts.len() - 1
+        });
+        Ok(&mut bars.parts[at])
     }
 
     /// The look with a few things changed, for the windows of a rule.
@@ -1328,11 +1460,7 @@ impl Config {
             return self.look.theme_name.clone();
         }
         if let Some(side) = SIDES.iter().position(|s| *s == key) {
-            let name = |m: &Module| match m {
-                Module::Own(i) => self.look.own[*i].name.as_str(),
-                m => MODULES.iter().find(|(_, o)| o == m).map_or("", |(n, _)| n),
-            };
-            return self.look.modules[side].iter().map(name).collect::<Vec<_>>().join(" ");
+            return self.look.modules[side].iter().map(|m| self.look.part_name(*m)).collect::<Vec<_>>().join(" ");
         }
         if let Some(part) = part_of(key) {
             return PLACES[self.look.modules.iter().position(|side| side.contains(&part)).unwrap_or(3)].into();
@@ -1393,6 +1521,9 @@ impl Config {
             "on" => then.on.clear(),
             "module" => then.look.own.clear(),
             "widget" => then.widgets.own.clear(),
+            "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
+            "part_icon" => then.look.bars.parts.iter_mut().for_each(|p| p.icon = None),
+            "part_click" => then.look.bars.parts.iter_mut().for_each(|p| p.clicks.clear()),
             _ => {}
         }
         lines.iter().try_for_each(|line| then.add_line(key, line, true))
@@ -1530,7 +1661,7 @@ fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "rule" | "module" | "module_click" | "widget" | "widget_click" | "on" => Vec::new(),
+        "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "widget" | "widget_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

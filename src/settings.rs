@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
+    config::{Align, Bar, BarStyle, BarWheel, CpuShows, Empty, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
     ways::{Pattern, Travel, Way},
 };
 
@@ -462,15 +462,45 @@ pub const PAGES: &[Page] = &[
             s("bar_margin", "Distance from the edge", n(0.0, 100.0, 2.0, "px"), "Lifts the bar off the edges of the screen").when("bar!=off"),
             s("bar_hide", "Hide it", ON, "It comes when the pointer is at that edge of the screen").when("bar!=off"),
             s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "0% leaves only the text").when("bar!=off"),
+            s("bar_length", "Length", n(20.0, 100.0, 5.0, "%"), "Of the side of the screen it is on").when("bar!=off"),
+            s("bar_align", "Position", Names(Align::NAMES), "Start is the left, or the top on a side").when("bar!=off&bar_length!=100||bar!=off&bar_style=island"),
+        ]),
+        g("Look of the bar", &[
+            s("bar_shows", "Icons or text", Names(Shows::NAMES), "Only icons take less room, the rest is in their tips").when("bar!=off"),
+            s("bar_tips", "Tips", ON, "Says what a part is when the pointer rests on it").when("bar!=off"),
+            s("bar_icon_size", "Size of icons", n(10.0, 40.0, 1.0, "px"), "18 fits the usual bar").when("bar!=off"),
+            s("bar_gap", "Space between parts", n(0.0, 40.0, 1.0, "px"), "0 puts them side by side").when("bar!=off&bar_style=pills|boxes|solid"),
+            s("bar_radius", "Round corners", n(0.0, 40.0, 1.0, "px|square"), "Of the pills, and of what the pointer is on").when("bar!=off&bar_style=pills|solid|island"),
+            s("bar_border", "Border", n(0.0, 6.0, 1.0, "px|none"), "A line around the pills or the whole bar").when("bar!=off&bar_style=pills|island|solid"),
+            s("bar_border_colors", "Colors of the border", Text, "Two or more run from one end of the bar to the other").empty("the accent colors").when("bar!=off&bar_border!=0"),
+            s("bar_colors", "Color of the bar", Text, "Two or more run from one end of the bar to the other").empty("the color of the theme").when("bar!=off"),
+            s("bar_text_colors", "Color of the text", Text, "Pick one that can be read on the bar").empty("the color of the theme").when("bar!=off"),
+            s("bar_icon_colors", "Color of the icons", Text, "Two or more run from one end of the bar to the other").empty("the accent color").when("bar!=off"),
+            s("bar_bold", "Bold text", ON, "Easier to read from far away").when("bar!=off"),
+            s("bar_separator", "Between the parts", Ideas(&["", "|", "·", "᛫", "/", "»", "::", "✦"]), "A letter or a few").empty("nothing").when("bar!=off"),
+            s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "What it changes on the bar; sound and light have their own").when("bar!=off"),
+        ]),
+        g("What the parts show", &[
+            s("apps_icon", "Icon of the app menu", Ideas(&["❄", "ᛟ", "ᚱ", "ᛉ", "λ", "◆", "≡", "MENU", "RUNEWM"]), "One letter, or a word").when("bar!=off&part_apps!=off"),
+            s("cpu_shows", "Processor", Names(CpuShows::NAMES), "The graph, the number, or both").when("bar!=off&part_cpu!=off"),
+            s("graph_style", "Style of the graph", Names(GraphStyle::NAMES), "Letters get thicker when there is more to do").when("bar!=off&part_cpu!=off&cpu_shows!=number"),
+            s("graph_length", "Length of the graph", n(5.0, 60.0, 5.0, ""), "Each step is two seconds").when("bar=top|bottom&part_cpu!=off&cpu_shows!=number"),
+            s("ram_shows", "Memory", Names(RamShows::NAMES), "In use, in use of all, in percent, or what is left").when("bar!=off&part_ram!=off"),
+            s("title_shows", "Title", Names(TitleShows::NAMES), "The title of the window, the name of the app, or both").when("bar=top|bottom&part_title!=off"),
+            s("title_length", "Longest title", n(10.0, 200.0, 5.0, ""), "In letters; a longer one is cut").when("bar=top|bottom&part_title!=off"),
         ]),
         g("Workspaces and clock", &[
-            s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off"),
+            s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off&workspace_empty!=hidden"),
+            s("workspace_marker", "Mark of the current one", Names(Marker::NAMES), "It slides over when you go to another one").when("bar!=off"),
+            s("workspace_empty", "Workspaces without windows", Names(Empty::NAMES), "A dot, their letter, or not there at all").when("bar!=off&workspace_marker!=dots||bar!=off&workspace_empty=hidden"),
+            s("workspace_size", "Room for each workspace", n(16.0, 80.0, 2.0, "px"), "More is easier to click on").when("bar!=off"),
             s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●"]), "One letter for each of the ten").when("bar!=off"),
             s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%H:%M:%S", "%I:%M %p", "%A, %d %B  %H:%M", "%d/%m/%Y  %H:%M", "%Y-%m-%d  %H:%M", "ᛏ %H:%M"]),
                 "How the bar shows the date and the time").when("bar=top|bottom").note("the same letters as `date` uses"),
             s("clock_side", "Clock on a side", Ideas(&["%H:%M %a %d", "%H %M", "%H:%M", "%I:%M %p", "%H %M %d.%m"]), "Each word is a line of its own").when("bar=left|right"),
             s("sunday", "Weeks begin on Sunday", ON, "In the calendar of the clock"),
             s("tray_theme", "Tray icons in one color", ON, "They get the color of the text").when("bar!=off"),
+            s("tray_size", "Size of tray icons", n(10.0, 40.0, 1.0, "px"), "The icons of the apps in the background").when("bar!=off&part_tray!=off"),
         ]),
         g("Parts", &[
             part("part_apps", "App menu", "Opens the list of all apps"),
@@ -504,6 +534,12 @@ pub const PAGES: &[Page] = &[
                 # bluetooth, brightness, battery, notifications, window_mode, settings, power, sharing, mode, line, and your own from below"),
             s("bar_center", "Middle", Text, "These stay in the middle of the screen").expert(),
             s("bar_right", "Right side", Text, "These end at the right edge").expert(),
+        ]),
+        g("Single parts", &[
+            s("part_icon", "Other icons", Lines, "The name of a part, and one or more letters").expert().note("part_icon = volume ᛒ, or none to have no icon"),
+            s("part_color", "Other colors", Lines, "The name of a part, then its icon, its text, what is behind").expert().note("part_color = cpu #ff8899 #ffffff #402030"),
+            s("part_click", "Other clicks", Lines, "A part, left, middle, right, up or down, and what a key can do").expert()
+                .note("up and down are the wheel. part_click = clock right run kitty -e calcurse"),
         ]),
         g("Your own parts", &[
             s("module", "Your own parts", Lines, "A name, a number of seconds, and a command whose output is shown").expert()
