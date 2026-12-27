@@ -1,26 +1,38 @@
+<p align="center"><img src="data/logo.png" width="320" alt="A gold rock made of letters, with the red rune Tiwaz carved into it"></p>
+
 # RuneWM
 
 A window manager with letters in its blood. The wallpaper is made of text, windows are written into place rune by rune
 and crumble back into runes when you close them. Yes, it snows. The snow is text too.
 The apps inside are normal apps. Browser, games, videos, the mouse, everything works as usual.
 
-It's written in Rust, for Wayland. X11 apps run through Xwayland.
+It's written in Rust, for Wayland. X11 apps run through Xwayland. It isn't a fork of anything: the windows, the bar, the
+menus and the settings are its own, on top of the [Smithay](https://github.com/Smithay/smithay) library.
 
-## Try it in a window
+The rune on the rock is Tiwaz, the one of Týr. He stands for courage. You need some to run a window manager this young.
+
+## Get it
+
+On Arch and its friends:
 
 ```sh
-cargo build --release
-target/release/runewm
+sudo pacman -S --needed rust clang pkgconf make mesa libinput seatd libxkbcommon pipewire xorg-xwayland \
+    ttf-jetbrains-mono-nerd noto-fonts-cjk xdg-desktop-portal-gtk
+git clone https://github.com/xuefeng1331/RuneWM && cd RuneWM
+make
+sudo make install
 ```
 
-Super belongs to the desktop around it, so use Alt for the shortcuts in here.
+Log out and pick **RuneWM** on the login screen. `sudo make uninstall` takes every file away again.
 
-## Run it for real
+### Or just look at it first
 
-1. Press Ctrl+Alt+F3 and log in.
-2. Run `~/YukiApp/runewm/target/release/runewm`
+`target/release/runewm` in a terminal opens it in a window. Super belongs to the desktop around it, so use Alt for the
+shortcuts in there.
 
-Ctrl+Alt+Backspace leaves. Ctrl+Alt+F1 goes back to the other desktop without closing this one.
+For the real thing without installing, press Ctrl+Alt+F3, log in and run the same command. Your other desktop stays
+where it is, and Ctrl+Alt+F1 takes you back to it.
+
 If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log from the time before is `log.old`.
 
 ## Keys
@@ -151,3 +163,7 @@ tests/vm/run.py     # a virtual PC with its own monitor, needs QEMU
 ```
 
 `vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `runewm:`.
+
+## License
+
+MIT. Smithay has its own, in `vendor/smithay/LICENSE.txt`, which is MIT too.
