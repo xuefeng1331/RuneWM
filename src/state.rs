@@ -90,7 +90,7 @@ pub struct Protocols {
     pub syncobj: Option<DrmSyncobjState>,
     pub lock: SessionLockManagerState,
     pub xwayland_shell: XWaylandShellState,
-    pub idle: IdleNotifierState<Glyph>,
+    pub idle: IdleNotifierState<Rune>,
     /// kept alive, never read
     _rest: (
         OutputManagerState, ViewporterState, XdgDecorationState, PresentationState, FractionalScaleManagerState,
@@ -98,8 +98,8 @@ pub struct Protocols {
     ),
 }
 
-pub struct Glyph {
-    pub handle: LoopHandle<'static, Glyph>,
+pub struct Rune {
+    pub handle: LoopHandle<'static, Rune>,
     pub running: bool,
     pub dh: DisplayHandle,
     pub socket: String,
@@ -112,10 +112,10 @@ pub struct Glyph {
     pub output: Option<Output>,
 
     pub proto: Protocols,
-    pub seat_state: SeatState<Glyph>,
-    pub seat: Seat<Glyph>,
-    pub pointer: PointerHandle<Glyph>,
-    pub keyboard: KeyboardHandle<Glyph>,
+    pub seat_state: SeatState<Rune>,
+    pub seat: Seat<Rune>,
+    pub pointer: PointerHandle<Rune>,
+    pub keyboard: KeyboardHandle<Rune>,
     pub popups: PopupManager,
 
     pub space: Space<Window>,
@@ -165,10 +165,10 @@ pub fn raise_file_limit() {
     }
 }
 
-impl Glyph {
+impl Rune {
     pub fn new(
-        handle: LoopHandle<'static, Glyph>,
-        display: Display<Glyph>,
+        handle: LoopHandle<'static, Rune>,
+        display: Display<Rune>,
         backend: Backend,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dh = display.handle();
@@ -180,7 +180,7 @@ impl Glyph {
 
         let listener = ListeningSocketSource::new_auto()?;
         let socket = listener.socket_name().to_string_lossy().into_owned();
-        handle.insert_source(listener, |stream, _, state: &mut Glyph| {
+        handle.insert_source(listener, |stream, _, state: &mut Rune| {
             if let Err(err) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
                 warn!("could not add a client: {err}");
             }
@@ -302,7 +302,7 @@ impl Glyph {
         cmd.args(["-c", command])
             .env("WAYLAND_DISPLAY", &self.socket)
             .env("XDG_SESSION_TYPE", "wayland")
-            .env("XDG_CURRENT_DESKTOP", "glyphwm")
+            .env("XDG_CURRENT_DESKTOP", "RuneWM")
             .env("XCURSOR_THEME", &self.config.cursor)
             .env("XCURSOR_SIZE", self.config.cursor_size.to_string())
             .envs(self.config.env.iter().map(|(k, v)| (k, v)))

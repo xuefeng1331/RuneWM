@@ -17,7 +17,7 @@ use smithay::{
     wayland::shm::with_buffer_contents_mut,
 };
 
-use crate::state::Glyph;
+use crate::state::Rune;
 
 pub struct Frame {
     /// none when there was nothing to take a picture of
@@ -33,10 +33,10 @@ pub struct Waiting {
 }
 
 pub fn offer(dh: &DisplayHandle) {
-    dh.create_global::<Glyph, ZwlrScreencopyManagerV1, _>(3, ());
+    dh.create_global::<Rune, ZwlrScreencopyManagerV1, _>(3, ());
 }
 
-impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Glyph {
+impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Rune {
     fn bind(
         _: &mut Self, _: &DisplayHandle, _: &Client, manager: New<ZwlrScreencopyManagerV1>, _: &(),
         init: &mut DataInit<'_, Self>,
@@ -45,7 +45,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Glyph {
     }
 }
 
-impl Dispatch<ZwlrScreencopyManagerV1, ()> for Glyph {
+impl Dispatch<ZwlrScreencopyManagerV1, ()> for Rune {
     fn request(
         state: &mut Self, _: &Client, _: &ZwlrScreencopyManagerV1, request: manager::Request, _: &(), _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
@@ -73,7 +73,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Glyph {
     }
 }
 
-impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Glyph {
+impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Rune {
     fn request(
         state: &mut Self, _: &Client, frame: &ZwlrScreencopyFrameV1, request: frame::Request, data: &Frame,
         _: &DisplayHandle, _: &mut DataInit<'_, Self>,
@@ -99,7 +99,7 @@ impl Dispatch<ZwlrScreencopyFrameV1, Frame> for Glyph {
     }
 }
 
-impl Glyph {
+impl Rune {
     /// Hands out the pictures that were waiting for a change.
     pub fn finish_copies(&mut self) {
         for Waiting { frame, buffer } in std::mem::take(&mut self.copies) {

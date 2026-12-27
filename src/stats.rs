@@ -9,7 +9,7 @@ use std::{
 
 use smithay::reexports::calloop::{LoopHandle, channel};
 
-use crate::state::Glyph;
+use crate::state::Rune;
 
 const HISTORY: usize = 8;
 
@@ -25,7 +25,7 @@ pub struct Stats {
 /// Asks for fresh numbers now instead of at the next tick.
 pub type Poke = mpsc::Sender<()>;
 
-pub fn start(handle: &LoopHandle<'static, Glyph>) -> Poke {
+pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
     let (out, incoming) = channel::channel();
     let (poke, poked) = mpsc::channel();
     let added = handle.insert_source(incoming, |event, _, state| {

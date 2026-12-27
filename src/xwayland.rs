@@ -36,7 +36,7 @@ use crate::{
     handlers::KeyFocus,
     input::Edges,
     shell::{Waiting, cells},
-    state::Glyph,
+    state::Rune,
 };
 
 #[derive(Default)]
@@ -47,7 +47,7 @@ pub struct X11 {
     pub loose: Vec<X11Surface>,
 }
 
-impl Glyph {
+impl Rune {
     pub fn start_xwayland(&mut self) {
         let env = std::iter::empty::<(String, String)>();
         let (server, client) = match XWayland::spawn(&self.dh, None, env, true, Stdio::null(), Stdio::null(), |_| {}) {
@@ -104,7 +104,7 @@ impl Glyph {
     }
 }
 
-impl XWaylandShellHandler for Glyph {
+impl XWaylandShellHandler for Rune {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.proto.xwayland_shell
     }
@@ -114,16 +114,16 @@ impl XWaylandShellHandler for Glyph {
         self.queue_redraw();
     }
 }
-delegate_xwayland_shell!(Glyph);
+delegate_xwayland_shell!(Rune);
 
-impl XWaylandKeyboardGrabHandler for Glyph {
+impl XWaylandKeyboardGrabHandler for Rune {
     fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<KeyFocus> {
         self.wm.window_of(surface).map(|w| KeyFocus::Window(w.clone()))
     }
 }
-delegate_xwayland_keyboard_grab!(Glyph);
+delegate_xwayland_keyboard_grab!(Rune);
 
-impl XwmHandler for Glyph {
+impl XwmHandler for Rune {
     fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
         self.x11.wm.as_mut().expect("X11 events only come while it runs")
     }
@@ -317,7 +317,7 @@ impl XwmHandler for Glyph {
         for id in gone {
             self.unmap(id);
         }
-        let again = |_, _: &mut (), state: &mut Glyph| {
+        let again = |_, _: &mut (), state: &mut Rune| {
             state.start_xwayland();
             TimeoutAction::Drop
         };

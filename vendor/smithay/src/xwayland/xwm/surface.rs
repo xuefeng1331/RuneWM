@@ -609,7 +609,7 @@ impl X11Surface {
         Ok(())
     }
 
-    /// glyphwm: writes _NET_ACTIVE_WINDOW.
+    /// runewm: writes _NET_ACTIVE_WINDOW.
     fn announce_active(&self, conn: &RustConnection, window: X11Window) {
         let root = conn.setup().roots[0].root;
         let property = self.atoms._NET_ACTIVE_WINDOW;
@@ -1019,7 +1019,7 @@ impl<D: SeatHandler + 'static> KeyboardTarget<D> for X11Surface {
         };
 
         if let Some(conn) = self.conn.upgrade() {
-            // glyphwm: before the focus itself, Wine compares the two
+            // runewm: before the focus itself, Wine compares the two
             self.announce_active(&conn, self.window);
             if set_input_focus {
                 if let Err(err) = conn.set_input_focus(InputFocus::NONE, self.window, x11rb::CURRENT_TIME) {

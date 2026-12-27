@@ -41,7 +41,7 @@ use tracing::warn;
 use crate::{
     backend::Backend,
     input::Hit,
-    state::Glyph,
+    state::Rune,
     text::{CH, CW, Panel, color},
     ui::{self, frame_places},
 };
@@ -82,7 +82,7 @@ fn text(renderer: &mut GlesRenderer, panel: &Panel, (x, y): (i32, i32), out: &mu
     }
 }
 
-impl Glyph {
+impl Rune {
     pub fn queue_redraw(&mut self) {
         match &mut self.redraw {
             Redraw::Idle => {

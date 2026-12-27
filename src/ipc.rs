@@ -1,4 +1,4 @@
-//! `glyphwm msg`: ask the running WM something, or drive it from a test.
+//! `runewm msg`: ask the running WM something, or drive it from a test.
 
 use std::{
     error::Error,
@@ -18,10 +18,10 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::state::Glyph;
+use crate::state::Rune;
 
 fn path(display: &str) -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("glyphwm-{display}.sock")))
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("runewm-{display}.sock")))
 }
 
 /// Takes the socket away again when the WM ends.
@@ -33,7 +33,7 @@ impl Drop for Socket {
     }
 }
 
-pub fn listen(handle: &LoopHandle<'static, Glyph>, display: &str) -> Result<Socket, Box<dyn Error>> {
+pub fn listen(handle: &LoopHandle<'static, Rune>, display: &str) -> Result<Socket, Box<dyn Error>> {
     let path = path(display).ok_or("XDG_RUNTIME_DIR is not set")?;
     // the Wayland socket's name is ours alone, so anything here is left over from a crash
     let _ = std::fs::remove_file(&path);
@@ -51,7 +51,7 @@ pub fn listen(handle: &LoopHandle<'static, Glyph>, display: &str) -> Result<Sock
 }
 
 /// Reads one line, answers it and hangs up.
-fn serve(handle: &LoopHandle<'static, Glyph>, stream: UnixStream) -> Result<(), Box<dyn Error>> {
+fn serve(handle: &LoopHandle<'static, Rune>, stream: UnixStream) -> Result<(), Box<dyn Error>> {
     stream.set_nonblocking(true)?;
     let mut line = Vec::new();
     handle.insert_source(Generic::new(stream, Interest::READ, Mode::Level), move |_, stream, state| {
@@ -87,7 +87,7 @@ fn serve(handle: &LoopHandle<'static, Glyph>, stream: UnixStream) -> Result<(), 
 pub fn send(words: &[String]) -> Result<(), Box<dyn Error>> {
     let display = std::env::var("WAYLAND_DISPLAY").map_err(|_| "WAYLAND_DISPLAY is not set")?;
     let path = path(&display).ok_or("XDG_RUNTIME_DIR is not set")?;
-    let mut stream = UnixStream::connect(path).map_err(|_| format!("glyphwm is not running on {display}"))?;
+    let mut stream = UnixStream::connect(path).map_err(|_| format!("RuneWM is not running on {display}"))?;
     writeln!(stream, "{}", words.join(" "))?;
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
@@ -100,7 +100,7 @@ pub fn send(words: &[String]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-impl Glyph {
+impl Rune {
     fn answer(&mut self, line: &str) -> Result<String, String> {
         let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
         let rest = rest.trim();

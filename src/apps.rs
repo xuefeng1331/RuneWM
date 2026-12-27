@@ -57,7 +57,7 @@ fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<Ap
     let fields: Vec<(&str, &str)> = entry.filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).collect();
     let get = |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
     let on = |key| get(key) == Some("true");
-    let listed = |key| get(key).map(|v| v.split(';').any(|d| d == "glyphwm"));
+    let listed = |key| get(key).map(|v| v.split(';').any(|d| d == "RuneWM"));
     if get("Type") != Some("Application") || on("NoDisplay") || on("Hidden")
         || listed("OnlyShowIn") == Some(false) || listed("NotShowIn") == Some(true)
         || get("TryExec").is_some_and(|p| !exists(p))
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!((app.name.as_str(), app.command.as_str()), ("Files", "dolphin  --a \"b c\" 100%"));
         let app = p("[Desktop Entry]\nType=Application\nName=Top\nExec=btop\nTerminal=true\nPath=/a b").unwrap();
         assert_eq!(app.command, "cd '/a b' && kitty -e btop");
-        for hide in ["NoDisplay=true", "Hidden=true", "OnlyShowIn=GNOME;KDE;", "NotShowIn=glyphwm;", "TryExec=missing"] {
+        for hide in ["NoDisplay=true", "Hidden=true", "OnlyShowIn=GNOME;KDE;", "NotShowIn=RuneWM;", "TryExec=missing"] {
             assert_eq!(p(&format!("[Desktop Entry]\nType=Application\nName=A\nExec=a\n{hide}")), None, "{hide}");
         }
         assert_eq!(p("[Desktop Entry]\nType=Link\nName=A\nURL=x"), None);

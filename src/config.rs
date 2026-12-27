@@ -1,4 +1,4 @@
-//! `~/.config/glyphwm/config`: `key = value` lines, `#` starts a comment. Anything missing keeps its default.
+//! `~/.config/runewm/config`: `key = value` lines, `#` starts a comment. Anything missing keeps its default.
 
 use std::path::PathBuf;
 
@@ -40,7 +40,7 @@ impl Config {
         let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-        match std::fs::read_to_string(dir.join("glyphwm/config")) {
+        match std::fs::read_to_string(dir.join("runewm/config")) {
             Ok(text) => Self::parse(&text),
             Err(_) => Self::default(),
         }

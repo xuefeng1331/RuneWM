@@ -41,7 +41,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     backend::{Backend, drm::Drm, headless::Headless, winit::Winit},
-    state::Glyph,
+    state::Rune,
 };
 
 fn main() -> ExitCode {
@@ -51,12 +51,12 @@ fn main() -> ExitCode {
         [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window),
         [] => run(Place::Screen),
         ["--headless"] => run(Place::Nowhere),
-        _ => Err("usage: glyphwm [--headless | msg <command>]".into()),
+        _ => Err("usage: runewm [--headless | msg <command>]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("glyphwm: {err}");
+            eprintln!("runewm: {err}");
             ExitCode::FAILURE
         }
     }
@@ -77,16 +77,16 @@ enum Place {
 fn log_file() -> Result<File, Box<dyn Error>> {
     let dir = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-    }).join("glyphwm");
+    }).join("runewm");
     let log = dir.join("log");
     std::fs::create_dir_all(&dir)?;
     let _ = std::fs::rename(&log, dir.join("log.old"));
-    eprintln!("glyphwm: writing to {}", log.display());
+    eprintln!("runewm: writing to {}", log.display());
     Ok(File::create(log)?)
 }
 
 /// Lets programs that systemd or D-Bus start find this desktop.
-fn announce(state: &Glyph, on: bool) {
+fn announce(state: &Rune, on: bool) {
     let vars = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE";
     if !on {
         return state.spawn(&format!("systemctl --user unset-environment {vars}"));
@@ -114,7 +114,7 @@ extern "C" fn stop(_: libc::c_int) {
 }
 
 /// Leaves properly when asked to stop. A handler, because blocked signals would be passed on to every app.
-fn stop_on_signals(handle: &LoopHandle<'static, Glyph>) -> Result<(), Box<dyn Error>> {
+fn stop_on_signals(handle: &LoopHandle<'static, Rune>) -> Result<(), Box<dyn Error>> {
     let (ours, theirs) = UnixStream::pair()?;
     theirs.set_nonblocking(true)?;
     STOP.store(theirs.into_raw_fd(), Ordering::Relaxed);
@@ -130,7 +130,7 @@ fn stop_on_signals(handle: &LoopHandle<'static, Glyph>) -> Result<(), Box<dyn Er
 }
 
 fn run(place: Place) -> Result<(), Box<dyn Error>> {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,glyphwm=info"));
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,runewm=info"));
     let log = tracing_subscriber::fmt().with_env_filter(filter);
     if place == Place::Screen {
         log.with_ansi(false).with_writer(Mutex::new(log_file()?)).init();
@@ -141,7 +141,7 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
     state::raise_file_limit();
     // asked before our own socket exists: it may get the name the last desktop left behind
     let announced = place == Place::Screen && !other_desktop();
-    let mut events: EventLoop<'static, Glyph> = EventLoop::try_new()?;
+    let mut events: EventLoop<'static, Rune> = EventLoop::try_new()?;
     let handle = events.handle();
     let (backend, screen) = match place {
         Place::Screen => (Backend::Drm(Box::new(Drm::new(&handle)?)), None),
@@ -154,7 +154,7 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
             (Backend::Headless(Box::new(Headless::new(size)?)), Some(("headless", size, 100_000)))
         }
     };
-    let mut state = Glyph::new(handle.clone(), Display::new()?, backend)?;
+    let mut state = Rune::new(handle.clone(), Display::new()?, backend)?;
     match screen {
         Some((name, size, refresh)) => state.set_screen(name, size, refresh, (0, 0)),
         None => state.find_monitor(),

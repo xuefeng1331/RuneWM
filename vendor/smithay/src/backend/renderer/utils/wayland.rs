@@ -502,7 +502,7 @@ where
 
         let last_commit = data.renderer_seen.get(&context_id);
         let mut buffer_damage = data.damage_since(last_commit.copied());
-        // glyphwm: the damage of older, bigger buffers doesn't fit into this one
+        // runewm: the damage of older, bigger buffers doesn't fit into this one
         if let Some(size) = data.buffer_dimensions {
             let whole = Rectangle::from_size(size);
             buffer_damage = buffer_damage.iter().filter_map(|d| d.intersection(whole)).collect();

@@ -1,15 +1,15 @@
 """A virtual PC with its own monitor, keyboard and mouse, to test what a hidden session can't: the real screen.
-Needs QEMU: installed (qemu-system-x86, qemu-hw-display-virtio-vga), or its packages unpacked in $GLYPHWM_QEMU."""
+Needs QEMU: installed (qemu-system-x86, qemu-hw-display-virtio-vga), or its packages unpacked in $RUNEWM_QEMU."""
 import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-Q = Path(os.environ.get("GLYPHWM_QEMU", "/")) / "usr"
-BIN = os.environ.get("GLYPHWM", str(HERE.parents[1] / "target/debug/glyphwm"))
+Q = Path(os.environ.get("RUNEWM_QEMU", "/")) / "usr"
+BIN = os.environ.get("RUNEWM", str(HERE.parents[1] / "target/debug/runewm"))
 
 class VM:
     def __init__(self, gpu="virtio-vga,xres=1280,yres=800"):
-        self.d = Path(tempfile.mkdtemp(prefix="glyphwm-vm-"))
+        self.d = Path(tempfile.mkdtemp(prefix="runewm-vm-"))
         subprocess.run(["bash", HERE / "mkinit.sh", self.d / "init", self.d / "init.img"], check=True)
         env = dict(os.environ, LD_LIBRARY_PATH=str(Q / "lib"), QEMU_MODULE_DIR=str(Q / "lib/qemu"))
         self.p = subprocess.Popen([Q / "bin/qemu-system-x86_64", "-L", Q / "share/qemu", "-L", Q / "share/seabios", "-L", Q / "share/qemu-firmware",
@@ -56,7 +56,7 @@ class VM:
     def button(self, down, b="left"): self.qmp("input-send-event", events=[dict(type="btn", data=dict(down=down, button=b))]); time.sleep(.03)
     def start(self, env=""):
         self.run(f"openvt -f -c 3 -s -- env RUST_BACKTRACE=1 {env} {BIN}")
-    def log(self): return self.run("cat /run/state/glyphwm/log")
+    def log(self): return self.run("cat /run/state/runewm/log")
     def msg(self, *a): return self.run("env WAYLAND_DISPLAY=$(ls /run/user/0 | grep -m1 -x 'wayland-[0-9]') " + BIN + " msg " + " ".join(map(str, a)))
     def __enter__(self): return self
     def __exit__(self, *_):

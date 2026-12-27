@@ -32,7 +32,7 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::{render::Elem, state::Glyph};
+use crate::{render::Elem, state::Rune};
 
 pub enum Backend {
     /// taken out of the state while it draws
@@ -110,7 +110,7 @@ impl Backend {
     }
 }
 
-impl Glyph {
+impl Rune {
     /// Adds the monitor, or gives it a new size.
     pub fn set_screen(&mut self, name: &str, size: Size<i32, Physical>, refresh: i32, millimetres: (i32, i32)) {
         let mode = Mode { size, refresh };
@@ -119,10 +119,10 @@ impl Glyph {
         }
         let output = self.output.get_or_insert_with(|| {
             let physical = PhysicalProperties {
-                size: millimetres.into(), subpixel: Subpixel::Unknown, make: "glyphwm".into(), model: name.into(),
+                size: millimetres.into(), subpixel: Subpixel::Unknown, make: "RuneWM".into(), model: name.into(),
             };
             let output = Output::new(name.into(), physical);
-            output.create_global::<Glyph>(&self.dh);
+            output.create_global::<Rune>(&self.dh);
             output
         });
         output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
@@ -171,13 +171,13 @@ impl Glyph {
             _ => None,
         };
         if let Some(card) = self.backend.card().filter(supports_syncobj_eventfd) {
-            self.proto.syncobj = Some(DrmSyncobjState::new::<Glyph>(&dh, card));
+            self.proto.syncobj = Some(DrmSyncobjState::new::<Rune>(&dh, card));
         }
         self.proto.dmabuf_global = Some(match feedback {
-            Some(feedback) => self.proto.dmabuf.create_global_with_default_feedback::<Glyph>(&dh, &feedback),
+            Some(feedback) => self.proto.dmabuf.create_global_with_default_feedback::<Rune>(&dh, &feedback),
             None => {
                 warn!("the GPU has no render node, using the older dmabuf protocol");
-                self.proto.dmabuf.create_global::<Glyph>(&dh, formats)
+                self.proto.dmabuf.create_global::<Rune>(&dh, formats)
             }
         });
     }

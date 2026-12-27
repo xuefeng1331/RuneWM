@@ -1,4 +1,4 @@
-"""A glyphwm nobody sees, with its own home, session bus and runtime folder, driven through `glyphwm msg`.
+"""A RuneWM nobody sees, with its own home, session bus and runtime folder, driven through `runewm msg`.
 
 The system tools that could reach the real session are replaced by stubs that do nothing.
 """
@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-BINARY = Path(os.environ.get("GLYPHWM", ROOT / "target/debug/glyphwm"))
+BINARY = Path(os.environ.get("RUNEWM", ROOT / "target/debug/runewm"))
 STUBS = "pkexec sudo playerctl hyprlock systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5".split()
 
 KEYS = {name: code for code, name in enumerate("esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p "
@@ -45,11 +45,11 @@ class Window:
 
 class Nest:
     def __init__(self, config="start =\n", env={}):
-        self.dir = Path(tempfile.mkdtemp(prefix="glyphwm-test-"))
+        self.dir = Path(tempfile.mkdtemp(prefix="runewm-test-"))
         self.log = self.dir / "log"
-        for name in ("home", "run", "bin", "home/.config/glyphwm"):
+        for name in ("home", "run", "bin", "home/.config/runewm"):
             (self.dir / name).mkdir(mode=0o700, parents=True, exist_ok=True)
-        (self.dir / "home/.config/glyphwm/config").write_text(config)
+        (self.dir / "home/.config/runewm/config").write_text(config)
         for stub in STUBS:
             path = self.dir / "bin" / stub
             path.write_text(f'#!/bin/sh\necho "{stub} $*" >> {self.dir}/stubs\n')
@@ -70,8 +70,8 @@ class Nest:
         self.kids, self.apps = [], {}
         self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
         self.wm = self.spawn([str(BINARY), "--headless"])
-        self.until(lambda: list((self.dir / "run").glob("glyphwm-*.sock")), "the WM to start", 20)
-        self.env["WAYLAND_DISPLAY"] = next((self.dir / "run").glob("glyphwm-*.sock")).name[8:-5]
+        self.until(lambda: list((self.dir / "run").glob("runewm-*.sock")), "the WM to start", 20)
+        self.env["WAYLAND_DISPLAY"] = next((self.dir / "run").glob("runewm-*.sock")).stem.removeprefix("runewm-")
 
     def __enter__(self):
         return self
@@ -91,7 +91,7 @@ class Nest:
         text = self.log.read_text(errors="replace")
         # Xwayland closing at the end is how it should be
         text = text[:ran] + "\n".join(l for l in text[ran:].splitlines() if "x11rb: Event thread" not in l)
-        bad = [l for l in text.splitlines() if ("glyphwm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)
+        bad = [l for l in text.splitlines() if ("runewm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)
                and not any(e in l for e in self.expected)]
         for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l and "become drm master" not in l}):
             print("note:", line[:300])

@@ -165,7 +165,7 @@ impl Grid {
         self.put(x + w - 1, y + h - 1, br, style);
     }
 
-    /// Plain text of one row, for tests and `glyphwm msg state`.
+    /// Plain text of one row, for tests and `runewm msg state`.
     pub fn row(&self, y: i32) -> String {
         (0..self.w).filter_map(|x| self.get(x, y)).map(|c| c.ch).filter(|c| *c != '\0').collect()
     }

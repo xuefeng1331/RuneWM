@@ -40,7 +40,7 @@ use tracing::{error, info, warn};
 use crate::{
     backend::Backend,
     render::{BACKGROUND, Elem},
-    state::Glyph,
+    state::Rune,
     text::color,
 };
 
@@ -96,7 +96,7 @@ fn refresh(mode: &DrmMode) -> i32 {
 }
 
 impl Drm {
-    pub fn new(handle: &LoopHandle<'static, Glyph>) -> Result<Self, Box<dyn Error>> {
+    pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<Self, Box<dyn Error>> {
         let (mut session, session_events) = LibSeatSession::new()
             .map_err(|err| format!("can't take over the screen, is this a text console (Ctrl+Alt+F3)? {err}"))?;
         let seat = session.seat();

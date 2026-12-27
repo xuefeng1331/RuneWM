@@ -34,7 +34,7 @@ use crate::{
     menu::{Choice, Key, Kind, Menu, Power},
     notes::NotePart,
     shell::{WORKSPACES, Win},
-    state::Glyph,
+    state::Rune,
     text::{CH, CW},
     ui::{BarPart, Part, cell_at, frame_part},
 };
@@ -205,7 +205,7 @@ pub enum Hit {
     Nothing,
 }
 
-impl Glyph {
+impl Rune {
     pub fn run(&mut self, action: Action) {
         let id = self.wm.focused();
         match (action, id) {

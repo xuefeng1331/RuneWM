@@ -87,7 +87,7 @@ def test_unplug(v):
         v.type(f"blind{i}\n")
         until("typing without a monitor", lambda: typed(v)[-1:] == [f"blind{i}"])
         plug(v, True)
-        until("plugging in", lambda: v.log().count("INFO glyphwm::backend::drm: Virtual-1") == i + 2)
+        until("plugging in", lambda: v.log().count("INFO runewm::backend::drm: Virtual-1") == i + 2)
         until("the picture", lambda: ours(v))
     # away on another console while the cable is out
     v.key("ctrl", "alt", "f1")
@@ -112,12 +112,12 @@ def test_start_without_monitor(v):
 
 def test_leaving(v):
     """Every way out gives the console back."""
-    for n, leave in enumerate([lambda: v.key("ctrl", "alt", "backspace"), lambda: v.run("pkill -x glyphwm"), lambda: v.run("pkill -KILL -x glyphwm")]):
+    for n, leave in enumerate([lambda: v.key("ctrl", "alt", "backspace"), lambda: v.run("pkill -x runewm"), lambda: v.run("pkill -KILL -x runewm")]):
         v.run("rm -f /run/asked")
         up(v)
         assert "dbus-update-activation-environment --systemd" in until("telling systemd", lambda: v.run("cat /run/asked"))
         leave()
-        until("the end", lambda: not v.run("pgrep -x glyphwm"))
+        until("the end", lambda: not v.run("pgrep -x runewm"))
         assert n == 2 or until("untelling systemd", lambda: "unset-environment" in v.run("cat /run/asked")), n
         v.run("chvt 2; chvt 3; echo hello > /dev/tty3; kbd_mode -C /dev/tty3 > /run/mode 2>&1")
         mode = v.run("cat /run/mode")
@@ -130,7 +130,7 @@ def test_two_desktops(v):
     up(v)
     until("telling systemd", lambda: "dbus-update" in v.run("cat /run/asked"))
     v.key("ctrl", "alt", "backspace")
-    until("the end", lambda: not v.run("pgrep -x glyphwm"))
+    until("the end", lambda: not v.run("pgrep -x runewm"))
     v.run("rm /run/asked; echo WAYLAND_DISPLAY=other > /run/user-env; (python3 -c 'import socket,time; s=socket.socket(socket.AF_UNIX); s.bind(\"/run/user/0/other\"); s.listen(9); time.sleep(99)' &) ; sleep .5")
     up(v)
     time.sleep(.5)

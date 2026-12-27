@@ -11,7 +11,7 @@ use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
     layout::Rect,
-    state::Glyph,
+    state::Rune,
     text::{Fonts, Grid, Panel, Style, char_cols, fit, text_cols},
     ui::theme::*,
 };
@@ -61,7 +61,7 @@ impl Server {
 
     #[zbus(out_args("name", "vendor", "version", "spec_version"))]
     fn get_server_information(&self) -> (&'static str, &'static str, &'static str, &'static str) {
-        ("glyphwm", "glyphwm", env!("CARGO_PKG_VERSION"), "1.2")
+        ("RuneWM", "RuneWM", env!("CARGO_PKG_VERSION"), "1.2")
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -94,7 +94,7 @@ impl Server {
 }
 
 /// Starts the service. If another program already shows notifications, it stays the one that does.
-pub fn start(handle: &LoopHandle<'static, Glyph>) {
+pub fn start(handle: &LoopHandle<'static, Rune>) {
     let (out, incoming) = channel::channel();
     let added = handle.insert_source(incoming, |event, _, state| {
         let channel::Event::Msg(event) = event else { return };
@@ -273,7 +273,7 @@ pub fn draw(notes: &mut [Note], cols: i32, hot: Option<(u32, NotePart)>, fonts: 
     }
 }
 
-impl Glyph {
+impl Rune {
     fn add_note(&mut self, message: Message) {
         self.note_stamp += 1;
         let (id, stamp) = (message.id, self.note_stamp);

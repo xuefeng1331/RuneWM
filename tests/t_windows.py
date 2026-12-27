@@ -273,12 +273,12 @@ def test_strange_titles(n):
 
 
 def test_in_a_window(n):
-    """glyphwm in window mode, inside a hidden glyphwm"""
+    """RuneWM in window mode, inside a hidden RuneWM"""
     import re
     import subprocess
     from nest import BINARY, Nest, KEYS
     n.kids.append(n.spawn([str(BINARY)]))
-    outer = n.wait_win("^glyphwm$")
+    outer = n.wait_win("^RuneWM$")
     n.settle()
     inner = object.__new__(Nest)
     inner.__dict__.update(n.__dict__, env=n.env | {"WAYLAND_DISPLAY": "wayland-2"}, apps={})
@@ -303,4 +303,4 @@ def test_in_a_window(n):
     inner.until(lambda: inner.win("^in$").drawn == (920, 960), "the inner app to follow", 5)
     n.keys("super", "left")
     n.keys("super", "q")
-    n.until(lambda: not n.win("^glyphwm$"), "the window to close")
+    n.until(lambda: not n.win("^RuneWM$"), "the window to close")

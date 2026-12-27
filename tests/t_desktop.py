@@ -152,7 +152,7 @@ def test_power_menu(n):
     n.click(*bar(n, "power"))
     n.keys("down"), n.keys("down"), n.msg("key", KEYS["enter"], 1)
     assert n.wm.wait(5) == 0
-    assert not list((n.dir / "run").glob("glyphwm-*.sock"))
+    assert not list((n.dir / "run").glob("runewm-*.sock"))
     n.wm = n.kids[0]
 
 

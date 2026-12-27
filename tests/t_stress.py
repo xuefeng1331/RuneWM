@@ -87,7 +87,7 @@ def test_hanging_app(n):
 def test_garbage(n):
     """Nonsense on the Wayland socket and on ours."""
     run = n.dir / "run"
-    paths = [run / n.env["WAYLAND_DISPLAY"], next(run.glob("glyphwm-*.sock"))]
+    paths = [run / n.env["WAYLAND_DISPLAY"], next(run.glob("runewm-*.sock"))]
     before = files(n)
     rng = random.Random(1)
     for path in paths:

@@ -1,4 +1,4 @@
-# glyphwm
+# RuneWM
 
 A window manager made of text. The bar, the frames, the menus, the wallpaper: all letters on a grid.
 The apps inside are normal apps. Browser, games, videos, the mouse, everything works as usual.
@@ -9,7 +9,7 @@ It's written in Rust, for Wayland. X11 apps run through Xwayland.
 
 ```sh
 cargo build --release
-target/release/glyphwm
+target/release/runewm
 ```
 
 Super belongs to the desktop around it, so use Alt for the shortcuts in here.
@@ -17,10 +17,10 @@ Super belongs to the desktop around it, so use Alt for the shortcuts in here.
 ## Run it for real
 
 1. Press Ctrl+Alt+F3 and log in.
-2. Run `~/YukiApp/glyphwm/target/release/glyphwm`
+2. Run `~/YukiApp/runewm/target/release/runewm`
 
 Ctrl+Alt+Backspace leaves. Ctrl+Alt+F1 goes back to the other desktop without closing this one.
-If something goes wrong, the reason is in `~/.local/state/glyphwm/log`. The log from the time before is `log.old`.
+If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log from the time before is `log.old`.
 
 ## Keys
 
@@ -49,7 +49,7 @@ left button to move, right button to resize. Super+wheel goes through the worksp
 
 ## Settings
 
-`~/.config/glyphwm/config`, one `key = value` per line. All of them, with what they are now:
+`~/.config/runewm/config`, one `key = value` per line. All of them, with what they are now:
 
 ```
 terminal = kitty
@@ -73,4 +73,4 @@ tests/run.py        # hidden sessions, nothing shows on your screen
 tests/vm/run.py     # a virtual PC with its own monitor, needs QEMU
 ```
 
-`vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `glyphwm:`.
+`vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `runewm:`.

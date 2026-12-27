@@ -79,7 +79,7 @@ use tracing::warn;
 use crate::{
     input::Edges,
     shell::{Answered, Waiting},
-    state::{ClientState, Glyph},
+    state::{ClientState, Rune},
 };
 
 /// What the keyboard can be given to. The pointer only ever points at plain surfaces.
@@ -142,17 +142,17 @@ macro_rules! to_target {
     };
 }
 
-impl KeyboardTarget<Glyph> for KeyFocus {
-    fn enter(&self, seat: &Seat<Glyph>, data: &mut Glyph, keys: Vec<KeysymHandle<'_>>, serial: Serial) {
+impl KeyboardTarget<Rune> for KeyFocus {
+    fn enter(&self, seat: &Seat<Rune>, data: &mut Rune, keys: Vec<KeysymHandle<'_>>, serial: Serial) {
         to_target!(self, t => KeyboardTarget::enter(t, seat, data, keys, serial))
     }
-    fn leave(&self, seat: &Seat<Glyph>, data: &mut Glyph, serial: Serial) {
+    fn leave(&self, seat: &Seat<Rune>, data: &mut Rune, serial: Serial) {
         to_target!(self, t => KeyboardTarget::leave(t, seat, data, serial))
     }
-    fn key(&self, seat: &Seat<Glyph>, data: &mut Glyph, key: KeysymHandle<'_>, state: KeyState, serial: Serial, time: u32) {
+    fn key(&self, seat: &Seat<Rune>, data: &mut Rune, key: KeysymHandle<'_>, state: KeyState, serial: Serial, time: u32) {
         to_target!(self, t => KeyboardTarget::key(t, seat, data, key, state, serial, time))
     }
-    fn modifiers(&self, seat: &Seat<Glyph>, data: &mut Glyph, modifiers: ModifiersState, serial: Serial) {
+    fn modifiers(&self, seat: &Seat<Rune>, data: &mut Rune, modifiers: ModifiersState, serial: Serial) {
         to_target!(self, t => KeyboardTarget::modifiers(t, seat, data, modifiers, serial))
     }
 }
@@ -165,11 +165,11 @@ pub fn root_of(surface: &WlSurface) -> WlSurface {
     root
 }
 
-impl BufferHandler for Glyph {
+impl BufferHandler for Rune {
     fn buffer_destroyed(&mut self, _: &WlBuffer) {}
 }
 
-impl CompositorHandler for Glyph {
+impl CompositorHandler for Rune {
     fn compositor_state(&mut self) -> &mut CompositorState {
         &mut self.proto.compositor
     }
@@ -197,7 +197,7 @@ impl CompositorHandler for Glyph {
                 (acquire, dmabuf)
             });
             let (Some(dmabuf), Some(client)) = (dmabuf, surface.client()) else { return };
-            let done = move |state: &mut Glyph| {
+            let done = move |state: &mut Rune| {
                 let dh = state.dh.clone();
                 state.client_compositor_state(&client).blocker_cleared(state, &dh);
             };
@@ -256,16 +256,16 @@ impl CompositorHandler for Glyph {
         }
     }
 }
-delegate_compositor!(Glyph);
+delegate_compositor!(Rune);
 
-impl ShmHandler for Glyph {
+impl ShmHandler for Rune {
     fn shm_state(&self) -> &ShmState {
         &self.proto.shm
     }
 }
-delegate_shm!(Glyph);
+delegate_shm!(Rune);
 
-impl DmabufHandler for Glyph {
+impl DmabufHandler for Rune {
     fn dmabuf_state(&mut self) -> &mut DmabufState {
         &mut self.proto.dmabuf
     }
@@ -277,16 +277,16 @@ impl DmabufHandler for Glyph {
         }
     }
 }
-delegate_dmabuf!(Glyph);
+delegate_dmabuf!(Rune);
 
-impl DrmSyncobjHandler for Glyph {
+impl DrmSyncobjHandler for Rune {
     fn drm_syncobj_state(&mut self) -> Option<&mut DrmSyncobjState> {
         self.proto.syncobj.as_mut()
     }
 }
-delegate_drm_syncobj!(Glyph);
+delegate_drm_syncobj!(Rune);
 
-impl SeatHandler for Glyph {
+impl SeatHandler for Rune {
     type KeyboardFocus = KeyFocus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
@@ -307,22 +307,22 @@ impl SeatHandler for Glyph {
         self.backend.set_leds(leds);
     }
 }
-delegate_seat!(Glyph);
-delegate_cursor_shape!(Glyph);
-delegate_relative_pointer!(Glyph);
-delegate_pointer_gestures!(Glyph);
-delegate_virtual_keyboard_manager!(Glyph);
-delegate_text_input_manager!(Glyph);
-delegate_viewporter!(Glyph);
-delegate_presentation!(Glyph);
-delegate_single_pixel_buffer!(Glyph);
+delegate_seat!(Rune);
+delegate_cursor_shape!(Rune);
+delegate_relative_pointer!(Rune);
+delegate_pointer_gestures!(Rune);
+delegate_virtual_keyboard_manager!(Rune);
+delegate_text_input_manager!(Rune);
+delegate_viewporter!(Rune);
+delegate_presentation!(Rune);
+delegate_single_pixel_buffer!(Rune);
 
 // needed by cursor-shape; there is no tablet support
-impl TabletSeatHandler for Glyph {
+impl TabletSeatHandler for Rune {
     fn tablet_tool_image(&mut self, _: &TabletToolDescriptor, _: CursorImageStatus) {}
 }
 
-impl PointerConstraintsHandler for Glyph {
+impl PointerConstraintsHandler for Rune {
     fn new_constraint(&mut self, surface: &WlSurface, pointer: &PointerHandle<Self>) {
         if pointer.current_focus().as_ref() == Some(surface) {
             with_pointer_constraint(surface, pointer, |constraint| {
@@ -340,16 +340,16 @@ impl PointerConstraintsHandler for Glyph {
         }
     }
 }
-delegate_pointer_constraints!(Glyph);
+delegate_pointer_constraints!(Rune);
 
-impl IdleNotifierHandler for Glyph {
+impl IdleNotifierHandler for Rune {
     fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
         &mut self.proto.idle
     }
 }
-delegate_idle_notify!(Glyph);
+delegate_idle_notify!(Rune);
 
-impl IdleInhibitHandler for Glyph {
+impl IdleInhibitHandler for Rune {
     fn inhibit(&mut self, surface: WlSurface) {
         self.awake.push(surface);
         self.check_awake();
@@ -361,9 +361,9 @@ impl IdleInhibitHandler for Glyph {
         self.check_awake();
     }
 }
-delegate_idle_inhibit!(Glyph);
+delegate_idle_inhibit!(Rune);
 
-impl Glyph {
+impl Rune {
     /// Looks whether anything still keeps the screen on; crashed apps don't say goodbye.
     pub fn check_awake(&mut self) {
         self.awake.retain(|s| s.alive());
@@ -371,17 +371,17 @@ impl Glyph {
     }
 }
 
-impl FractionalScaleHandler for Glyph {
+impl FractionalScaleHandler for Rune {
     fn new_fractional_scale(&mut self, _: WlSurface) {}
 }
-delegate_fractional_scale!(Glyph);
+delegate_fractional_scale!(Rune);
 
-impl OutputHandler for Glyph {}
-delegate_output!(Glyph);
+impl OutputHandler for Rune {}
+delegate_output!(Rune);
 
 // ---- clipboard and drag and drop
 
-impl SelectionHandler for Glyph {
+impl SelectionHandler for Rune {
     type SelectionUserData = ();
 
     fn new_selection(&mut self, target: SelectionTarget, source: Option<SelectionSource>, _: Seat<Self>) {
@@ -401,12 +401,12 @@ impl SelectionHandler for Glyph {
         }
     }
 }
-impl DataDeviceHandler for Glyph {
+impl DataDeviceHandler for Rune {
     fn data_device_state(&self) -> &DataDeviceState {
         &self.proto.data_device
     }
 }
-impl ClientDndGrabHandler for Glyph {
+impl ClientDndGrabHandler for Rune {
     fn started(&mut self, _: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
         self.dnd_icon = icon.map(|icon| (icon, Point::default()));
         self.queue_redraw();
@@ -416,28 +416,28 @@ impl ClientDndGrabHandler for Glyph {
         self.queue_redraw();
     }
 }
-impl ServerDndGrabHandler for Glyph {
+impl ServerDndGrabHandler for Rune {
     fn send(&mut self, _: String, _: OwnedFd, _: Seat<Self>) {}
 }
-delegate_data_device!(Glyph);
+delegate_data_device!(Rune);
 
-impl PrimarySelectionHandler for Glyph {
+impl PrimarySelectionHandler for Rune {
     fn primary_selection_state(&self) -> &PrimarySelectionState {
         &self.proto.primary_selection
     }
 }
-delegate_primary_selection!(Glyph);
+delegate_primary_selection!(Rune);
 
-impl DataControlHandler for Glyph {
+impl DataControlHandler for Rune {
     fn data_control_state(&self) -> &DataControlState {
         &self.proto.data_control
     }
 }
-delegate_data_control!(Glyph);
+delegate_data_control!(Rune);
 
 // ---- typing Chinese and Vietnamese (fcitx)
 
-impl InputMethodHandler for Glyph {
+impl InputMethodHandler for Rune {
     fn new_popup(&mut self, surface: ImePopup) {
         if let Err(err) = self.popups.track_popup(PopupKind::from(surface)) {
             warn!("input method popup: {err}");
@@ -455,11 +455,11 @@ impl InputMethodHandler for Glyph {
         self.wm.window_of(parent).map(|w| w.geometry()).unwrap_or_default()
     }
 }
-delegate_input_method_manager!(Glyph);
+delegate_input_method_manager!(Rune);
 
 // ---- windows
 
-impl XdgShellHandler for Glyph {
+impl XdgShellHandler for Rune {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.proto.xdg_shell
     }
@@ -563,9 +563,9 @@ impl XdgShellHandler for Glyph {
         }
     }
 }
-delegate_xdg_shell!(Glyph);
+delegate_xdg_shell!(Rune);
 
-impl Glyph {
+impl Rune {
     /// Does what the client asked and always answers with a configure, as the protocol demands.
     fn client_wants(
         &mut self,
@@ -607,7 +607,7 @@ impl Glyph {
 }
 
 // the frame is always ours, whatever the app would like
-impl XdgDecorationHandler for Glyph {
+impl XdgDecorationHandler for Rune {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         toplevel.with_pending_state(|s| s.decoration_mode = Some(DecorationMode::ServerSide));
         if toplevel.is_initial_configure_sent() {
@@ -621,9 +621,9 @@ impl XdgDecorationHandler for Glyph {
         XdgDecorationHandler::new_decoration(self, toplevel);
     }
 }
-delegate_xdg_decoration!(Glyph);
+delegate_xdg_decoration!(Rune);
 
-impl KdeDecorationHandler for Glyph {
+impl KdeDecorationHandler for Rune {
     fn kde_decoration_state(&self) -> &KdeDecorationState {
         &self.proto.kde_decoration
     }
@@ -634,9 +634,9 @@ impl KdeDecorationHandler for Glyph {
         }
     }
 }
-delegate_kde_decoration!(Glyph);
+delegate_kde_decoration!(Rune);
 
-impl XdgActivationHandler for Glyph {
+impl XdgActivationHandler for Rune {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.proto.activation
     }
@@ -655,18 +655,18 @@ impl XdgActivationHandler for Glyph {
         }
     }
 }
-delegate_xdg_activation!(Glyph);
+delegate_xdg_activation!(Rune);
 
-impl XdgForeignHandler for Glyph {
+impl XdgForeignHandler for Rune {
     fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
         &mut self.proto.foreign
     }
 }
-delegate_xdg_foreign!(Glyph);
+delegate_xdg_foreign!(Rune);
 
 // ---- layer shell: things like slurp's region picker or an external bar
 
-impl WlrLayerShellHandler for Glyph {
+impl WlrLayerShellHandler for Rune {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.proto.layer_shell
     }
@@ -692,9 +692,9 @@ impl WlrLayerShellHandler for Glyph {
         self.refocus();
     }
 }
-delegate_layer_shell!(Glyph);
+delegate_layer_shell!(Rune);
 
-impl Glyph {
+impl Rune {
     pub fn layer_of(&self, surface: &WlSurface) -> Option<LayerSurface> {
         let map = layer_map_for_output(self.output.as_ref()?);
         map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL).cloned()

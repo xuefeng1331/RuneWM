@@ -1,4 +1,4 @@
-//! Draws into a texture nobody sees. Used by the tests, through `glyphwm msg`.
+//! Draws into a texture nobody sees. Used by the tests, through `runewm msg`.
 
 use std::{error::Error, fs::OpenOptions, os::fd::OwnedFd};
 

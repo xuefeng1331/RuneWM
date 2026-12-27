@@ -12,7 +12,7 @@ use smithay::{
 };
 use tracing::error;
 
-use crate::{render::{BACKGROUND, Elem}, state::Glyph, text::color};
+use crate::{render::{BACKGROUND, Elem}, state::Rune, text::color};
 
 pub struct Winit {
     pub graphics: WinitGraphicsBackend<GlesRenderer>,
@@ -28,8 +28,8 @@ fn tracker(size: Size<i32, Physical>) -> OutputDamageTracker {
 }
 
 impl Winit {
-    pub fn new(handle: &LoopHandle<'static, Glyph>) -> Result<(Self, Size<i32, Physical>), Box<dyn Error>> {
-        let window = Window::default_attributes().with_title("glyphwm").with_inner_size(LogicalSize::new(1280, 800));
+    pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<(Self, Size<i32, Physical>), Box<dyn Error>> {
+        let window = Window::default_attributes().with_title("RuneWM").with_inner_size(LogicalSize::new(1280, 800));
         let (graphics, events) = winit::init_from_attributes::<GlesRenderer>(window)?;
         graphics.window().set_cursor_visible(false);
         handle

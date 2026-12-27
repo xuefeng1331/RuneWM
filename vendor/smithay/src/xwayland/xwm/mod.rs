@@ -350,7 +350,7 @@ pub trait XwmHandler {
     fn minimize_request(&mut self, xwm: XwmId, window: X11Surface) {
         let _ = (xwm, window);
     }
-    /// glyphwm: window asks to be the active one.
+    /// runewm: window asks to be the active one.
     fn active_window_request(&mut self, xwm: XwmId, window: X11Surface) {
         let _ = (xwm, window);
     }
@@ -2239,7 +2239,7 @@ where
                 }
             }
         }
-        // glyphwm: these are events of the root window, so writing `n.event` to _NET_ACTIVE_WINDOW made Wine think
+        // runewm: these are events of the root window, so writing `n.event` to _NET_ACTIVE_WINDOW made Wine think
         // it had lost the foreground. X11Surface's KeyboardTarget sets it instead.
         Event::FocusIn(_) | Event::FocusOut(_) => {}
         Event::ClientMessage(msg) => {
@@ -2318,7 +2318,7 @@ where
                         }
                     }
                 }
-                // glyphwm: was not handled
+                // runewm: was not handled
                 x if x == xwm.atoms._NET_ACTIVE_WINDOW => {
                     if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
                         drop(_guard);

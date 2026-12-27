@@ -10,7 +10,7 @@ use smithay::{
 };
 use tracing::info;
 
-use crate::state::Glyph;
+use crate::state::Rune;
 
 #[derive(Default)]
 pub struct Lock {
@@ -21,7 +21,7 @@ pub struct Lock {
     owner: Option<ExtSessionLockV1>,
 }
 
-impl SessionLockHandler for Glyph {
+impl SessionLockHandler for Rune {
     fn lock_state(&mut self) -> &mut SessionLockManagerState {
         &mut self.proto.lock
     }
@@ -60,9 +60,9 @@ impl SessionLockHandler for Glyph {
         self.refocus();
     }
 }
-delegate_session_lock!(Glyph);
+delegate_session_lock!(Rune);
 
-impl Glyph {
+impl Rune {
     /// A picture without any windows has gone out, so the lock can say it is safe.
     pub fn confirm_lock(&mut self) {
         if let Some(locker) = self.lock.waiting.take() {

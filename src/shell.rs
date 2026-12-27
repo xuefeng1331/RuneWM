@@ -23,7 +23,7 @@ use tracing::warn;
 use crate::{
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
-    state::Glyph,
+    state::Rune,
     text::{CH, CW, Panel},
 };
 
@@ -203,7 +203,7 @@ fn wants_float(window: &Window) -> bool {
     }
 }
 
-impl Glyph {
+impl Rune {
     /// The cells windows may use: below the bar and clear of panels that reserve room.
     pub fn usable(&self) -> Rect {
         let zone = match &self.output {

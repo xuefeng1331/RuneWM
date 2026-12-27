@@ -12,7 +12,7 @@ modprobe virtio_gpu; modprobe virtio_input
 /usr/lib/systemd/systemd-udevd --daemon; udevadm trigger --action=add; udevadm settle -t 10
 ls /dev/dri /dev/input; echo "== guest is up"
 export XDG_RUNTIME_DIR=/run/user/0 XDG_STATE_HOME=/run/state XDG_CONFIG_HOME=/run/config LIBSEAT_BACKEND=seatd SEATD_VTBOUND=1 XDG_SEAT=seat0
-mkdir -p /run/config/glyphwm; printf 'start =\n' > /run/config/glyphwm/config
+mkdir -p /run/config/runewm; printf 'start =\n' > /run/config/runewm/config
 seatd >/run/seatd.log 2>&1 & 
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -S /run/seatd.sock ] && break; sleep .1; done
 # commands arrive on the second serial port, one per line; the end of each is marked
