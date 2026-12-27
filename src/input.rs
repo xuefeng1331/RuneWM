@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::Config,
+    config::{Config, Effect},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -38,7 +38,8 @@ use crate::{
     menu::{Choice, Key, Kind, Menu, Power},
     panel::{Around, Panel},
     motion::Run,
-    notes::NotePart,
+    notes::{Gone, NotePart},
+    settings::{self, What},
     shell::{WORKSPACES, fixed_size},
     state::Rune,
     text::{CH, CW},
@@ -295,11 +296,15 @@ impl Rune {
     /// Opens a menu; the same one again closes it.
     pub fn open_menu(&mut self, kind: Kind) {
         let open = self.ui.menu.as_ref().map(|m| m.kind);
+        let button = self.ui.button.take();
         self.drop_menu();
         if open != Some(kind) && self.output.is_some() {
             let (screen, look) = (self.menu_room(), &self.config.look.clone());
-            let run = Run::new(self.time(), if kind == Kind::Windows { 120 } else { 260 }, look);
-            let menu = match kind {
+            let time = look.menu_time as u32;
+            // the same one may still be on its way out
+            let there = self.ui.menu_gone.take_if(|(m, _)| m.kind == kind).map_or(0.0, |(_, run)| 1.0 - run.at(self.time()));
+            let run = Run::new(self.time(), if kind == Kind::Windows { time / 2 } else { time }, look).after(1.0 - there);
+            let mut menu = match kind {
                 Kind::Apps => Menu::apps(installed(&self.config.terminal), look, screen, run),
                 Kind::Windows => Menu::windows(&self.wm, look, screen, run),
                 Kind::Settings => {
@@ -323,6 +328,7 @@ impl Rune {
                 }
             };
             self.end_drag();
+            menu.button = menu.button.or(button);
             self.ui.menu = Some(menu);
         }
         self.refocus();
@@ -339,9 +345,11 @@ impl Rune {
             self.after_drop(part);
         }
         if let Some(menu) = self.ui.menu.take()
-            && self.config.look.leaves()
+            && self.config.look.menus().1 != Effect::Off
         {
-            let run = Run::new(self.time(), if menu.kind == Kind::Windows { 90 } else { 170 }, &self.config.look);
+            let (look, now) = (&self.config.look, self.time());
+            let time = look.menu_time as u32 * 2 / 3;
+            let run = Run::new(now, if menu.kind == Kind::Windows { time / 2 } else { time }, look).after(menu.open.at(now));
             self.ui.menu_gone = Some((menu, run));
         }
     }
@@ -394,7 +402,8 @@ impl Rune {
                 if RISKY.contains(key) && self.config.value(key) != *value {
                     self.try_out(key);
                 }
-                return self.change(key, value);
+                self.change(key, value);
+                return self.show_off(key);
             }
             Choice::Sound(key, value) => {
                 if let Some(ask) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()).and_then(|p| p.sound(key, value)) {
@@ -421,6 +430,35 @@ impl Rune {
             Choice::Power(Power::Restart) => self.spawn("systemctl reboot"),
             Choice::Power(Power::ShutDown) => self.spawn("systemctl poweroff"),
         }
+    }
+
+    /// The settings window plays the animation that has just been chosen in it.
+    fn show_off(&mut self, key: &str) {
+        let (look, now) = (&self.config.look, self.time());
+        let (effect, way, goes, time) = match key {
+            "open" | "open_from" | "open_time" | "open_curve" => (look.opens(), look.open_from, false, look.open_time),
+            "close" | "close_to" | "close_time" | "close_curve" => (look.closes(), look.close_to, true, look.close_time),
+            "menu_open" | "menu_from" | "menu_time" | "calm" | "speed" | "curve" => (look.menus().0, look.menu_from, false, look.menu_time),
+            "menu_close" => (look.menus().1, look.menu_from, true, look.menu_time * 2 / 3),
+            "pop_size" => (Effect::Pop, look.open_from, false, look.open_time),
+            "slide_by" => (Effect::Slide, look.open_from, false, look.open_time),
+            key if key.starts_with("runes_") => (Effect::Runes, look.open_from, false, look.open_time),
+            "notes_open" | "notes_close" | "notes_from" | "notes" => {
+                // the one before goes first, or it would only change its words
+                self.drop_note(u32::MAX, Gone::Dismissed);
+                return self.say("A notification", "This is how it comes and goes.");
+            }
+            _ => return,
+        };
+        let run = Run::new(now, time as u32, look);
+        let pulled = matches!(settings::find(key).map(|s| s.what), Some(What::Number(..)));
+        if let Some(menu) = self.ui.menu.as_mut().filter(|m| m.panel.is_some())
+            // while a number is being pulled the one that runs goes on
+            && !(pulled && menu.demo.is_some_and(|d| !d.3.over(now)))
+        {
+            menu.demo = (effect != Effect::Off).then_some((effect, way, goes, run));
+        }
+        self.queue_redraw();
     }
 
     fn stop_repeat(&mut self) {
@@ -986,6 +1024,11 @@ impl Rune {
     /// Presses that are for the WM. Returns false when the app should get it.
     fn press(&mut self, button: u32, hit: &Hit) -> bool {
         let window = self.window_at(hit);
+        // a menu that opens now comes from there
+        self.ui.button = match hit {
+            Hit::Bar(Some(part)) => self.ui.parts.iter().find(|(_, p)| p == part).map(|(r, _)| *r),
+            _ => None,
+        };
         match (hit, window) {
             (Hit::App(..), _) => return false,
             (Hit::Bar(Some(BarPart::Tray(id))), _) => self.press_tray(*id, button == LEFT, button == MIDDLE),

@@ -1753,6 +1753,7 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Effect;
 
     fn panel(text: &str) -> Panel {
         let mode = |w, h, hz| Mode { size: (w, h), refresh: hz * 1000, wanted: false };
@@ -1900,8 +1901,8 @@ mod tests {
     fn lists_to_pick_from() {
         let mut p = panel("windows appear");
         p.key(Key::Choose);
-        assert!(p.pick.as_ref().is_some_and(|l| l.strict && l.at == Some(0) && l.shown.len() == 6));
-        assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("open", "pop")));
+        assert!(p.pick.as_ref().is_some_and(|l| l.strict && l.at == Some(0) && l.shown.len() == Effect::NAMES.len()));
+        assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("open", "unroll")));
         // the first letter takes the place of what was there, and looks through the list
         p.key(Key::Choose);
         "fa".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));

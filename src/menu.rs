@@ -7,7 +7,7 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
-    config::{Config, Look},
+    config::{Config, Effect, Look},
     drops::Act,
     frame,
     motion::{Run, lerp},
@@ -17,6 +17,7 @@ use crate::{
     text::{CH, CW, Fonts, fit, text_cols},
     theme::{ink, mix},
     ui::BarPart,
+    ways::Way,
 };
 
 const ROW: i32 = 34;
@@ -184,10 +185,14 @@ pub struct Menu {
     head: i32,
     /// the part of the bar it hangs on
     anchor: Option<Px>,
+    /// what opened it, to come from there
+    pub button: Option<Px>,
     /// a line that is being pulled
     pulls: Option<usize>,
     pub picture: Picture,
     pub open: Run,
+    /// shows how things come or go (true) while it is being chosen
+    pub demo: Option<(Effect, Way, bool, Run)>,
     /// the mark on its way to `at`: from where, to where
     glide: (f32, usize, Option<Run>),
     /// the settings are more than a list
@@ -199,8 +204,8 @@ impl Menu {
         let rim = frame::rim(look);
         let mut menu = Self {
             kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1,
-            rect: px(0, 0, width, 0), rim, head: if kind == Kind::Apps || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, pulls: None,
-            picture: Picture::default(), open, glide: (0.0, 0, None), panel: None,
+            rect: px(0, 0, width, 0), rim, head: if kind == Kind::Apps || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None,
+            picture: Picture::default(), open, demo: None, glide: (0.0, 0, None), panel: None,
         };
         menu.search();
         menu.lay(width, screen);
@@ -282,7 +287,7 @@ impl Menu {
     /// Hangs on the part of the bar at `anchor`.
     pub fn drop(part: BarPart, anchor: Px, (title, items): (String, Vec<Item>), look: &Look, screen: Px, open: Run) -> Self {
         let mut menu = Self::new(Kind::Drop(part), &title, items, Self::DROP, look, screen, open);
-        menu.anchor = Some(anchor);
+        (menu.anchor, menu.button) = (Some(anchor), Some(anchor));
         menu.lay(Self::DROP, screen);
         // what can only be read is above the first line that can be marked
         menu.top = 0;

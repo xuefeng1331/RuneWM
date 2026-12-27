@@ -11,7 +11,7 @@ use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Corner, Look},
+    config::{Corner, Effect, Look},
     frame,
     motion::{Moves, Run},
     state::Rune,
@@ -381,7 +381,7 @@ impl Rune {
         };
         let note = Note {
             message, stamp, rect: Px::default(), rim: (0, 0), buttons: Vec::new(), picture: Picture::default(),
-            came: Run::new(self.time(), 320, &self.config.look), moves: Moves::default(),
+            came: Run::new(self.time(), self.config.look.menu_time as u32 * 5 / 4, &self.config.look), moves: Moves::default(),
         };
         match self.ui.notes.iter_mut().find(|n| n.id() == id) {
             // stays where it was
@@ -446,8 +446,8 @@ impl Rune {
         if matches!(why, Gone::Expired) && id < TRIAL - 1 {
             self.keep_note(&note.message, note.stamp);
         }
-        if self.config.look.leaves() && note.rect.size.w > 0 {
-            let run = Run::new(now, 260, &self.config.look);
+        if self.config.look.cards().1 != Effect::Off && note.rect.size.w > 0 {
+            let run = Run::new(now, self.config.look.menu_time as u32, &self.config.look).after(note.came.at(now));
             self.ui.notes_gone.push(Leaving { rect: note.moves.shown(now), picture: note.picture, run });
         }
         self.tell("NotificationClosed", (id, why as u32));

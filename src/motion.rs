@@ -26,6 +26,7 @@ use crate::{
     render::Elem,
     shapes::{self, Clip, Trim},
     text::{CH, CW, Fonts, char_cols},
+    ways::Course,
 };
 
 /// Fast at first, then a soft landing.
@@ -102,6 +103,17 @@ impl Run {
 
     pub fn over(&self, now: Duration) -> bool {
         self.at(now) >= 1.0
+    }
+
+    /// Takes over from something that ran the other way and had got as far as `there`, so nothing jumps.
+    pub fn after(self, there: f32) -> Self {
+        let gone = Duration::from_secs_f32(self.seconds * (1.0 - there.clamp(0.0, 1.0)));
+        Self { start: self.start.saturating_sub(gone), ..self }
+    }
+
+    /// A number that is its own, and stays the same.
+    pub fn dice(&self) -> u32 {
+        self.start.as_millis() as u32
     }
 }
 
@@ -215,7 +227,8 @@ impl Fx {
     pub fn new(renderer: &mut GlesRenderer, look: &Look, fonts: &mut Fonts) -> Self {
         use UniformType::{_1f, _2f, _3f};
         let runes = texture_shader(renderer, include_str!("runes.frag"),
-            &[("full", _2f), ("size", _2f), ("origin", _2f), ("amount", _1f), ("time", _1f), ("runes", _1f), ("ink", _3f)]);
+            &[("full", _2f), ("size", _2f), ("amount", _1f), ("time", _1f), ("effect", _1f), ("course", _1f), ("way", _2f), ("pattern", _1f),
+                ("ragged", _1f), ("trail", _1f), ("zoom", _1f), ("shuffle", _1f), ("runes", _1f), ("ink", _3f), ("ink2", _3f)]);
         let clip = texture_shader(renderer, include_str!("clip.frag"), &[]);
         let shape = shapes::compile(renderer).inspect_err(|err| warn!("windows have no lines around them: {err}")).ok();
         let mut wrong = Vec::new();
@@ -302,7 +315,7 @@ impl Fx {
 
     /// The picture on its way, by a shader: `amount` 0 is nothing, 1 is the picture itself.
     #[allow(clippy::too_many_arguments)]
-    pub fn magic(&self, effect: Effect, closing: bool, shot: &Shot, at: Px, amount: f32, alpha: f32, clip: Option<Clip>, look: &Look, time: Duration) -> Elem {
+    pub fn magic(&self, effect: Effect, course: Course, closing: bool, shot: &Shot, at: Px, amount: f32, alpha: f32, look: &Look, time: Duration) -> Elem {
         let [r, g, b, _] = shapes::parts(look.theme.accent);
         let full = smithay::backend::renderer::Texture::size(&shot.texture);
         // small numbers, or the shader runs out of digits
@@ -315,15 +328,26 @@ impl Fx {
         ];
         if effect == Effect::Own && let Some(program) = &self.effect {
             uniforms.extend([Uniform::new("closing", UniformValue::_1f(closing as u8 as f32)), Uniform::new("accent", UniformValue::_3f(r, g, b))]);
-            return self.element(shot, at, alpha, clip, Some((program.clone(), uniforms)));
+            return self.element(shot, at, alpha, None, Some((program.clone(), uniforms)));
         }
-        let Some(program) = &self.runes else { return self.plain(shot, at, amount * alpha, clip) };
+        let Some(program) = &self.runes else { return self.plain(shot, at, amount * alpha, None) };
+        let one = |name, n: f32| Uniform::new(name, UniformValue::_1f(n));
+        let (kind, way) = course.numbers();
+        // both together can't be more than there is time for
+        let trail = (look.runes_trail as f32 / 100.0).clamp(0.02, 1.0);
+        let ink = |along: f32| {
+            let [r, g, b, _] = shapes::parts(if look.runes_colors.is_empty() { look.theme.accent } else { look.runes_colors.at(along) });
+            UniformValue::_3f(r, g, b)
+        };
         uniforms.extend([
-            Uniform::new("origin", pair(shot.size.w / 2, shot.size.h / 2)),
-            Uniform::new("runes", UniformValue::_1f(self.magic as f32)),
-            Uniform::new("ink", UniformValue::_3f(r, g, b)),
+            one("effect", match effect { Effect::Unroll => 1.0, Effect::Glitch => 2.0, _ => 0.0 }),
+            one("course", kind), Uniform::new("way", UniformValue::_2f(way.0, way.1)),
+            one("pattern", look.runes_pattern as u8 as f32),
+            one("ragged", (look.runes_ragged as f32 / 100.0).min(1.0 - trail)), one("trail", trail),
+            one("zoom", look.runes_size), one("shuffle", look.runes_shuffle as f32), one("runes", self.magic as f32),
+            Uniform::new("ink", ink(0.0)), Uniform::new("ink2", ink(1.0)),
         ]);
-        self.element(shot, at, alpha, clip, Some((program.clone(), uniforms)))
+        self.element(shot, at, alpha, None, Some((program.clone(), uniforms)))
     }
 
     /// The whole screen as the user's shader shows it. `size` is in pixels of the monitor.
@@ -405,17 +429,22 @@ impl RenderElement<GlesRenderer> for Shown {
 }
 
 /// Where a thing is drawn and how solid it is while it comes (`t` from 0 to 1) or goes (from 1 to 0).
-pub fn pose(effect: Effect, area: Px, t: f32) -> (Px, f32) {
+pub fn pose(effect: Effect, course: Course, area: Px, t: f32, look: &Look) -> (Px, f32) {
     match effect {
         Effect::Pop => {
-            let size = 0.86 + 0.14 * t;
+            let from = look.pop_size as f32 / 100.0;
+            let size = (from + (1.0 - from) * t).max(0.0);
             let (w, h) = (area.size.w as f32 * size, area.size.h as f32 * size);
-            let at = area.loc + Point::from((((area.size.w as f32 - w) / 2.0) as i32, ((area.size.h as f32 - h) / 2.0) as i32));
-            (Rectangle::new(at, (w as i32, h as i32).into()), t)
+            let hold = course.holds((area.size.w, area.size.h));
+            let at = area.loc + Point::from((((area.size.w as f32 - w) * hold.0) as i32, ((area.size.h as f32 - h) * hold.1) as i32));
+            (Rectangle::new(at, ((w as i32).max(1), (h as i32).max(1)).into()), t)
         }
-        Effect::Slide => (Rectangle::new(area.loc + Point::from((0, (90.0 * (1.0 - t)) as i32)), area.size), t),
+        Effect::Slide => {
+            let ((x, y), by) = (course.slides(), look.slide_by as f32 * (1.0 - t));
+            (Rectangle::new(area.loc + Point::from(((x * by) as i32, (y * by) as i32)), area.size), t)
+        }
         Effect::Fade => (area, t),
-        Effect::Runes | Effect::Own | Effect::Off => (area, 1.0),
+        Effect::Runes | Effect::Unroll | Effect::Glitch | Effect::Own | Effect::Off => (area, 1.0),
     }
 }
 
@@ -435,6 +464,8 @@ pub struct Ghost {
     pub run: Run,
     /// flies into this place, instead of leaving as windows do
     pub into: Option<Px>,
+    /// all of it in one picture, frame included
+    pub whole: Option<Shot>,
 }
 
 #[cfg(test)]
@@ -449,8 +480,12 @@ mod tests {
         assert_eq!((run.at(ms(500)), run.at(ms(1100)), run.at(ms(1200)), run.at(ms(9000))), (0.0, 0.5, 1.0, 1.0));
         look.speed = 2.0;
         assert!(Run::new(ms(0), 200, &look).over(ms(100)));
+        // half way in and back out again: it goes on from there
+        let back = Run::new(ms(5000), 200, &look).after(0.25);
+        assert!((1.0 - back.at(ms(5000)) - 0.25).abs() < 0.01 && back.over(ms(5026)));
         look.animations = false;
         assert!(Run::new(ms(0), 200, &look).over(ms(0)));
+        assert!(Run::new(ms(0), 200, &look).after(0.3).over(ms(0)));
         assert_eq!((ease(0.0), ease(1.0), ease(7.0)), (0.0, 1.0, 1.0));
     }
 
@@ -495,8 +530,15 @@ mod tests {
     #[test]
     fn every_effect_ends_where_the_window_is() {
         let area = crate::canvas::px(10, 20, 300, 200);
-        for effect in [Effect::Runes, Effect::Pop, Effect::Slide, Effect::Fade, Effect::Off] {
-            assert_eq!(pose(effect, area, 1.0), (area, 1.0), "{effect:?}");
+        let look = Look::default();
+        for effect in [Effect::Runes, Effect::Unroll, Effect::Glitch, Effect::Pop, Effect::Slide, Effect::Fade, Effect::Off] {
+            for course in [Course::Edges, Course::Round((3.0, 9.0)), Course::Line((-1.0, 0.0)), Course::Line((0.5, 0.5))] {
+                assert_eq!(pose(effect, course, area, 1.0, &look), (area, 1.0), "{effect:?}");
+            }
         }
+        // from a bar at the top it grows downwards, and slides down
+        let top = Course::Line((0.0, 1.0));
+        assert_eq!(pose(Effect::Pop, top, area, 0.0, &look).0, crate::canvas::px(31, 20, 258, 172));
+        assert_eq!(pose(Effect::Slide, top, area, 0.0, &look).0, crate::canvas::px(10, -70, 300, 200));
     }
 }

@@ -28,6 +28,7 @@ use crate::{
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
+    ways::Course,
     motion::{Moves, Run, Shot, lerp},
     rules::{self, Rule},
     shapes::Trim,
@@ -85,6 +86,10 @@ pub struct Win {
     /// the app as it looked in its old size, and as it is now
     pub old: Option<Shot>,
     pub live: Option<Shot>,
+    /// it and its frame in one picture while it is being written, the button it comes from, and its way
+    pub whole: Option<Shot>,
+    pub from: Option<Px>,
+    pub course: Course,
     /// the app's last picture, taken when it was about to be gone
     pub last: Option<Shot>,
 }
@@ -192,7 +197,7 @@ pub struct Wm {
     pub waiting: Vec<Waiting>,
     pub trees: [Tree; WORKSPACES],
     pub ws: usize,
-    before: usize,
+    pub before: usize,
     /// the windows are out of the way, to see the desktop
     pub bare: bool,
     /// least to most recently used
@@ -294,7 +299,7 @@ impl Wm {
     }
 
     /// The workspaces that can be seen now.
-    pub fn scene(&self, now: Duration, screen: Size<i32, Logical>) -> Vec<Seen> {
+    pub fn scene(&self, now: Duration, screen: Size<i32, Logical>, down: bool) -> Vec<Seen> {
         let lift = self.lift_at(now);
         if lift >= 1.0 {
             return Vec::new();
@@ -303,7 +308,10 @@ impl Wm {
         let camera = self.camera_at(now);
         if camera != self.ws as f32 {
             return (0..WORKSPACES).filter(|ws| (*ws as f32 - camera).abs() < 1.0)
-                .map(|ws| (ws, (((ws as f32 - camera) * screen.w as f32).round() as i32, y), 1.0)).collect();
+                .map(|ws| {
+                    let far = |size: i32| ((ws as f32 - camera) * size as f32).round() as i32;
+                    (ws, if down { (0, y + far(screen.h)) } else { (far(screen.w), y) }, 1.0)
+                }).collect();
         }
         match self.leaving.filter(|(old, run)| !run.over(now) && *old != self.ws) {
             Some((old, run)) => vec![(self.ws, (0, y), run.at(now)), (old, (0, y), 1.0 - run.at(now))],
@@ -569,8 +577,8 @@ impl Rune {
             above: self.stays_above(&window), top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
-            open: (look.open != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
-            had_focus: false, lit: None, old: None, live: None, last: None, look: own, pocket: None,
+            open: (look.opens() != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
+            had_focus: false, lit: None, old: None, live: None, whole: None, from: None, course: Course::Edges, last: None, look: own, pocket: None,
         };
         if floating {
             let (w, h) = cells(geo, drawn).0;
@@ -914,11 +922,13 @@ impl Rune {
     }
 
     fn show_one(&mut self, id: u64) {
+        let button = self.window_button(id);
         let Some(win) = self.wm.get_mut(id) else { return };
-        if std::mem::take(&mut win.minimized) && self.config.look.open != Effect::Off {
+        if std::mem::take(&mut win.minimized) && self.config.look.opens() != Effect::Off {
             let look = win.look.clone();
             let look = look.as_deref().unwrap_or(&self.config.look);
             win.open = Some(Run::new(self.clock.now().into(), look.open_time as u32, look).along(look.open_curve));
+            win.from = button;
         }
         let ws = win.ws;
         if !win.floating && !self.wm.trees[ws].has(id) {
@@ -969,9 +979,9 @@ impl Rune {
         let (now, look) = (self.time(), &self.config.look);
         let camera = self.wm.camera_at(now);
         (self.wm.camera, self.wm.leaving, self.wm.jump) = (None, None, true);
-        match look.switch {
+        match look.switches() {
             Switch::Slide => self.wm.camera = Some((camera, Run::new(now, look.switch_time as u32, look).along(look.switch_curve))),
-            Switch::Runes => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32, look))),
+            Switch::Runes | Switch::Unroll | Switch::Glitch => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32, look))),
             Switch::Fade => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32 / 2, look))),
             Switch::Off => {}
         }
@@ -1107,8 +1117,13 @@ impl Rune {
         }
     }
 
+    /// Where the bar shows this window.
+    fn window_button(&self, id: u64) -> Option<Px> {
+        self.ui.parts.iter().find(|(_, part)| *part == crate::ui::BarPart::Window(id)).map(|(r, _)| *r)
+    }
+
     fn minimize_one(&mut self, id: u64) {
-        self.leave(id, None);
+        self.leave(id, self.window_button(id));
         let Some(win) = self.wm.get_mut(id) else { return };
         win.minimized = true;
         win.fullscreen = false;

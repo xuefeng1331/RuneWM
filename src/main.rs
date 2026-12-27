@@ -48,6 +48,7 @@ mod text;
 mod theme;
 mod tray;
 mod ui;
+mod ways;
 mod widgets;
 mod xwayland;
 

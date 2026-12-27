@@ -53,6 +53,8 @@ pub struct Ui {
     pub snow: Snow,
     pub menu: Option<Menu>,
     pub menu_gone: Option<(Menu, Run)>,
+    /// the part of the bar that was just pressed
+    pub button: Option<Px>,
     pub notes: Vec<Note>,
     pub notes_gone: Vec<Leaving>,
     pub stats: Stats,
@@ -75,7 +77,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(),
+            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(),
              language: String::new(), mode: String::new(),
         }
     }

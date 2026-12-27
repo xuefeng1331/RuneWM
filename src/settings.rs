@@ -2,6 +2,7 @@
 
 use crate::{
     config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title},
+    ways::{Pattern, Travel, Way},
 };
 
 /// What a setting can be.
@@ -147,6 +148,7 @@ const fn n(from: f32, to: f32, step: f32, unit: &'static str) -> What {
 use What::{Colour, Ideas, Lines, Names, Pick, Refresh, Resolution, Text, Theme};
 const ON: What = What::Switch;
 const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 100 50", "0 50 100 50", "0 0 50 50", "50 0 50 50", "0 50 50 50", "50 50 50 50", "0 0 33 100", "25 10 50 80", "maximize", "off"]);
+const MOVES: &str = "animations=on&calm=off";
 const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 /// a picture of the user's, not a drawing of ours
@@ -311,12 +313,35 @@ pub const PAGES: &[Page] = &[
     Page { name: "Animations", icon: '\u{f070e}', groups: &[
         g("Animations", &[
             s("animations", "Animations", ON, "Turn this off and everything happens at once"),
+            s("calm", "Calm", ON, "Nothing moves, things only fade in and out").when("animations=on"),
             s("speed", "Animation speed", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast, 0.5 takes twice as long").when("animations=on"),
         ]),
-        g("Windows and workspaces", &[
-            s("open", "Windows appear", Names(Effect::NAMES), "Runecast writes the window, letter by letter").when("animations=on"),
-            s("close", "Windows disappear", Names(Effect::NAMES), "Runecast lets it crumble into letters").when("animations=on"),
-            s("switch", "Workspaces change", Names(Switch::NAMES), "How you get from one workspace to the next").when("animations=on"),
+        g("Windows", &[
+            s("open", "Windows appear", Names(Effect::NAMES), "Runecast writes the window, letter by letter").when(MOVES),
+            s("open_from", "From", Names(Way::NAMES), "Auto is the side of the screen where the window is").when(MOVES),
+            s("close", "Windows disappear", Names(Effect::NAMES), "Runecast lets it crumble into letters").when(MOVES),
+            s("close_to", "To", Names(Way::NAMES), "The last bit of a window is seen there").when(MOVES),
+        ]),
+        g("Menus and notifications", &[
+            s("menu_open", "Menus appear", Names(Effect::OR_SAME), "Also this window, the app list and the power menu").when(MOVES),
+            s("menu_close", "Menus disappear", Names(Effect::OR_SAME), "How a menu goes away").when(MOVES),
+            s("menu_from", "Menus come from", Names(Way::NAMES), "Auto is the side where the button is that opens it").when(MOVES),
+            s("notes_open", "Notifications appear", Names(Effect::OR_SAME), "How a new notification comes in").when(MOVES),
+            s("notes_close", "Notifications disappear", Names(Effect::OR_SAME), "How it goes away").when(MOVES),
+            s("notes_from", "Notifications come from", Names(Way::NAMES), "Auto is the side of the screen they are at").when(MOVES),
+        ]),
+        g("Workspaces", &[
+            s("switch", "Workspaces change", Names(Switch::NAMES), "How you get from one workspace to the next").when(MOVES),
+            s("switch_way", "Workspaces lie", Names(Travel::NAMES), "Auto goes the same way as the bar").when("animations=on&calm=off&switch!=fade|off"),
+        ]),
+        g("Runecast", &[
+            s("runes_pattern", "Pattern", Names(Pattern::NAMES), "How the letters spread over the window").when(MOVES),
+            s("runes_colors", "Colors", What::Text, "One or two colors for the letters at the front").empty("the accent color").when(MOVES)
+                .note("such as `#ff5f9e #ffd75f`"),
+            s("runes_size", "Size of the letters", n(0.5, 6.0, 0.5, "x"), "1 is as big as the text of RuneWM").when(MOVES),
+            s("runes_trail", "How long letters stay", n(5.0, 90.0, 5.0, "%"), "Until the window itself is there").when(MOVES).expert(),
+            s("runes_ragged", "Torn edge", n(0.0, 90.0, 2.0, "%"), "0% is a clean edge, a lot looks like dust").when(MOVES).expert(),
+            s("runes_shuffle", "Letters change", n(0.0, 60.0, 2.0, " times a second|never"), "How often each letter turns into another").when(MOVES).expert(),
         ]),
         g("Timing", &[
             s("curve", "Curve", CURVES, "How movements start and stop").when("animations=on")
@@ -324,11 +349,16 @@ pub const PAGES: &[Page] = &[
             s("open_time", "Time to appear", n(0.0, 3000.0, 20.0, "ms"), "1000 ms are one second").when("animations=on").expert(),
             s("close_time", "Time to disappear", n(0.0, 3000.0, 20.0, "ms"), "0 lets windows vanish at once").when("animations=on").expert(),
             s("move_time", "Time to move", n(0.0, 3000.0, 20.0, "ms"), "When windows change their place or size").when("animations=on").expert(),
+            s("menu_time", "Time of a menu", n(0.0, 3000.0, 20.0, "ms"), "Menus and notifications; they go a bit faster than they come").when("animations=on").expert(),
             s("switch_time", "Time to change the workspace", n(0.0, 3000.0, 20.0, "ms"), "How long the way to another workspace takes").when("animations=on").expert(),
             s("open_curve", "Curve of appearing", OWN_CURVES, "Only for windows that appear").empty("same as Curve").when("animations=on").expert(),
             s("close_curve", "Curve of disappearing", OWN_CURVES, "Only for windows that disappear").empty("same as Curve").when("animations=on").expert(),
             s("move_curve", "Curve of moving", OWN_CURVES, "Only for windows that change their place or size").empty("same as Curve").when("animations=on").expert(),
             s("switch_curve", "Curve of changing the workspace", OWN_CURVES, "Only for the way to another workspace").empty("same as Curve").when("animations=on").expert(),
+        ]),
+        g("Pop and slide", &[
+            s("pop_size", "Pop starts at", n(0.0, 200.0, 2.0, "%"), "Of its size; above 100% it comes down from above").when(MOVES).expert(),
+            s("slide_by", "Slide goes", n(0.0, 2000.0, 10.0, "px"), "How far away it starts").when(MOVES).expert(),
         ]),
         g("Shaders", &[
             s("effect_shader", "Own window effect", Pick(List::Shaders), "A shader file, for windows that appear or disappear with own").expert()
@@ -522,7 +552,34 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("frame", "own") => "Runeframe",
         ("open" | "close", "runes") => "Runecast",
         ("open" | "close", "own") => "own shader",
-        ("switch", "runes") => "Runecast",
+        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close", "runes") => "Runecast",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close", "same") => "same as windows",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close", "own") => "own shader",
+        ("open_from", "auto") => "where the window is",
+        ("close_to", "auto") => "where the window is",
+        ("menu_from", "auto") => "the side of its button",
+        ("notes_from", "auto") => "the side they are at",
+        ("menu_from", "pointer") => "the button itself",
+        ("open_from" | "close_to" | "menu_from" | "notes_from", way) => match way {
+            "center" => "the middle",
+            "edges" => "all the edges",
+            "left" => "the left",
+            "right" => "the right",
+            "top" => "the top",
+            "bottom" => "the bottom",
+            "topleft" => "the top left corner",
+            "topright" => "the top right corner",
+            "bottomleft" => "the bottom left corner",
+            "bottomright" => "the bottom right corner",
+            "doors" => "the middle line, like a door",
+            "curtain" => "both sides, like a curtain",
+            "pointer" => "the pointer",
+            "random" => "somewhere else each time",
+            _ => return None,
+        },
+        ("switch_way", "auto") => "like the bar",
+        ("switch_way", "across") => "side by side",
+        ("switch_way", "down") => "below each other",
         ("wallpaper_as", "letters") => "letterscape",
         ("window_mode", "tiles") => "tiles, like Hyprland",
         ("window_mode", "free") => "free, like Windows",

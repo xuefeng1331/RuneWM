@@ -270,7 +270,7 @@ def test_pick_from_a_list(n):
     n.msg("do", "set", "animations", "on")
     mark(n, "Windows appear")
     press(n, "field")
-    assert [b for b in buttons(n) if b.startswith("pick")] == ["pick Runecast", "pick pop", "pick slide", "pick fade", "pick own shader", "pick off"], buttons(n)
+    assert [b for b in buttons(n) if b.startswith("pick")] == ["pick Runecast", "pick unroll", "pick glitch", "pick pop", "pick slide", "pick fade", "pick own shader", "pick off"], buttons(n)
     n.still()
     press(n, "pick fade")
     assert "open = fade" in saved(n) and not any(r.startswith("list") for r in rows(n)), rows(n)

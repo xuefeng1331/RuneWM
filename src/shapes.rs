@@ -63,6 +63,10 @@ impl Blend {
         (out.colours.len() <= 4 && (out.text.is_empty() || !out.colours.is_empty())).then_some(out)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.colours.is_empty()
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

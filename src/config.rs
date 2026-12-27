@@ -30,6 +30,7 @@ use crate::{
     state::Rune,
     text::{Rgb, char_cols, text_cols},
     theme::{self, Theme},
+    ways::{Pattern, Travel, Way},
 };
 
 /// Choices that have a name in the config file.
@@ -41,7 +42,7 @@ macro_rules! named {
         impl $name {
             pub const NAMES: &[&str] = &[$($text),*];
         }
-        impl Field for $name {
+        impl $crate::config::Field for $name {
             fn read(text: &str) -> Option<Self> {
                 match text { $($text => Some(Self::$var),)* _ => None }
             }
@@ -51,6 +52,7 @@ macro_rules! named {
         }
     };
 }
+pub(crate) use named;
 
 named!(/// The lines around windows. Retro is brackets and double lines, own is whatever is in `frame_text`.
     Frame { Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
@@ -61,11 +63,11 @@ named!(Bar { Top = "top", Bottom = "bottom", Left = "left", Right = "right", Off
 named!(/// Pills is one for each part, island is one for all of them, boxes are [ brackets ].
     BarStyle { Pills = "pills", Island = "island", Boxes = "boxes", Solid = "solid", Slim = "slim" });
 named!(/// How windows come and go.
-    Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
+    Effect { Runes = "runes", Unroll = "unroll", Glitch = "glitch", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
 named!(/// What shows where a window can be seen through.
     Behind { Clear = "clear", Colour = "color" });
 named!(/// How workspaces change.
-    Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
+    Switch { Slide = "slide", Runes = "runes", Unroll = "unroll", Glitch = "glitch", Fade = "fade", Off = "off" });
 named!(/// What becomes of a window that has no wish of its own.
     WindowMode { Tiles = "tiles", Free = "free" });
 named!(/// Which side of a tile the next one takes.
@@ -93,8 +95,11 @@ impl Frame {
 impl Effect {
     /// Whether a shader does it, with a picture of the window.
     pub fn magic(self) -> bool {
-        matches!(self, Self::Runes | Self::Own)
+        matches!(self, Self::Runes | Self::Unroll | Self::Glitch | Self::Own)
     }
+
+    /// The choices of things that may do as windows do.
+    pub const OR_SAME: &[&str] = &["same", "runes", "unroll", "glitch", "pop", "slide", "fade", "own", "off"];
 }
 
 /// The parts the bar can show.
@@ -218,10 +223,34 @@ pub struct Look {
     pub snow_amount: i32,
     pub snow_speed: f32,
     pub animations: bool,
+    /// nothing moves, it only fades
+    pub calm: bool,
     pub speed: f32,
     pub open: Effect,
     pub close: Effect,
     pub switch: Switch,
+    pub open_from: Way,
+    pub close_to: Way,
+    /// for menus and for notifications; nothing is the same as windows
+    pub menu_open: Option<Effect>,
+    pub menu_close: Option<Effect>,
+    pub menu_from: Way,
+    pub menu_time: i32,
+    pub notes_open: Option<Effect>,
+    pub notes_close: Option<Effect>,
+    pub notes_from: Way,
+    pub switch_way: Travel,
+    /// percent of the size something pops up from, and pixels it slides
+    pub pop_size: i32,
+    pub slide_by: i32,
+    pub runes_pattern: Pattern,
+    /// percent
+    pub runes_ragged: i32,
+    pub runes_trail: i32,
+    pub runes_size: f32,
+    /// times a second
+    pub runes_shuffle: i32,
+    pub runes_colors: Blend,
     /// milliseconds
     pub open_time: i32,
     pub close_time: i32,
@@ -412,9 +441,50 @@ pub struct Config {
 }
 
 impl Look {
-    /// Whether things that go do so step by step.
-    pub fn leaves(&self) -> bool {
-        self.animations && self.close != Effect::Off
+    /// What is left of an effect for people who don't want things to move.
+    fn calmed(&self, effect: Effect) -> Effect {
+        match effect {
+            _ if !self.animations => Effect::Off,
+            Effect::Off => Effect::Off,
+            _ if self.calm => Effect::Fade,
+            effect => effect,
+        }
+    }
+
+    pub fn opens(&self) -> Effect {
+        self.calmed(self.open)
+    }
+
+    pub fn closes(&self) -> Effect {
+        self.calmed(self.close)
+    }
+
+    /// How menus come, and how they go.
+    pub fn menus(&self) -> (Effect, Effect) {
+        (self.calmed(self.menu_open.unwrap_or(self.open)), self.calmed(self.menu_close.unwrap_or(self.close)))
+    }
+
+    /// The same for notifications.
+    pub fn cards(&self) -> (Effect, Effect) {
+        (self.calmed(self.notes_open.unwrap_or(self.open)), self.calmed(self.notes_close.unwrap_or(self.close)))
+    }
+
+    /// How workspaces change.
+    pub fn switches(&self) -> Switch {
+        match self.switch {
+            _ if !self.animations => Switch::Off,
+            Switch::Off => Switch::Off,
+            _ if self.calm => Switch::Fade,
+            switch => switch,
+        }
+    }
+
+    /// Whether workspaces lie below each other, and not side by side.
+    pub fn downwards(&self) -> bool {
+        match self.switch_way {
+            Travel::Auto => matches!(self.bar, Bar::Left | Bar::Right),
+            way => way == Travel::Down,
+        }
     }
 
     /// The letters of the animations and the rain.
@@ -492,6 +562,25 @@ impl Default for Look {
             open: Effect::Runes,
             close: Effect::Runes,
             switch: Switch::Slide,
+            calm: false,
+            open_from: Way::Auto,
+            close_to: Way::Auto,
+            menu_open: None,
+            menu_close: None,
+            menu_from: Way::Auto,
+            menu_time: 260,
+            notes_open: None,
+            notes_close: None,
+            notes_from: Way::Auto,
+            switch_way: Travel::Auto,
+            pop_size: 86,
+            slide_by: 90,
+            runes_pattern: Pattern::Wave,
+            runes_ragged: 16,
+            runes_trail: 34,
+            runes_size: 1.0,
+            runes_shuffle: 22,
+            runes_colors: Blend::default(),
             open_time: 420,
             close_time: 420,
             move_time: 260,
@@ -659,6 +748,12 @@ impl Field for Option<Curve> {
     fn text(&self) -> String { self.map_or(String::new(), |c| c.text()) }
 }
 
+/// one of its own, or the one windows have
+impl Field for Option<Effect> {
+    fn read(text: &str) -> Option<Self> { if text == "same" { Some(None) } else { Effect::read(text).map(Some) } }
+    fn text(&self) -> String { self.map_or("same".into(), |e| e.text()) }
+}
+
 impl Field for Blend {
     fn read(text: &str) -> Option<Self> { Self::parse(text) }
     fn text(&self) -> String { self.text().into() }
@@ -713,6 +808,12 @@ fields! {
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
     "curve" => look.curve, "open_curve" => look.open_curve, "close_curve" => look.close_curve, "move_curve" => look.move_curve, "switch_curve" => look.switch_curve,
+    "calm" => look.calm, "open_from" => look.open_from, "close_to" => look.close_to, "switch_way" => look.switch_way,
+    "menu_open" => look.menu_open, "menu_close" => look.menu_close, "menu_from" => look.menu_from, "menu_time" => look.menu_time,
+    "notes_open" => look.notes_open, "notes_close" => look.notes_close, "notes_from" => look.notes_from,
+    "pop_size" => look.pop_size, "slide_by" => look.slide_by,
+    "runes_pattern" => look.runes_pattern, "runes_ragged" => look.runes_ragged, "runes_trail" => look.runes_trail, "runes_size" => look.runes_size,
+    "runes_shuffle" => look.runes_shuffle, "runes_colors" => look.runes_colors,
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
     "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_width" => look.bar_width, "bar_hide" => look.bar_hide, "tray_theme" => look.tray_theme, "sunday" => sunday, "clock_side" => look.clock_side, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
     "workspace_letters" => look.workspace_letters,
@@ -741,7 +842,8 @@ pub const FOR_WINDOWS: &[&str] = &[
     "theme", "background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert",
     "frame", "frame_text", "border", "radius", "gaps", "title", "title_text", "buttons", "button_text", "buttons_side", "darken",
     "frame_colors", "frame_colors_inactive", "frame_spin", "shadow", "shadow_strength", "shadow_color", "behind",
-    "open", "close", "open_time", "close_time", "open_curve", "close_curve",
+    "open", "close", "open_time", "close_time", "open_curve", "close_curve", "open_from", "close_to", "pop_size", "slide_by",
+    "runes_pattern", "runes_ragged", "runes_trail", "runes_size", "runes_shuffle", "runes_colors",
 ];
 
 const COLOURS: [&str; 9] = ["background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert"];
