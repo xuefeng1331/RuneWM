@@ -18,6 +18,8 @@ const HISTORY: usize = 10;
 pub struct Stats {
     /// percent, newest last; always as many, so the bar never has to make room
     pub cpu: VecDeque<u8>,
+    /// the last minutes: percent of processor and memory, bytes a second in and out
+    pub long: VecDeque<[f32; 4]>,
     pub ram_gib: f32,
     /// all there is
     pub ram_total: f32,
@@ -48,7 +50,7 @@ impl Disk {
 
 impl Default for Stats {
     fn default() -> Self {
-        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, sound: Sound::default(), battery: None, temp: None, disk: None, traffic: (0, 0), light: None }
+        Self { cpu: VecDeque::from([0; HISTORY]), long: VecDeque::new(), ram_gib: 0.0, ram_total: 0.0, sound: Sound::default(), battery: None, temp: None, disk: None, traffic: (0, 0), light: None }
     }
 }
 
@@ -120,6 +122,14 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
             }
             if tick || stats.ram_gib == 0.0 {
                 (stats.ram_gib, stats.ram_total) = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or_default();
+            }
+            if tick {
+                let ram = stats.ram_gib / stats.ram_total.max(0.1) * 100.0;
+                stats.long.push_back([stats.cpu.back().copied().unwrap_or(0) as f32, ram, stats.traffic.0 as f32, stats.traffic.1 as f32]);
+                // as many as the widest graph has columns
+                if stats.long.len() > 120 {
+                    stats.long.pop_front();
+                }
             }
             stats.sound = Sound::ask(APPS.load(Relaxed));
             stats.battery = battery(Path::new("/sys/class/power_supply"));
@@ -233,6 +243,32 @@ pub fn uptime() -> u64 {
     text.split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60
 }
 
+/// Seconds until a day: `2027-01-01`, or `12-24` for every year, both with a time after it if one wants. Zero once it has begun.
+pub fn until(text: &str) -> Option<i64> {
+    let (date, time) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
+    let parts: Vec<i32> = date.split('-').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    let (hour, minute) = if time.is_empty() { (0, 0) } else { let (h, m) = time.trim().split_once(':')?; (h.parse().ok()?, m.parse().ok()?) };
+    let (year, month, day) = match parts[..] { [y, m, d] => (Some(y), m, d), [m, d] => (None, m, d), _ => return None };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(0..24).contains(&hour) || !(0..60).contains(&minute) || year.is_some_and(|y| !(1970..=9999).contains(&y)) {
+        return None;
+    }
+    // SAFETY: plain libc calls on our own memory
+    unsafe {
+        let time = libc::time(std::ptr::null_mut());
+        let mut now: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&time, &mut now);
+        let to = |year: i32| {
+            let mut t: libc::tm = std::mem::zeroed();
+            (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_min, t.tm_isdst) = (year - 1900, month - 1, day, hour, minute, -1);
+            libc::mktime(&mut t)
+        };
+        let this = now.tm_year + 1900;
+        // the whole day counts as the day
+        let next = year.map_or_else(|| if to(this) + 86_400 > time { to(this) } else { to(this + 1) }, to);
+        Some((next - time).max(0))
+    }
+}
+
 /// The month that many from now: its name, and its weeks in columns of three letters, each with the column that is today.
 pub fn month(from_now: i32, sunday: bool) -> (String, Vec<(String, Option<u8>)>) {
     // SAFETY: plain libc calls on our own memory
@@ -299,6 +335,18 @@ mod tests {
     use super::*;
 
     /// Whatever is measured, the bar stays as wide as it is.
+    #[test]
+    fn days_to_come() {
+        let day = 86_400;
+        assert!(until("01-01").is_some_and(|n| n <= 366 * day) && until("2000-01-01") == Some(0));
+        let today = clock(c"%m-%d");
+        assert_eq!(until(&format!("{today} 00:00")), Some(0), "all of the day is the day");
+        assert!(until(&clock(c"%Y-12-31 23:59")).is_some_and(|n| n > 0));
+        for bad in ["", "x", "13-01", "00-10", "2027-01", "1-2-3-4", "12-24 25:00", "12-24 1", "99999-01-01", "-1", "2147483647-01-01"] {
+            assert!(until(bad).is_none(), "{bad}");
+        }
+    }
+
     #[test]
     fn always_as_wide() {
         let mut s = Stats { ram_total: 15.6, ..Stats::default() };

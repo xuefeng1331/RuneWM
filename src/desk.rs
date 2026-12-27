@@ -69,6 +69,8 @@ pub struct Desk {
     /// drawings of the user's own: what they are for, and four lines
     art: Vec<(Vec<String>, [String; 4])>,
     art_file: String,
+    /// the settings with the colours that widgets have, if those are others
+    dress: Option<Box<Config>>,
     ids: Option<[smithay::backend::renderer::element::Id; 2]>,
 }
 
@@ -205,6 +207,12 @@ impl Rune {
                 Vec::new()
             })
         };
+        let hues = &self.config.widgets.colors;
+        self.desk.dress = (!hues.is_empty()).then(|| {
+            let mut own = Box::new(self.config.clone());
+            (own.look.theme.accent, own.look.theme.accent2) = (hues.at(0.0), hues.at(1.0));
+            own
+        });
         // sizes and frames are other pictures
         self.desk.icons.clear();
         self.desk.pictures.clear();
@@ -620,8 +628,9 @@ impl Rune {
             return false;
         }
         let room = self.menu_room();
+        let dress = self.desk.dress.as_deref().unwrap_or(&self.config);
         let facts = Facts {
-            config: &self.config, stats: &self.ui.stats, player: self.player.as_ref(), notes: &self.desk.found.notes, art: self.desk.found.art.as_ref(), own: &self.widgets,
+            config: dress, stats: &self.ui.stats, player: self.player.as_ref(), notes: &self.desk.found.notes, art: self.desk.found.art.as_ref(), own: &self.widgets,
         };
         let set = &self.config.widgets;
         // a clock that shows seconds
@@ -630,16 +639,20 @@ impl Rune {
         let on: Vec<(Which, Place)> = on.filter(|(_, place)| *place != Place::Off).collect();
         let mut sizes = Vec::new();
         for (which, place) in &on {
+            let own = WIDGETS.iter().position(|(.., w)| w == which).map_or(1.0, |i| set.zooms[i]);
+            let size = (set.size * own).clamp(0.25, 8.0);
             let (picture, buttons) = self.desk.pictures.entry(*which).or_default();
             picture.show((self.config.look.stamp, facts.stamp(*which)), || {
                 let sheet = facts.sheet(*which);
                 let rim = widgets::rim(&self.config);
-                *buttons = sheet.buttons.iter().map(|(row, from, to, act)| (px(rim.0 + from * CW, rim.1 + row * CH - 4, (to - from) * CW, CH + 8), act.clone())).collect();
-                widgets::paint(&sheet, &self.config, &mut self.fonts)
+                let real = |n: i32| (n as f32 * size) as i32;
+                *buttons = sheet.buttons.iter().map(|(row, from, to, act)| (px(real(rim.0 + from * CW), real(rim.1 + row * CH - 4), real((to - from) * CW), real(CH + 8)), act.clone())).collect();
+                widgets::paint(&sheet, dress, size, &mut self.fonts)
             });
-            sizes.push((*place, picture.size()));
+            let (w, h) = picture.size();
+            sizes.push((*place, ((w as f32 * size) as i32, (h as f32 * size) as i32)));
         }
-        let places = widgets::places(&sizes, widget_room(room, &self.config));
+        let places = widgets::places(&sizes, widget_room(room, &self.config), set.gap);
         self.desk.shown = on.iter().zip(places).map(|((which, _), place)| {
             let place = match &self.desk.held { Some(Held::Widget { which: held, at, moved: true, .. }) if held == which => *at, _ => place };
             Shown { which: *which, place, buttons: self.desk.pictures[which].1.clone() }
@@ -668,13 +681,14 @@ impl Rune {
 fn widget_room(room: Px, config: &Config) -> Px {
     // a sigil at the top or at the bottom has a line of its own
     let look = &config.look;
-    let tall = 24 + if look.signature.is_empty() { 0 } else { (CH as f32 * look.signature_size) as i32 + 4 };
+    let edge = config.widgets.margin.min(room.size.w / 3).min(room.size.h / 3);
+    let tall = edge + if look.signature.is_empty() { 0 } else { (CH as f32 * look.signature_size) as i32 + 4 };
     let (above, below) = match look.signature_place {
-        Place::At(_, 100.0) => (24, tall),
-        Place::At(_, 0.0) => (tall, 24),
-        _ => (24, 24),
+        Place::At(_, 100.0) => (edge, tall),
+        Place::At(_, 0.0) => (tall, edge),
+        _ => (edge, edge),
     };
-    px(room.loc.x + 24, room.loc.y + above, room.size.w - 48, room.size.h - above - below)
+    px(room.loc.x + edge, room.loc.y + above, room.size.w - 2 * edge, room.size.h - above - below)
 }
 
 /// The box between two points.

@@ -357,10 +357,37 @@ const STROKES: &[(char, &[[f32; 4]])] = &[
     ('ᛏ', &[[5., 4., 5., 16.], [5., 4., 2., 8.], [5., 4., 8., 8.]]),
     ('ᛒ', &[[3., 4., 3., 16.], [3., 4., 7.5, 7.], [7.5, 7., 3., 10.], [3., 10., 7.5, 13.], [7.5, 13., 3., 16.]]),
     ('ᛟ', &[[5., 4., 8., 8.], [8., 8., 2., 16.], [5., 4., 2., 8.], [2., 8., 8., 16.]]),
+    // the ones that look like other letters
+    ('ᛁ', &[[5., 4., 5., 16.]]),
+    ('ᛃ', &[[5., 4., 2.5, 7.5], [2.5, 7.5, 5., 11.], [5., 9., 7.5, 12.5], [7.5, 12.5, 5., 16.]]),
+    ('ᛈ', &[[3., 4., 3., 16.], [3., 4., 5.5, 7.], [5.5, 7., 8., 4.], [3., 16., 5.5, 13.], [5.5, 13., 8., 16.]]),
+    ('ᛖ', &[[2.5, 4., 2.5, 16.], [7.5, 4., 7.5, 16.], [2.5, 4., 5., 7.5], [5., 7.5, 7.5, 4.]]),
+    ('ᛗ', &[[2.5, 4., 2.5, 16.], [7.5, 4., 7.5, 16.], [2.5, 4., 7.5, 10.], [7.5, 4., 2.5, 10.]]),
+    ('ᛚ', &[[3., 4., 3., 16.], [3., 4., 7.5, 8.]]),
+    ('ᛜ', &[[5., 6., 8., 10.], [8., 10., 5., 14.], [5., 14., 2., 10.], [2., 10., 5., 6.]]),
+    ('ᛞ', &[[2.5, 4., 2.5, 16.], [7.5, 4., 7.5, 16.], [2.5, 4., 7.5, 16.], [7.5, 4., 2.5, 16.]]),
 ];
 
+/// The ones magic is made of.
 pub fn runes() -> impl Iterator<Item = char> {
-    STROKES.iter().map(|(ch, _)| *ch)
+    STROKES.iter().map(|(ch, _)| *ch).take(16)
+}
+
+/// A rune as big as one wants, made of letters: for each cell how close it is to a stroke, from 0 to 1.
+pub fn big_rune(ch: char, rows: i32) -> Option<Vec<Vec<f32>>> {
+    let (_, strokes) = STROKES.iter().find(|(c, _)| *c == ch)?;
+    // from 1 to 9 across and from 3 to 17 down is where they are
+    let tall = 14.0 / rows.max(1) as f32;
+    let cols = (8.0 / (tall / 2.0)).round() as i32;
+    Some((0..rows).map(|row| (0..cols).map(|col| {
+        let (x, y) = (1.0 + (col as f32 + 0.5) * tall / 2.0, 3.0 + (row as f32 + 0.5) * tall);
+        let far = strokes.iter().map(|[ax, ay, bx, by]| {
+            let (dx, dy) = (bx - ax, by - ay);
+            let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+            (x - ax - dx * t).hypot(y - ay - dy * t)
+        }).fold(f32::MAX, f32::min);
+        (1.0 - far / 1.15).max(0.0)
+    }).collect()).collect())
 }
 
 fn draw_rune(ch: char, w: i32, h: i32, alpha: &mut [u8]) -> bool {

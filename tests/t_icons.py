@@ -420,3 +420,51 @@ def test_icons_arrive(n):
 
 for test in test_icons_your_way, test_icons_arrive:
     test.nest = dict(config=NEW, before=before)
+
+
+def test_widgets_your_way(n):
+    do = lambda key, value: n.msg("do", "set", key, value)
+    def widgets():
+        n.state()
+        return {k.removeprefix("widget-"): tuple(map(int, v[:4])) for k, v in n.raw.items() if k.startswith("widget-") and not k.startswith("widget-button")}
+    names = ["clock", "calendar", "system", "music", "notes", "picture", "rune", "pc", "graph", "countdown"]
+    for name, place in zip(names, ["top", "topright", "topright", "bottomright", "right", "left", "topleft", "bottomleft", "bottom", "middle"]):
+        do(f"widget_{name}", place)
+    n.until(lambda: sorted(widgets()) == sorted(names), "all of them")
+    # each can be as big as one wants, and all together
+    small = widgets()["rune"]
+    do("widget_rune_zoom", "2")
+    n.until(lambda: abs(widgets()["rune"][2] - 2 * small[2]) <= 2, "a big rune")
+    do("widget_size", "0.5")
+    n.until(lambda: abs(widgets()["rune"][2] - small[2]) <= 2 and abs(widgets()["rune"][3] - small[3]) <= 2, "the usual size again")
+    # small ones have room, so nobody is in front of anybody
+    all = list(widgets().values())
+    apart = lambda a, b: a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1]
+    assert all and [(a, b) for i, a in enumerate(all) for b in all[:i] if not apart(a, b)] == [], widgets()
+    # the buttons are where they are painted, however big it is
+    for size in "0.5", "1", "1.75":
+        do("widget_size", size)
+        n.still()
+        mx, my, mw, mh = widgets()["music"]
+        spots = [tuple(map(int, v[:4])) for k, v in n.raw.items() if k.startswith("widget-button")]
+        inside = [b for b in spots if mx <= b[0] and b[0] + b[2] <= mx + mw and my <= b[1] and b[1] + b[3] <= my + mh + 8]
+        assert len(inside) == 3, (size, inside, widgets()["music"])
+    # margins, and whatever they can look like
+    do("widget_size", "1"), do("widget_margin", "100")
+    n.until(lambda: widgets()["rune"][0] == 100, "more space to the edge")
+    for key, values in [("widget_frame", "panel none frame"), ("widget_titles", "off on"), ("widget_clock_style", "hands binary runes lines"), ("widget_graph_of", "memory download upload"),
+                        ("widget_pc_logo", "off"), ("widget_rune_letter", "ᛃ"), ("widget_gap", "0 200"), ("frame", "retro double")]:
+        for value in values.split():
+            do(key, value)
+            n.still()
+            assert sorted(widgets()) == sorted(names), (key, value)
+    do("widget_colors", "#ff0000")
+    n.still()
+    x, y, w, h = widgets()["rune"]
+    n.until(lambda: any(p[0] > 200 and p[1] < 40 and p[2] < 40 for p in n.pixels(x + 20, y + 20, w - 40, h - 60)), "a red rune", 4)
+    # a day that is none is not taken
+    n.msg("do", "set", "widget_countdown_to", "13-41", check=False)
+    assert n.msg("get", "widget_countdown_to").strip() == "01-01"
+
+
+test_widgets_your_way.nest = dict(config=NEW, before=before)

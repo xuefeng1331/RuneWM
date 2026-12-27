@@ -14,15 +14,16 @@ use crate::{
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Which {
-    Clock, Calendar, System, Music, Notes, Picture,
+    Clock, Calendar, System, Music, Notes, Picture, Rune, Pc, Graph, Countdown,
     /// one of the user's, by its place in the list
     Own(usize),
 }
 
 /// The ones that are always there, by the name of their setting. `config.widgets.places` has the same order.
-pub const WIDGETS: [(&str, &str, Which); 6] = [
+pub const WIDGETS: [(&str, &str, Which); 10] = [
     ("widget_clock", "Clock", Which::Clock), ("widget_calendar", "Calendar", Which::Calendar), ("widget_system", "System", Which::System),
     ("widget_music", "Music", Which::Music), ("widget_notes", "Notes", Which::Notes), ("widget_picture", "Letterscape", Which::Picture),
+    ("widget_rune", "Rune of the day", Which::Rune), ("widget_pc", "This PC", Which::Pc), ("widget_graph", "Graph", Which::Graph), ("widget_countdown", "Countdown", Which::Countdown),
 ];
 
 /// Some letters that look alike.
@@ -51,6 +52,7 @@ pub struct Sheet {
 
 /// Where a widget gets what it shows.
 pub struct Facts<'a> {
+    /// with the colours that widgets have
     pub config: &'a Config,
     pub stats: &'a Stats,
     pub player: Option<&'a Player>,
@@ -81,8 +83,8 @@ impl Facts<'_> {
                     if set.clock_style != ClockStyle::Plain {
                         sheet.lines.push(Line::new());
                     }
-                    let left = ((wide - text_cols(&date)) / 2).max(0) as usize;
-                    sheet.lines.push(vec![bit(" ".repeat(left) + &date, t.text)]);
+                    sheet.lines.push(vec![bit(date, t.text)]);
+                    centred(&mut sheet.lines, wide);
                 }
             }
             Which::Calendar => {
@@ -161,6 +163,91 @@ impl Facts<'_> {
                 sheet.lines = (0..art.h).map(|y| (0..art.w).filter_map(|x| art.get(x, y)).filter(|c| c.ch != '\0')
                     .map(|c| Bit { bold: c.bold, ..bit(c.ch, c.fg) }).collect()).collect();
             }
+            Which::Rune => {
+                let (letter, name, says) = rune_of(&set.rune_letter);
+                sheet.lines = crate::text::big_rune(letter, set.rune_size).unwrap_or_default().into_iter().enumerate().map(|(row, line)| {
+                    let ink = mix(t.accent, t.accent2, row as f32 / set.rune_size.max(1) as f32);
+                    line.into_iter().map(|near| {
+                        let ch = match near { n if n > 0.62 => '@', n if n > 0.4 => '%', n if n > 0.2 => '+', n if n > 0.0 => '.', _ => ' ' };
+                        bit(ch, mix(t.surface, ink, 0.35 + 0.65 * near.min(0.7) / 0.7))
+                    }).collect()
+                }).collect();
+                let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0);
+                sheet.lines.push(Line::new());
+                sheet.lines.push(vec![Bit { bold: true, ..bit(name, t.text) }]);
+                sheet.lines.push(vec![bit(says, t.dim)]);
+                centred(&mut sheet.lines, wide.max(24));
+            }
+            Which::Pc => {
+                let logo = if set.pc_logo { painted(include_str!("../data/logo.ansi"), t.accent) } else { Vec::new() };
+                let wide = logo.iter().map(|l| cols(l)).max().unwrap_or(0);
+                let mut says: Vec<(&str, String)> = pc().iter().map(|(what, is)| (*what, is.clone())).collect();
+                let s = self.stats;
+                says.push(("memory", format!("{:.1} of {:.1} GB", s.ram_gib, s.ram_total)));
+                if let Some(disk) = &s.disk {
+                    says.push(("disk", format!("{} of {} GB", disk.used / 1_000_000_000, disk.all / 1_000_000_000)));
+                }
+                let up = uptime();
+                says.push(("up", format!("{} h {:02} min", up / 60, up % 60)));
+                says.push(("theme", self.config.look.theme_name.clone()));
+                let first = (logo.len().saturating_sub(says.len() + 2)) / 2;
+                sheet.lines = (0..logo.len().max(says.len() + 2)).map(|row| {
+                    let mut line = logo.get(row).cloned().unwrap_or_default();
+                    if wide > 0 {
+                        line.push(bit(" ".repeat((wide + 3 - cols(&line)) as usize), t.dim));
+                    }
+                    let row = row.wrapping_sub(first);
+                    if let Some((what, is)) = says.get(row) {
+                        line.push(bit(format!("{what:<8}"), t.accent));
+                        line.push(bit(format!("{:<1$}", fit(is, 32), 32), t.text));
+                    } else if row == says.len() + 1 {
+                        // the colours of the theme
+                        for ink in [t.accent, t.accent2, t.alert, t.text, t.dim, t.line, t.raised] {
+                            line.push(bit("███", ink));
+                        }
+                    }
+                    line
+                }).collect();
+            }
+            Which::Graph => {
+                let (wide, high) = (set.graph_size.0 as usize, set.graph_size.1);
+                let which = set.graph_of as usize;
+                let all = &self.stats.long;
+                let seen: Vec<f32> = all.iter().skip(all.len().saturating_sub(wide)).map(|n| n[which]).collect();
+                let now = seen.last().copied().unwrap_or(0.0);
+                // percent have a top; the network is as high as its highest
+                let top = if which < 2 { 100.0 } else { seen.iter().copied().fold(1024.0, f32::max) };
+                let says = if which < 2 { format!("{now:.0}%") } else { crate::bar::rate(now as u64).trim().to_string() };
+                sheet.title = format!("{} {says}", ["Processor", "Memory", "Download", "Upload"][which]);
+                sheet.lines = (0..high).map(|row| {
+                    let ink = mix(t.accent, t.accent2, row as f32 / high as f32);
+                    let mut line = String::from(" ").repeat(wide - seen.len());
+                    line.extend(seen.iter().map(|n| {
+                        let tall = (n / top * (high * 8) as f32).round() as i32 - (high - 1 - row) * 8;
+                        // there is always a floor to see
+                        match if row == high - 1 { tall.max(1) } else { tall } { ..=0 => ' ', n @ 1..=7 => ['▁', '▂', '▃', '▄', '▅', '▆', '▇'][n as usize - 1], _ => '█' }
+                    }));
+                    vec![bit(line, ink)]
+                }).collect();
+            }
+            Which::Countdown => {
+                let left = crate::stats::until(&set.countdown_to).unwrap_or(0);
+                let (days, hours, minutes) = (left / 86_400, left / 3600 % 24, left / 60 % 60);
+                let big = Widgets { clock_style: match set.clock_style { ClockStyle::Hands | ClockStyle::Binary => ClockStyle::Blocks, own => own }, ..set.clone() };
+                sheet.lines = time(&if days > 0 { days.to_string() } else { format!("{hours}:{minutes:02}") }, &big, &self.config.look);
+                sheet.lines.push(Line::new());
+                let word = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+                let says = match (left, days) {
+                    (0, _) => String::from("It is time for"),
+                    (_, 0) => String::from("hours until"),
+                    (_, 1) => format!("day and {} until", word(hours, "hour")),
+                    _ => format!("days and {} until", word(hours, "hour")),
+                };
+                sheet.lines.push(vec![bit(says, t.dim)]);
+                sheet.lines.push(vec![Bit { bold: true, ..bit(set.countdown_text.clone(), t.text) }]);
+                let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0);
+                centred(&mut sheet.lines, wide.max(26));
+            }
             Which::Own(i) => {
                 sheet.title = set.own.get(i).map_or(String::new(), |o| o.name.clone());
                 sheet.lines = painted(self.own.get(i).map_or("", |m| &m.says), t.text);
@@ -169,6 +256,16 @@ impl Facts<'_> {
                 }
             }
         }
+        // only a frame made of letters has room for a title; and a month without its name says nothing
+        let written = set.frame == WidgetFrame::Frame && self.config.look.frame.written();
+        if !set.titles && !(which == Which::Calendar && !written) {
+            sheet.title.clear();
+        }
+        if !written && !sheet.title.is_empty() {
+            let title = std::mem::take(&mut sheet.title);
+            sheet.lines.insert(0, vec![Bit { bold: true, ..bit(title, t.text) }]);
+            sheet.buttons.iter_mut().for_each(|b| b.0 += 1);
+        }
         sheet
     }
 
@@ -176,7 +273,11 @@ impl Facts<'_> {
     pub fn stamp(&self, which: Which) -> String {
         let minute = || said("%F %H:%M");
         match which {
-            Which::Clock => said(&self.config.widgets.clock_text) + &said(&self.config.widgets.clock_date),
+            Which::Clock => said(&self.config.widgets.clock_text) + &said(&self.config.widgets.clock_date) + &minute(),
+            Which::Rune => said("%F"),
+            Which::Pc => format!("{:.1} {:?} {}", self.stats.ram_gib, self.stats.disk, minute()),
+            Which::Graph => format!("{:?}", self.stats.long),
+            Which::Countdown => minute(),
             Which::Calendar => said("%F"),
             Which::System => format!("{:?}{}", self.stats, minute()),
             Which::Music => self.player.map(|p| format!("{}\n{}\n{}", p.title, p.artist, p.plays)).unwrap_or_default(),
@@ -185,6 +286,115 @@ impl Facts<'_> {
             Which::Own(i) => self.own.get(i).map_or(String::new(), |m| m.says.clone()),
         }
     }
+}
+
+/// Every line in the middle of the widest.
+fn centred(lines: &mut [Line], wide: i32) {
+    let wide = lines.iter().map(|l| cols(l)).max().unwrap_or(0).max(wide);
+    for line in lines {
+        let own = cols(line);
+        if own > 0 && own < wide {
+            let left = (wide - own) / 2;
+            line.insert(0, bit(" ".repeat(left as usize), 0));
+            // or it is in the middle of nothing
+            line.push(bit(" ".repeat((wide - own - left) as usize), 0));
+        }
+    }
+}
+
+/// The old letters, what they were called and what they stand for.
+const RUNES: [(char, &str, &str); 24] = [
+    ('ᚠ', "Fehu", "cattle, wealth"), ('ᚢ', "Uruz", "wild ox, strength"), ('ᚦ', "Thurisaz", "giant, thorn"), ('ᚨ', "Ansuz", "god, spoken word"),
+    ('ᚱ', "Raido", "ride, journey"), ('ᚲ', "Kaunan", "torch or ulcer"), ('ᚷ', "Gebo", "gift"), ('ᚹ', "Wunjo", "joy"),
+    ('ᚺ', "Hagalaz", "hail"), ('ᚾ', "Naudiz", "need"), ('ᛁ', "Isaz", "ice"), ('ᛃ', "Jera", "year, good harvest"),
+    ('ᛇ', "Eihwaz", "yew tree"), ('ᛈ', "Perthro", "nobody knows for sure"), ('ᛉ', "Algiz", "elk, protection"), ('ᛊ', "Sowilo", "sun"),
+    ('ᛏ', "Tiwaz", "the god Tyr"), ('ᛒ', "Berkanan", "birch"), ('ᛖ', "Ehwaz", "horse"), ('ᛗ', "Mannaz", "human"),
+    ('ᛚ', "Laguz", "water, lake"), ('ᛜ', "Ingwaz", "the god Ing"), ('ᛞ', "Dagaz", "day"), ('ᛟ', "Othala", "home, heritage"),
+];
+
+/// The one that was chosen, or the one of today.
+fn rune_of(letter: &str) -> (char, &'static str, &'static str) {
+    let chosen = letter.trim().chars().next().and_then(|c| RUNES.iter().find(|r| r.0 == c));
+    // all of them come before one comes again
+    let day = said("%s").parse::<i64>().unwrap_or(0) / 86_400;
+    *chosen.unwrap_or(&RUNES[(day * 7).rem_euclid(24) as usize])
+}
+
+/// What doesn't change about the computer.
+fn pc() -> &'static [(&'static str, String)] {
+    static PC: std::sync::OnceLock<Vec<(&str, String)>> = std::sync::OnceLock::new();
+    PC.get_or_init(|| {
+        let read = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
+        let after = |text: &str, key: &str, sep: char| text.lines().find_map(|l| Some(l.strip_prefix(key)?.split_once(sep)?.1.trim().trim_matches('"').to_string()));
+        let cpu = after(&read("/proc/cpuinfo"), "model name", ':').map(|n| {
+            // (R), (TM) and the speed are only noise
+            let n = n.replace("(R)", "").replace("(TM)", "").replace(" CPU", "");
+            n.split(" @").next().unwrap_or(&n).split(" with ").next().unwrap_or(&n).split_whitespace().collect::<Vec<_>>().join(" ")
+        });
+        let all = [("system", after(&read("/etc/os-release"), "PRETTY_NAME", '=')), ("kernel", Some(read("/proc/sys/kernel/osrelease").trim().to_string())), ("cpu", cpu), ("gpu", gpu(std::path::Path::new("/sys/class/drm")))];
+        all.into_iter().filter_map(|(what, is)| Some((what, is.filter(|i| !i.is_empty())?))).chain([("desktop", format!("RuneWM {}", env!("CARGO_PKG_VERSION")))]).collect()
+    })
+}
+
+/// The name of the graphics card, from the list of names that systems have.
+fn gpu(cards: &std::path::Path) -> Option<String> {
+    let mut all: Vec<_> = std::fs::read_dir(cards).ok()?.flatten().map(|e| e.path().join("device")).filter(|p| p.join("vendor").exists()).collect();
+    all.sort();
+    let id = |path: std::path::PathBuf| Some(std::fs::read_to_string(path).ok()?.trim().trim_start_matches("0x").to_string());
+    let names = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"].iter().find_map(|p| std::fs::read(p).ok())?;
+    let names = String::from_utf8_lossy(&names);
+    let (vendor, device) = all.iter().find_map(|p| Some((id(p.join("vendor"))?, id(p.join("device"))?)))?;
+    let mut lines = names.lines().skip_while(|l| !l.starts_with(&vendor));
+    let maker = match vendor.as_str() { "10de" => "NVIDIA", "1002" => "AMD", "8086" => "Intel", _ => lines.clone().next()?.get(4..)?.trim() };
+    lines.next();
+    let name = lines.take_while(|l| l.starts_with('\t') || l.starts_with('#')).find_map(|l| l.strip_prefix('\t')?.strip_prefix(device.as_str()))?.trim();
+    // GA107 [GeForce RTX 3050 6GB]: people know the name in the brackets
+    let name = name.split_once('[').map_or(name, |(_, n)| n.trim_end_matches(']'));
+    Some(format!("{maker} {name}"))
+}
+
+/// A clock with hands: a circle of dots, four numbers, and two hands.
+fn hands(set: &Widgets, look: &Look) -> Vec<Line> {
+    let t = &look.theme;
+    let r = set.clock_size.clamp(1, 4) * 4 + 2;
+    let mut g = Grid::new(4 * r + 1, 2 * r + 1, crate::text::Style::new(t.text, t.surface));
+    let mut put = |angle: f32, far: f32, text: &str, ink: Rgb, bold: bool| {
+        let (x, y) = (2 * r + (angle.sin() * far * 2.0).round() as i32, r - (angle.cos() * far).round() as i32);
+        let style = crate::text::Style::new(ink, t.surface);
+        g.text(x - (text_cols(text) - 1) / 2, y, text, if bold { style.bold() } else { style });
+    };
+    let turn = std::f32::consts::TAU;
+    for i in 0..60 * r {
+        put(turn * i as f32 / (60 * r) as f32, r as f32, "·", t.dim, false);
+    }
+    for i in 0..12 {
+        put(turn * i as f32 / 12.0, r as f32 - 0.1, "o", t.accent2, true);
+    }
+    for (i, n) in ["12", "3", "6", "9"].iter().enumerate() {
+        put(turn * i as f32 / 4.0, r as f32 - 1.2, n, t.text, true);
+    }
+    let now: Vec<f32> = said("%H %M").split(' ').map(|n| n.parse().unwrap_or(0.0)).collect();
+    let (hour, minute) = (now[0], now[1]);
+    for (part, long, ch, ink) in [((hour + minute / 60.0) / 12.0, 0.52, "#", t.accent), (minute / 60.0, 0.78, "*", t.accent2)] {
+        for step in 0..=4 * r {
+            put(turn * part, r as f32 * long * step as f32 / (4 * r) as f32, ch, ink, true);
+        }
+    }
+    put(0.0, 0.0, "@", t.text, true);
+    (0..g.h).map(|y| (0..g.w).filter_map(|x| g.get(x, y)).filter(|c| c.ch != '\0').map(|c| Bit { bold: c.bold, ..bit(c.ch, c.fg) }).collect()).collect()
+}
+
+/// Each digit is a column: 8, 4, 2 and 1 from the top.
+fn binary(set: &Widgets, look: &Look) -> Vec<Line> {
+    let t = &look.theme;
+    let digits: Vec<u32> = said(if set.clock_text.contains("%S") { "%H%M%S" } else { "%H%M" }).chars().filter_map(|c| c.to_digit(10)).collect();
+    [8, 4, 2, 1].map(|value| digits.iter().enumerate().flat_map(|(i, d)| {
+        let on = d & value > 0;
+        // the first digit of an hour is never more than 2, that of a minute never more than 5
+        let can = i % 2 == 1 || value <= if i == 0 { 2 } else { 4 };
+        let apart = if i == 0 { "" } else if i % 2 == 0 { "   " } else { " " };
+        [bit(apart, 0), Bit { bold: on, ..bit(if !can { "  " } else if on { "██" } else { "··" }, if on { mix(t.accent, t.accent2, i as f32 / digits.len() as f32) } else { t.dim }) }]
+    }).collect::<Line>()).into_iter().flat_map(|l| [l, Line::new()]).take(7).collect()
 }
 
 fn said(format: &str) -> String {
@@ -244,6 +454,11 @@ fn strokes(c: char) -> Option<[&'static str; 3]> {
 
 /// The time in big letters.
 fn time(text: &str, set: &Widgets, look: &Look) -> Vec<Line> {
+    match set.clock_style {
+        ClockStyle::Hands => return hands(set, look),
+        ClockStyle::Binary => return binary(set, look),
+        _ => {}
+    }
     let t = &look.theme;
     let text = text.trim();
     let mut rows: Vec<String> = Vec::new();
@@ -392,20 +607,26 @@ pub fn rim(config: &Config) -> (i32, i32) {
     (out.0 + CW, out.1 + CH / 2)
 }
 
-pub fn paint(sheet: &Sheet, config: &Config, fonts: &mut Fonts) -> Canvas {
+/// `size` is how much bigger than normal text it is.
+pub fn paint(sheet: &Sheet, config: &Config, size: f32, fonts: &mut Fonts) -> Canvas {
     let (look, set) = (&config.look, &config.widgets);
     let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0).max(if set.frame == WidgetFrame::Frame { text_cols(&sheet.title) + 6 } else { 1 });
     let (w, h) = ((wide + 2) * CW, (sheet.lines.len().max(1) as i32 + 1) * CH);
     let bare = set.frame == WidgetFrame::None;
-    let mut c = if bare { Canvas::new(w, h) } else { frame::sheet(look, w, h) };
+    let zoom = crate::canvas::zoom() * size;
+    let mut c = if bare { Canvas::zoomed(w, h, zoom) } else { frame::sheet_of(look, w, h, zoom) };
     for (row, line) in sheet.lines.iter().enumerate() {
         let (mut x, y) = (CW, CH / 2 + row as i32 * CH);
+        // one for all that stand side by side, or they would cover each other
+        for side_by_side in line.split(|b| b.text.trim().is_empty()).filter(|_| bare) {
+            let Some(first) = side_by_side.first() else { continue };
+            let before: i32 = line.iter().take_while(|b| !std::ptr::eq(*b, first)).map(|b| text_cols(&b.text)).sum();
+            backing(&mut c, px(x + before * CW, y, cols(side_by_side) * CW, CH), look);
+        }
         for bit in line {
             let to = text_cols(&bit.text) * CW;
             if let Some(paper) = bit.paper {
                 c.rect(px(x, y, to, CH), paper);
-            } else if bare && !bit.text.trim().is_empty() {
-                backing(&mut c, px(x, y, to, CH), look);
             }
             x = c.text(fonts, x, y, &bit.text, bit.ink, bit.bold);
         }
@@ -420,22 +641,36 @@ pub fn backing(c: &mut Canvas, r: Px, look: &Look) {
     c.strength = 1.0;
 }
 
-/// Where widgets of these sizes go. Those that share a corner stand below each other.
-pub fn places(all: &[(Place, (i32, i32))], room: Px) -> Vec<Px> {
-    const APART: i32 = 20;
+/// Where widgets of these sizes go. Those that share a corner stand below each other, and nobody stands in front of another one.
+pub fn places(all: &[(Place, (i32, i32))], room: Px, apart: i32) -> Vec<Px> {
     let spot = |place: Place| match place { Place::At(x, y) => (x, y), Place::Off => (0.0, 0.0) };
-    all.iter().enumerate().map(|(i, (place, (w, h)))| {
+    let mut out: Vec<Px> = all.iter().enumerate().map(|(i, (place, (w, h)))| {
         let (x, y) = spot(*place);
         // the ones that were dragged somewhere stay there
         let same = |other: &Place| place.named() && other == place;
         let (before, whole) = (
-            all[..i].iter().filter(|(p, _)| same(p)).map(|(_, s)| s.1 + APART).sum::<i32>(),
-            all.iter().filter(|(p, _)| same(p)).map(|(_, s)| s.1 + APART).sum::<i32>() - APART,
+            all[..i].iter().filter(|(p, _)| same(p)).map(|(_, s)| s.1 + apart).sum::<i32>(),
+            all.iter().filter(|(p, _)| same(p)).map(|(_, s)| s.1 + apart).sum::<i32>() - apart,
         );
         let high = if place.named() { whole } else { *h };
         let along = |from: i32, room: i32, size: i32, at: f32| from + ((room - size).max(0) as f32 * at / 100.0).round() as i32;
         px(along(room.loc.x, room.size.w, *w, x), along(room.loc.y, room.size.h, high, y) + if place.named() { before } else { 0 }, *w, *h)
-    }).collect()
+    }).collect();
+    for i in 1..out.len() {
+        let place = all[i].0;
+        if !place.named() {
+            continue;
+        }
+        // those from other corners were here first; if there is no room beside them, it stays
+        let (up, mut at) = (spot(place).1 > 50.0, out[i]);
+        while let Some(other) = (0..i).find(|o| all[*o].0.named() && out[*o].overlaps(at)) {
+            at.loc.y = if up { out[other].loc.y - apart.max(1) - at.size.h } else { out[other].loc.y + out[other].size.h + apart.max(1) };
+        }
+        if at.loc.y >= room.loc.y && at.loc.y + at.size.h <= room.loc.y + room.size.h && !(0..i).any(|o| all[o].0.named() && out[o].overlaps(at)) {
+            out[i] = at;
+        }
+    }
+    out
 }
 
 /// The place of a widget that was let go at `at`: a corner or a side if it is close to one.
@@ -455,6 +690,38 @@ pub fn place_at(at: Px, room: Px) -> Place {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::GraphOf;
+
+    #[test]
+    fn every_widget_every_look() {
+        let mut config = Config::default();
+        let (mut stats, player) = (Stats::default(), None);
+        for filled in [0, 3, 120] {
+            stats.long = (0..filled).map(|i| [i as f32, 100.0, i as f32 * 1e6, 0.0]).collect();
+            for (style, size) in ClockStyle::NAMES.iter().zip([1, 2, 3, 4, 1, 4, 2]) {
+                config.widgets.clock_style = crate::config::Field::read(style).unwrap();
+                config.widgets.clock_size = size;
+                config.widgets.graph_size = (10 * size, size);
+                config.widgets.graph_of = [GraphOf::Cpu, GraphOf::Memory, GraphOf::Download, GraphOf::Upload][size as usize - 1];
+                config.widgets.rune_size = size * 9;
+                config.widgets.countdown_to = ["01-01", "2000-01-01", "2900-02-03 04:05", "nonsense"][size as usize - 1].into();
+                let facts = Facts { config: &config, stats: &stats, player, notes: &[], art: None, own: &[] };
+                for (key, _, which) in WIDGETS {
+                    let sheet = facts.sheet(which);
+                    assert!(!sheet.lines.is_empty() && !facts.stamp(which).is_empty() || which == Which::Music || which == Which::Notes || which == Which::Picture, "{key}");
+                    if which == Which::Graph {
+                        assert!(sheet.lines[1..=size as usize].iter().all(|l| cols(l) == 10 * size), "{key} {filled}");
+                    }
+                }
+            }
+        }
+        // every rune has a drawing, and no two days in a row have the same one
+        for (rune, ..) in RUNES {
+            assert!(crate::text::big_rune(rune, 10).unwrap().iter().flatten().any(|n| *n > 0.8), "{rune}");
+        }
+        assert_eq!((rune_of("ᛟ").1, rune_of(" ᚠ ").1), ("Othala", "Fehu"));
+        assert!(RUNES.iter().any(|r| *r == rune_of("x")));
+    }
 
     #[test]
     fn colours_of_programs() {
@@ -474,14 +741,21 @@ mod tests {
     fn where_they_go() {
         let room = px(10, 40, 1000, 800);
         let (top, right) = (Place::At(50.0, 0.0), Place::At(100.0, 100.0));
-        let all = places(&[(top, (200, 100)), (right, (100, 50)), (top, (400, 100)), (right, (100, 60)), (Place::At(12.5, 30.0), (200, 200))], room);
+        let all = places(&[(top, (200, 100)), (right, (100, 50)), (top, (400, 100)), (right, (100, 60)), (Place::At(12.5, 30.0), (200, 200))], room, 20);
         assert_eq!(all, [px(410, 40, 200, 100), px(910, 710, 100, 50), px(310, 160, 400, 100), px(910, 780, 100, 60), px(110, 220, 200, 200)]);
         // let go where it is, it stays there
         assert_eq!(place_at(all[4], room), Place::At(12.5, 30.0));
         assert_eq!(place_at(px(20, 55, 200, 100), room), Place::At(0.0, 0.0));
         assert_eq!(place_at(px(-500, 9000, 200, 100), room), Place::At(0.0, 100.0));
+        // from other corners: next to each other, as long as there is room
+        let (up, middle, down) = (Place::At(100.0, 0.0), Place::At(100.0, 50.0), Place::At(100.0, 100.0));
+        let all = places(&[(up, (200, 500)), (middle, (100, 50)), (middle, (100, 60)), (down, (300, 100)), (Place::At(0.0, 100.0), (900, 100))], room, 20);
+        assert!((0..5).all(|a| (0..a).all(|b| !all[a].overlaps(all[b]))), "{all:?}");
+        assert_eq!((all[1].loc.y, all[4].loc.y), (560, 620), "{all:?}");
+        let full = places(&[(up, (200, 700)), (middle, (100, 200))], room, 20);
+        assert_eq!(full[1].loc.y, 340);
         // one that is too big for the screen
-        assert_eq!(places(&[(right, (5000, 5000))], room), [px(10, 40, 5000, 5000)]);
+        assert_eq!(places(&[(right, (5000, 5000))], room, 20), [px(10, 40, 5000, 5000)]);
     }
 
     #[test]
@@ -492,7 +766,7 @@ mod tests {
                 let set = Widgets { clock_style: crate::config::Field::read(style).unwrap(), clock_size: size, ..config.widgets.clone() };
                 for text in ["00:00", "12:34:56", "09.41", "11:59 PM", "半 7", ""] {
                     let lines = time(text, &set, &config.look);
-                    assert!(!lines.is_empty() && lines.iter().all(|l| cols(l) == cols(&lines[0])), "{style} {text}");
+                    assert!(!lines.is_empty() && lines.iter().all(|l| l.is_empty() || cols(l) == cols(&lines[0])), "{style} {text}");
                 }
                 // it doesn't get wider or narrower from one minute to the next
                 assert_eq!(cols(&time("11:11", &set, &config.look)[0]), cols(&time("20:48", &set, &config.look)[0]));

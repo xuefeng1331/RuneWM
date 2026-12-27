@@ -296,7 +296,11 @@ pub fn rim(look: &Look) -> (i32, i32) {
 
 /// Something to paint one of our own panels on.
 pub fn sheet(look: &Look, w: i32, h: i32) -> Canvas {
-    let mut c = Canvas::new(w, h);
+    sheet_of(look, w, h, crate::canvas::zoom())
+}
+
+pub fn sheet_of(look: &Look, w: i32, h: i32, zoom: f32) -> Canvas {
+    let mut c = Canvas::zoomed(w, h, zoom);
     c.round(px(0, 0, w, h), radius(look), look.theme.surface);
     c
 }
@@ -320,7 +324,7 @@ pub fn framed(mut inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, 
     let hue = |x: i32, y: i32| colour(look, true, 1.0, whole, x, y);
     let ink = |x: i32, y: i32| other.unwrap_or_else(|| ink_of(look, true, &hue, x, y));
     let l = letters(look, true);
-    let mut c = Canvas::new(w, h);
+    let mut c = Canvas::zoomed(w, h, inside.zoom);
     c.rect(whole, t.surface);
     for (y, line) in [(0, [l[0], l[1], l[2]]), (h - CH, [l[6], l[5], l[4]])] {
         for x in (0..w).step_by(CW as usize) {

@@ -100,7 +100,9 @@ named!(/// How the icons come when the desktop can be seen again.
 named!(Clicks { Double = "double", Single = "single" });
 named!(WidgetFrame { Frame = "frame", Panel = "panel", None = "none" });
 named!(/// What the big numbers of the clock are made of.
-    ClockStyle { Blocks = "blocks", Runes = "runes", Digits = "digits", Lines = "lines", Plain = "plain" });
+    ClockStyle { Blocks = "blocks", Runes = "runes", Digits = "digits", Lines = "lines", Hands = "hands", Binary = "binary", Plain = "plain" });
+named!(/// What the graph on the desktop is about.
+    GraphOf { Cpu = "cpu", Memory = "memory", Download = "download", Upload = "upload" });
 named!(/// Where notifications show up.
     Corner { TopRight = "topright", TopLeft = "topleft", BottomRight = "bottomright", BottomLeft = "bottomleft" });
 
@@ -413,7 +415,16 @@ pub struct OwnWidget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widgets {
     /// in the order of `widgets::WIDGETS`
-    pub places: [Place; 6],
+    pub places: [Place; 10],
+    /// how big each of them is, on top of `size`
+    pub zooms: [f32; 10],
+    pub size: f32,
+    pub titles: bool,
+    /// instead of the accents of the theme
+    pub colors: Blend,
+    /// pixels between them, and to the edge of the screen
+    pub gap: i32,
+    pub margin: i32,
     pub frame: WidgetFrame,
     /// percent
     pub opacity: i32,
@@ -429,6 +440,15 @@ pub struct Widgets {
     pub picture_file: String,
     /// lines
     pub picture_size: i32,
+    /// which one, or empty for another one every day
+    pub rune_letter: String,
+    pub rune_size: i32,
+    pub pc_logo: bool,
+    pub graph_of: GraphOf,
+    /// columns and lines
+    pub graph_size: (i32, i32),
+    pub countdown_to: String,
+    pub countdown_text: String,
     pub own: Vec<OwnWidget>,
 }
 
@@ -447,9 +467,11 @@ impl Default for Icons {
 impl Default for Widgets {
     fn default() -> Self {
         Self {
-            places: [Place::Off; 6], frame: WidgetFrame::Frame, opacity: 100, fixed: false,
+            places: [Place::Off; 10], zooms: [1.0; 10], size: 1.0, titles: true, colors: Blend::default(), gap: 20, margin: 24, frame: WidgetFrame::Frame, opacity: 100, fixed: false,
             clock_style: ClockStyle::Blocks, clock_size: 1, clock_text: "%H:%M".into(), clock_date: "%A, %d %B".into(), clock_letter: "█".into(),
-            notes_file: "notes.txt".into(), picture_file: String::new(), picture_size: 12, own: Vec::new(),
+            notes_file: "notes.txt".into(), picture_file: String::new(), picture_size: 12,
+            rune_letter: String::new(), rune_size: 10, pc_logo: true, graph_of: GraphOf::Cpu, graph_size: (40, 6),
+            countdown_to: "01-01".into(), countdown_text: "the new year".into(), own: Vec::new(),
         }
     }
 }
@@ -939,6 +961,10 @@ fields! {
     "widget_clock_style" => widgets.clock_style, "widget_clock_size" => widgets.clock_size, "widget_clock_text" => widgets.clock_text,
     "widget_clock_date" => widgets.clock_date, "widget_clock_letter" => widgets.clock_letter,
     "widget_notes_file" => widgets.notes_file, "widget_picture_file" => widgets.picture_file, "widget_picture_size" => widgets.picture_size,
+    "widget_size" => widgets.size, "widget_titles" => widgets.titles, "widget_colors" => widgets.colors, "widget_gap" => widgets.gap, "widget_margin" => widgets.margin,
+    "widget_rune_letter" => widgets.rune_letter, "widget_rune_size" => widgets.rune_size, "widget_pc_logo" => widgets.pc_logo,
+    "widget_graph_of" => widgets.graph_of, "widget_graph_width" => widgets.graph_size.0, "widget_graph_height" => widgets.graph_size.1,
+    "widget_countdown_to" => widgets.countdown_to, "widget_countdown_text" => widgets.countdown_text,
     "wallpaper_folder" => paper_folder, "wallpaper_every" => paper_every, "wallpaper_order" => paper_order,
     "wallpaper_size" => look.wallpaper_size, "wallpaper_fit" => look.wallpaper_fit, "wallpaper_keep" => look.wallpaper_keep,
     "wallpaper_colors" => look.wallpaper_colors, "wallpaper_dim" => look.wallpaper_dim, "wallpaper_moves" => look.wallpaper_moves,
@@ -974,6 +1000,11 @@ fn corner_of(key: &str) -> Option<usize> {
 }
 
 /// `widget_clock` and its like
+/// How big one of the widgets is.
+fn zoom_of(key: &str) -> Option<usize> {
+    widget_of(key.strip_suffix("_zoom")?)
+}
+
 fn widget_of(key: &str) -> Option<usize> {
     crate::widgets::WIDGETS.iter().position(|(k, ..)| *k == key)
 }
@@ -998,6 +1029,7 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
             Some("needs ten letters, one for each workspace")
         }
         "snow_letters" if words.is_empty() => Some("needs a letter or more"),
+        "widget_countdown_to" if crate::stats::until(value).is_none() => Some("is a day such as 2027-01-01 or 12-24, and a time such as 18:00 if you want"),
         "widget_clock_letter" if !narrow || value.chars().count() != 1 => Some("needs one narrow letter"),
         _ => None,
     }
@@ -1164,6 +1196,7 @@ impl Config {
         let field: &mut dyn AnyField = if let Some(i) = zone_of(key) { &mut self.snap.zones[i] }
             else if let Some(i) = corner_of(key) { &mut self.corners[i] }
             else if let Some(i) = widget_of(key) { &mut self.widgets.places[i] }
+            else if let Some(i) = zoom_of(key) { &mut self.widgets.zooms[i] }
             else { self.field_mut(key).ok_or(format!("unknown key {key:?}"))? };
         if field.put(inner) {
             if let "effect_shader" | "screen_shader" = key {
@@ -1307,6 +1340,7 @@ impl Config {
         let text = if let Some(i) = zone_of(key) { self.snap.zones[i].text() }
             else if let Some(i) = corner_of(key) { self.corners[i].clone() }
             else if let Some(i) = widget_of(key) { Field::text(&self.widgets.places[i]) }
+            else if let Some(i) = zoom_of(key) { Field::text(&self.widgets.zooms[i]) }
             else { self.field(key).map(AnyField::get).unwrap_or_default() };
         if text.trim() == text { text } else { format!("\"{text}\"") }
     }

@@ -132,6 +132,10 @@ fn widget_icon(which: Which) -> char {
         Which::Music => '\u{f075a}',
         Which::Notes => '\u{f039a}',
         Which::Picture => '\u{f02e9}',
+        Which::Rune => '\u{f0967}',
+        Which::Pc => '\u{f0379}',
+        Which::Graph => '\u{f012a}',
+        Which::Countdown => '\u{f051f}',
         Which::Own(_) => '\u{f018d}',
     }
 }

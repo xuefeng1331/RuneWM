@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive},
+    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
     ways::{Pattern, Travel, Way},
 };
 
@@ -129,6 +129,10 @@ const fn part(key: &'static str, name: &'static str, about: &'static str) -> Set
 const fn widget(key: &'static str, name: &'static str, about: &'static str) -> Setting {
     s(key, name, Ideas(&["off", "topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"]), about)
         .note("off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it")
+}
+
+const fn zoom(key: &'static str, name: &'static str, when: &'static str) -> Setting {
+    s(key, name, n(0.5, 4.0, 0.25, "x"), "On top of the size of all widgets").when(when)
 }
 
 /// What pushing the pointer into a corner does.
@@ -271,13 +275,43 @@ pub const PAGES: &[Page] = &[
             widget("widget_music", "Music", "What is playing, with buttons"),
             widget("widget_notes", "Notes", "A text of yours, click it to write"),
             widget("widget_picture", "Letterscape", "A small picture made of letters"),
+            widget("widget_rune", "Rune of the day", "An old letter, its name and what it stands for"),
+            widget("widget_pc", "This PC", "The logo, and what is in your computer"),
+            widget("widget_graph", "Graph", "Processor, memory or network over the last minutes"),
+            widget("widget_countdown", "Countdown", "The days until something you are waiting for"),
+        ]),
+        g("Look of the widgets", &[
             s("widget_frame", "Frame", Names(WidgetFrame::NAMES), "The same frame as windows, a plain panel, or only the text"),
             s("widget_opacity", "Opacity", n(20.0, 100.0, 5.0, "%"), "Lower lets the wallpaper shine through"),
+            s("widget_size", "Size of all", n(0.5, 4.0, 0.25, "x"), "1 is as big as normal text"),
+            s("widget_colors", "Colors", Text, "Two or more, instead of the accents of your theme").empty("the colors of the theme"),
+            s("widget_titles", "Titles", ON, "The name of a widget in its frame").when("widget_frame=frame"),
+            s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "pixels"), "For those that share a corner"),
+            s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "pixels"), "How far they stay away from the edge of the screen"),
             s("widget_fixed", "Lock their places", What::Switch, "Widgets can't be dragged by accident"),
+        ]),
+        g("Size of a single widget", &[
+            zoom("widget_clock_zoom", "Clock", "widget_clock!=off"), zoom("widget_calendar_zoom", "Calendar", "widget_calendar!=off"),
+            zoom("widget_system_zoom", "System", "widget_system!=off"), zoom("widget_music_zoom", "Music", "widget_music!=off"),
+            zoom("widget_notes_zoom", "Notes", "widget_notes!=off"), zoom("widget_picture_zoom", "Letterscape", "widget_picture!=off"),
+            zoom("widget_rune_zoom", "Rune of the day", "widget_rune!=off"), zoom("widget_pc_zoom", "This PC", "widget_pc!=off"),
+            zoom("widget_graph_zoom", "Graph", "widget_graph!=off"), zoom("widget_countdown_zoom", "Countdown", "widget_countdown!=off"),
+        ]),
+        g("Rune, PC, graph and countdown", &[
+            s("widget_rune_letter", "Rune", Ideas(&["", "ᚠ", "ᚢ", "ᚦ", "ᚨ", "ᚱ", "ᚲ", "ᚷ", "ᚹ", "ᚺ", "ᚾ", "ᛁ", "ᛃ", "ᛇ", "ᛈ", "ᛉ", "ᛊ", "ᛏ", "ᛒ", "ᛖ", "ᛗ", "ᛚ", "ᛜ", "ᛞ", "ᛟ"]),
+                "Always this one").empty("another one every day").when("widget_rune!=off"),
+            s("widget_rune_size", "Height of the rune", n(5.0, 40.0, 1.0, "lines"), "How many lines of letters it is made of").when("widget_rune!=off"),
+            s("widget_pc_logo", "Logo", ON, "The rune stone beside what is in your computer").when("widget_pc!=off"),
+            s("widget_graph_of", "Graph of", Names(GraphOf::NAMES), "What it shows").when("widget_graph!=off"),
+            s("widget_graph_width", "Width of the graph", n(10.0, 120.0, 5.0, "letters"), "One letter is two seconds").when("widget_graph!=off"),
+            s("widget_graph_height", "Height of the graph", n(1.0, 30.0, 1.0, "lines"), "More lines show smaller changes").when("widget_graph!=off"),
+            s("widget_countdown_to", "Count down to", Ideas(&["01-01", "12-24", "2027-01-01 00:00"]), "Month and day, or year, month and day").when("widget_countdown!=off")
+                .note("a day such as 2027-01-01, or 12-24 for every year; with a time such as 18:00 after it if you want"),
+            s("widget_countdown_text", "What happens then", Text, "Shown below the number of days").when("widget_countdown!=off"),
         ]),
         g("Clock widget", &[
             s("widget_clock_style", "Digits", Names(ClockStyle::NAMES), "What the big digits are made of").when("widget_clock!=off"),
-            s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "x"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines"),
+            s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "x"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines|binary"),
             s("widget_clock_letter", "Letter", Ideas(&["█", "▓", "▒", "#", "@", "0", "*", "ᚱ"]), "Blocks are drawn with this letter").when("widget_clock!=off&widget_clock_style=blocks"),
             s("widget_clock_text", "Time", Ideas(&["%H:%M", "%I:%M %p", "%H:%M:%S", "%H.%M"]), "How the time is written").when("widget_clock!=off")
                 .note("the codes of strftime, as in clock"),

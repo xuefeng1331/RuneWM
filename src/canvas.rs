@@ -41,7 +41,7 @@ pub fn unzoomed(wide: i32, high: i32) -> (Size<i32, Logical>, Size<f64, Logical>
 pub struct Canvas {
     pub w: i32,
     pub h: i32,
-    zoom: f32,
+    pub zoom: f32,
     /// how much of what is painted now covers what is there
     pub strength: f32,
     /// real pixels
