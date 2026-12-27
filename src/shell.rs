@@ -937,7 +937,13 @@ impl Rune {
         } else {
             // an X11 window has no surface at first, and would never hear that it got the keyboard
             let ready = |w: &&Win| w.window.wl_surface().is_some();
-            self.wm.focused().and_then(|id| self.wm.get(id)).filter(ready).map(|w| KeyFocus::Window(w.window.clone()))
+            let front = self.wm.focused();
+            // it may be in front because the workspace was changed, and is the last one used from now on
+            if let Some(id) = front.filter(|id| self.wm.recent.last() != Some(id)) {
+                self.wm.recent.retain(|r| *r != id);
+                self.wm.recent.push(id);
+            }
+            front.and_then(|id| self.wm.get(id)).filter(ready).map(|w| KeyFocus::Window(w.window.clone()))
         };
         self.set_focus(focus);
     }

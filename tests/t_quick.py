@@ -126,3 +126,18 @@ def test_shots(n):
 
 test_quick.nest = test_quick_looks.nest = dict(config=NEW + "bar_right = volume settings\nrepeat_delay = 1000\n", before=before)
 test_shots.nest = dict(config=NEW)
+
+
+def test_window_list_after_a_workspace(n):
+    """The window in front is the first of the list, also when it is in front because the workspace was changed."""
+    n.app("notes", "--color", "#804040"), n.app("film", "--color", "#408040")
+    do(n, "workspace 2")
+    n.app("chat", "--color", "#404080")
+    do(n, "workspace 1"), n.settle()
+    front = lambda: next((w.title for w in n.state() if w.id == n.focus), None)
+    assert front() == "film"
+    # one Alt+Tab goes to the one before, which is the chat
+    n.keys("alt", "tab"), n.settle()
+    n.until(lambda: front() == "chat", "the window used before this one")
+    n.keys("alt", "tab"), n.settle()
+    n.until(lambda: front() == "film", "and back again")
