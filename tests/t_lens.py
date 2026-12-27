@@ -119,6 +119,46 @@ def test_trail(n):
     assert n.pixels(300, 480, 400, 60) == before
 
 
+def test_films_go_on(n):
+    """apps draw as often as ever while the screen goes through the magnifier"""
+    n.app("one", "--busy"), n.until(lambda: often(n) > 20, "the film")
+    do(n, "zoom 3"), time.sleep(1.5)
+    assert often(n) > 20, n.heard("one")[-3:]
+
+
+def often(n):
+    said = [line for line in n.heard("one") if line.startswith("frames")]
+    return int(said[-1].split()[1]) if said else 0
+
+
+def test_fine_wheel(n):
+    n.app("one"), n.still(), n.go(960, 500)
+    n.msg("key", 125, 1), n.msg("key", 29, 1)
+    [n.msg("axis", "-0.125") for _ in range(8)]
+    n.msg("key", 29, 0), n.msg("key", 125, 0), n.still()
+    assert abs(lens(n)[0] - 1.25) < .01, lens(n)
+    # and an app gets every part of it, but never those that were for a shortcut
+    assert not any("scroll" in line for line in n.heard("one"))
+    n.msg("axis", "0.25"), n.hears("one", "scroll 0.25")
+    # more than the biggest: the same again still ends it
+    do(n, "zoom 15"), n.still()
+    assert lens(n)[0] == 10
+    do(n, "zoom 15"), n.still()
+    assert lens(n)[0] == 1
+
+
+def test_pick_anywhere(n):
+    """the click that picks a color does nothing else"""
+    n.app("one", "--color", "#804040"), n.app("two", "--menu", "40,40"), n.still()
+    a, b = n.window("one").area, n.window("two").area
+    x, y = b[0] + 60, b[1] + 100
+    n.click(x, y), n.hears("two", "menu open"), n.still()
+    n.keys("super", "shift", "c"), n.click(x + 20, y), n.still()
+    assert not lens(n)[2] and not any("chose" in line for line in n.heard("two")), n.heard("two")
+    n.keys("esc"), n.hears("two", "menu closed"), n.still()
+    was = n.state() and n.focus
+    n.keys("super", "shift", "c"), n.click(a[0] + 60, a[1] + 100), n.still()
+    assert n.state() and n.focus == was and "#804040" in str(n.raw)
 
 
 def test_pick(n):
@@ -147,6 +187,9 @@ def test_pick(n):
     assert "RuneWM|rgb(64,', '128,', '64)|" in str(n.raw), n.raw
 
 
+test_pick_anywhere.nest = dict(config=NEW + "wallpaper = plain\nfollow_mouse = off\n")
+for test in [test_films_go_on, test_fine_wheel]:
+    test.nest = dict(config=NEW)
 for test in [test_magnifier, test_pick]:
     test.nest = dict(config=CLOCK)
 for test in [test_smoothly, test_shake, test_trail]:

@@ -152,7 +152,7 @@ impl Rune {
         let lens = &mut self.lens;
         let to = match how {
             Zoom::By(n) => lens.to * step.powi(n),
-            Zoom::To(to) if (lens.to - to as f64).abs() < 0.01 => 1.0,
+            Zoom::To(to) if (lens.to - (to as f64).min(most)).abs() < 0.01 => 1.0,
             Zoom::To(to) => to as f64,
         };
         // so many steps in and out again end exactly at the start

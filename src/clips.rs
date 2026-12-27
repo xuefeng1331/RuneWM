@@ -50,6 +50,18 @@ pub struct Clips {
 }
 
 impl Clips {
+    /// Only so many from now on. What is too much is forgotten at once.
+    pub fn at_most(&mut self, most: usize) {
+        self.all.truncate(most);
+        self.latest &= most > 0;
+    }
+
+    fn forget(&mut self, which: Option<&str>) {
+        // an older one says nothing about what is in the clipboard
+        self.latest &= which.is_some_and(|text| self.all.front().is_some_and(|newest| **newest != *text));
+        self.all.retain(|t| which.is_some_and(|text| **t != *text));
+    }
+
     fn keep(&mut self, text: Arc<str>, most: usize) {
         if most == 0 || text.trim().is_empty() || text.len() > LONGEST {
             return;
@@ -127,6 +139,9 @@ fn drain(mut from: File, longest: usize, within: Duration) -> Option<Vec<u8>> {
 /// Hands a text to an app that wants to paste it.
 /// shortcut: a thread waits as long as the app doesn't read; give it a time limit if one ever hangs for real
 pub fn hand_over(text: Arc<str>, fd: OwnedFd) {
+    // most apps give us a pipe that doesn't wait, and a long text would end where it is full
+    // SAFETY: only changes how writes to a file behave that is open and ours
+    unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, 0) };
     std::thread::spawn(move || {
         let _ = File::from(fd).write_all(text.as_bytes());
     });
@@ -163,6 +178,8 @@ impl Rune {
             if let channel::Event::Msg(data) = event && let Ok(text) = String::from_utf8(data) && state.clips.count == count {
                 let most = state.clips_most();
                 state.clips.keep(text.into(), most);
+                // it was so quick to go that this is all that is left of it
+                state.keep_after_all();
                 state.renew_clips();
             }
         });
@@ -195,8 +212,14 @@ impl Rune {
 
     /// An app is gone, and maybe what was copied from it, too. We still know it.
     pub fn save_clip(&mut self) {
-        if LEFT.swap(false, Relaxed) && self.clips.source.as_ref().is_some_and(|s| !s.alive()) {
-            self.clips.source = None;
+        if LEFT.swap(false, Relaxed) {
+            self.keep_after_all();
+        }
+    }
+
+    /// If nothing is known of what was copied, it may still be on its way: then the source stays until it is here.
+    fn keep_after_all(&mut self) {
+        if self.clips.source.as_ref().is_some_and(|s| !s.alive()) {
             self.last_clip();
         }
     }
@@ -208,11 +231,7 @@ impl Rune {
     }
 
     pub fn forget_clip(&mut self, which: Option<Arc<str>>) {
-        match which {
-            Some(text) => self.clips.all.retain(|t| *t != text),
-            None => self.clips.all.clear(),
-        }
-        self.clips.latest = false;
+        self.clips.forget(which.as_deref());
         self.renew_clips();
     }
 
@@ -250,6 +269,36 @@ mod tests {
         assert!(!clips.all.iter().any(|t| &**t == "off"));
         assert_eq!(Clips::default().items(5).len(), 0);
         assert_eq!(clips.items(0).len(), 1);
+    }
+
+    #[test]
+    fn forgets() {
+        let mut clips = Clips::default();
+        ["one", "two", "three"].map(|t| clips.keep(t.into(), 9));
+        clips.forget(Some("one"));
+        assert!(clips.latest && clips.all.len() == 2, "three is still in the clipboard");
+        clips.forget(Some("three"));
+        assert!(!clips.latest && clips.all.len() == 1);
+        clips.keep("four".into(), 9);
+        clips.at_most(1);
+        assert!(clips.latest && clips.all.len() == 1);
+        clips.at_most(0);
+        assert!(!clips.latest && clips.all.is_empty());
+        clips.keep("five".into(), 9);
+        clips.forget(None);
+        assert!(!clips.latest && clips.all.is_empty());
+    }
+
+    #[test]
+    fn all_of_a_long_text() {
+        let (mut reader, writer) = std::io::pipe().unwrap();
+        // SAFETY: the pipe is open
+        unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+        hand_over("x".repeat(300_000).into(), writer.into());
+        std::thread::sleep(Duration::from_millis(50));
+        let mut all = Vec::new();
+        reader.read_to_end(&mut all).unwrap();
+        assert_eq!(all.len(), 300_000);
     }
 
     #[test]

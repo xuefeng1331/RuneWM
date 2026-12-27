@@ -26,6 +26,7 @@ a.add_argument("--drop", action="store_true", help="prints text dropped on it")
 a.add_argument("--entry", action="store_true", help="a text box")
 a.add_argument("--corner", action="store_true", help="puts the text box into the last corner")
 a.add_argument("--rename", help="title to take once open")
+a.add_argument("--busy", action="store_true", help="draws all the time, and says how often a second")
 a.add_argument("--color", default="#406080")
 args = a.parse_args()
 
@@ -134,6 +135,15 @@ def on_activate(app):
         GLib.timeout_add(int(args.blink * 2000), lambda: win.set_visible(True))
     if args.rename is not None:
         GLib.timeout_add(200, lambda: win.set_title(args.rename))
+    if args.busy:
+        drawn = [0]
+        def film(_, c, w, h):
+            drawn[0] += 1
+            c.set_source_rgb(drawn[0] % 2, 0, 0)
+            c.paint()
+        box.set_draw_func(film)
+        box.add_tick_callback(lambda b, _: (b.queue_draw(), True)[-1])
+        GLib.timeout_add(500, lambda: (say("frames", drawn[0] * 2), drawn.__setitem__(0, 0), True)[-1])
     if args.grow:
         GLib.timeout_add(1000, lambda: win.set_default_size(*size(args.grow)))
 

@@ -201,6 +201,8 @@ pub struct Rune {
     pub pointer_parts: usize,
     /// the last click on a title, to notice the second one
     pub title_click: Option<(u64, Duration)>,
+    /// parts of a notch that the wheel has turned, in 120ths
+    pub turned: i32,
     pub light: Light,
     /// nobody is there, and the monitor is off
     pub dark: bool,
@@ -402,6 +404,7 @@ impl Rune {
             share: Share::default(),
             pointer_parts: 0,
             title_click: None,
+            turned: 0,
             light: Light::default(),
             dark: false,
             last_touch,
@@ -440,6 +443,7 @@ impl Rune {
         }
         let monitor = |c: &Config| (c.screen.resolution, c.screen.refresh, c.screen.scale, c.screen.rotate);
         let old = std::mem::replace(&mut self.config, config);
+        self.clips.at_most(self.config.look.lists.clips as usize);
         let new = &mut self.config;
         if new.look != old.look {
             new.look.stamp += 1;

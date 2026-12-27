@@ -195,6 +195,19 @@ enum Held {
 }
 
 /// One word for the shell, whatever is in it.
+/// Adds up the parts of a notch that fine wheels report. Returns how many notches are full now.
+fn whole_notches(turned: &mut i32, notches: f64) -> i32 {
+    let parts = (notches * 120.0).round() as i32;
+    // the other way round starts at once, whatever was left
+    if parts.signum() * turned.signum() < 0 {
+        *turned = 0;
+    }
+    *turned += parts;
+    let whole = *turned / 120;
+    *turned %= 120;
+    whole
+}
+
 fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -1211,6 +1224,10 @@ impl Rune {
             // a second button during a drag means nothing
             self.held_buttons.insert(button);
             return;
+        } else if self.lens.picking.is_some() && !self.lock.on {
+            // nobody else hears of this click, not even an open menu of an app
+            self.held_buttons.insert(button);
+            return self.end_pick(button == LEFT);
         } else if !pointer.is_grabbed() {
             let hit = self.hit(pointer.current_location());
             if !matches!(hit, Hit::Icon(_) | Hit::Menu(_)) {
@@ -1236,10 +1253,6 @@ impl Rune {
 
     /// Presses that are for the WM. Returns false when the app should get it.
     fn press(&mut self, button: u32, hit: &Hit) -> bool {
-        if self.lens.picking.is_some() && !self.lock.on {
-            self.end_pick(button == LEFT);
-            return true;
-        }
         let window = self.window_at(hit);
         self.enough_said();
         if let (Hit::Bar(_), Some(name)) = (hit, match button { LEFT => Some("left"), MIDDLE => Some("middle"), RIGHT => Some("right"), _ => None })
@@ -1390,17 +1403,39 @@ impl Rune {
         self.with_window(id, action);
     }
 
-    pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
+    /// How solid a window is now, by itself or by the settings.
+    pub fn opacity_of(&self, id: u64) -> i32 {
+        let Some(win) = self.wm.get(id) else { return 100 };
+        let look = win.look.as_deref().unwrap_or(&self.config.look);
+        (look.seen((self.wm.focused() == Some(id)) as u8 as f32, win.opacity).0 * 100.0).round() as i32
+    }
+
+    pub fn on_axis(&mut self, frame: AxisFrame, mut notches: f64) {
         self.moved();
         self.tap = None;
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
+        let whole = whole_notches(&mut self.turned, notches);
+        // fine wheels report parts of a notch; an app gets all of them, but one notch does one thing here
+        if whole == 0 && notches != 0.0 {
+            let mods = self.mods(self.keyboard.modifier_state());
+            let ours = !matches!(hit, Hit::App(..)) || self.ui.menu.is_some() || self.lens.picking.is_some()
+                || self.config.binds.find(&self.mode, mods, crate::keys::scroll(notches > 0.0), false).is_some();
+            if ours && !self.lock.on {
+                return;
+            }
+        }
+        notches = whole as f64;
         if notches != 0.0 && self.wheel_zooms(notches) {
             return;
         }
         if let Some(menu) = &mut self.ui.menu {
             menu.wheel(notches.signum() as i32 * (notches != 0.0) as i32);
             self.queue_redraw();
+            return;
+        }
+        // shortcuts count on titles, too
+        if matches!(hit, Hit::Frame(..)) && notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {
             return;
         }
         if let Hit::Frame(id, Some(Part::Tab(_))) = hit && notches != 0.0 && !self.lock.on {
@@ -1411,10 +1446,13 @@ impl Rune {
             let by = notches.signum() as i32;
             match self.config.title_wheel {
                 TitleWheel::Nothing => {}
-                TitleWheel::Opacity => if let Some(win) = self.wm.get_mut(id) {
-                    win.opacity = Some((win.opacity.unwrap_or(100) - 5 * by).clamp(20, 100));
+                TitleWheel::Opacity => {
+                    let now = self.opacity_of(id);
+                    if let Some(win) = self.wm.get_mut(id) {
+                        win.opacity = Some((now - 5 * by).clamp(20, 100));
+                    }
                     self.queue_redraw();
-                },
+                }
                 TitleWheel::Workspace => {
                     let ws = self.wm.get(id).map_or(0, |w| w.ws as i32) + by;
                     if (0..WORKSPACES as i32).contains(&ws) { self.send_to(id, ws as usize, true) }
@@ -1606,6 +1644,17 @@ impl Rune {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fine_wheels() {
+        let mut turned = 0;
+        let mut turn = |parts: &[f64]| parts.iter().map(|n| whole_notches(&mut turned, *n)).collect::<Vec<_>>();
+        assert_eq!(turn(&[1.0, 2.0, -1.0]), [1, 2, -1], "an ordinary one");
+        assert_eq!(turn(&[0.125; 8]).iter().sum::<i32>(), 1);
+        assert_eq!(turn(&[1.0 / 3.0; 3]), [0, 0, 1]);
+        assert_eq!(turn(&[0.875, -0.125, -0.875]), [0, 0, -1], "back again");
+        assert_eq!(turn(&[0.0, 0.0]), [0, 0], "fingers on a touchpad");
+    }
 
     #[test]
     fn screens_of_the_system() {

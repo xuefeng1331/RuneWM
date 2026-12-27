@@ -79,6 +79,23 @@ def test_the_app_is_gone(n):
     n.app("b", "--entry"), n.keys("ctrl", "v"), n.hears("b", "text xy")
 
 
+def test_gone_at_once(n):
+    # it answers once, and that was us
+    n.spawn(["wl-copy", "-o", "in a hurry"]), time.sleep(.6)
+    assert paste(n) == "in a hurry"
+    # an older text that is forgotten says nothing about the newest
+    copy(n, "older"), time.sleep(.15)
+    n.app("a", "--entry"), n.keys("x"), n.keys("y"), n.keys("ctrl", "a"), n.keys("ctrl", "c")
+    n.until(lambda: paste(n) == "xy", "the copy"), time.sleep(.2), opened(n)
+    n.keys("down"), n.keys("delete"), n.still()
+    assert not any("older" in t for t in texts(n)) and "xy" in texts(n)[0], n.menu()
+    n.keys("esc"), n.still(), do(n, "close"), n.until(lambda: not n.state(), "the window to go"), time.sleep(.3)
+    assert paste(n) == "xy"
+    # off forgets all of it, not only from now on
+    do(n, "set clips 0"), do(n, "set clips 5"), opened(n)
+    assert not texts(n), n.menu()
+
+
 def test_off(n):
     copy(n, "hello"), opened(n)
     assert len(texts(n)) == 1 and "Remember what I copy" in texts(n)[0], n.menu()
@@ -100,6 +117,6 @@ def start(app):
 app.connect("activate", start); app.run()
 """
 
-for test in [test_history, test_secrets, test_the_app_is_gone]:
+for test in [test_gone_at_once, test_history, test_secrets, test_the_app_is_gone]:
     test.nest = dict(config=ON)
 test_off.nest = dict(config=NEW + "repeat_delay = 1000\n")

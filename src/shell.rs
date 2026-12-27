@@ -695,7 +695,9 @@ impl Rune {
             had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, alone: Alone::Same, tabs: Default::default(), pocket: None,
         };
         if floating {
-            let (w, h) = cells(geo, drawn).0;
+            // as big as it was the last time, if that is up to us
+            let before = known.map(|(place, _)| place).filter(|_| fixed_size(&win.window).is_none());
+            let (w, h) = before.map_or(cells(geo, drawn).0, |place| (place.w, place.h));
             let mut at = (around.x + (around.w - w) / 2, around.y + (around.h - h) / 2);
             // a bit further than the last one, or it would hide all of it
             let taken = |at: (i32, i32)| self.wm.wins.iter().any(|w| w.ws == ws && w.floating && !w.minimized && (w.rect.x, w.rect.y) == at);
@@ -721,8 +723,8 @@ impl Rune {
             }
             win.fit(drawn, at, area);
             let own_size = win.float_rect;
-            if let (Some(at), Some((place, _))) = (win.float_rect, known) && fixed_size(&win.window).is_none() {
-                win.float_rect = Some(Rect { w: place.w, h: place.h, ..at }.clamp_to(area));
+            if before.is_some() {
+                win.float_rect = Some(Rect::new(at.0, at.1, w, h).clamp_to(area));
             }
             if let Some(at) = win.float_rect {
                 let place = rule.place(at, area, (CW, CH));
@@ -734,8 +736,8 @@ impl Rune {
                 win.float_rect = Some(if rule.at.is_some() { rule.place(r, area, (CW, CH)) } else { r });
             }
             // what was left over from the size the app picked is gone when it gets another one
-            if let (Some(now), Some(own)) = (win.float_rect, own_size) {
-                win.slack = (if now.w == own.w { win.slack.0 } else { 0 }, if now.h == own.h { win.slack.1 } else { 0 });
+            if let (Some(now), Some(own)) = (win.float_rect, own_size) && (now.w, now.h) != (own.w, own.h) {
+                win.slack = (0, 0);
             }
             win.pocket = pocket;
             win.rect = win.float_rect.unwrap_or(area);

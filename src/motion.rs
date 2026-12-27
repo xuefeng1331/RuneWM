@@ -8,7 +8,7 @@ use smithay::{
         renderer::{
             Bind, Color32F, Offscreen,
             damage::OutputDamageTracker,
-            element::{Element, Id, Kind, RenderElement, UnderlyingStorage, memory::MemoryRenderBuffer, solid::SolidColorRenderElement},
+            element::{Element, Id, Kind, RenderElement, RenderElementStates, UnderlyingStorage, memory::MemoryRenderBuffer, solid::SolidColorRenderElement},
             gles::{
                 GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
                 UniformValue,
@@ -292,13 +292,13 @@ impl Fx {
             let whole = Rectangle::from_size((size.w, size.h).into());
             all.push(SolidColorRenderElement::new(Id::new(), whole, CommitCounter::default(), back, Kind::Unspecified).into());
         }
-        self.paint(renderer, size, (size.w.max(letters_wide), size.h + CH).into(), &all, into)
+        self.paint(renderer, size, (size.w.max(letters_wide), size.h + CH).into(), &all, into).map(|(shot, _)| shot)
     }
 
-    /// The same without any extras, in a texture that is `full` big.
+    /// The same without any extras, in a texture that is `full` big. Also says what can be seen on it.
     pub fn paint<E: RenderElement<GlesRenderer>>(
         &self, renderer: &mut GlesRenderer, size: Size<i32, Logical>, full: Size<i32, Buffer>, elements: &[E], into: Option<Shot>,
-    ) -> Option<Shot> {
+    ) -> Option<(Shot, RenderElementStates)> {
         let mut shot = match into.filter(|s| s.size == size) {
             Some(shot) => shot,
             None => {
@@ -310,13 +310,9 @@ impl Fx {
         let drawn = renderer.bind(&mut shot.texture).map_err(|err| err.to_string()).and_then(|mut target| {
             OutputDamageTracker::new(area, 1.0, Transform::Normal)
                 .render_output(renderer, &mut target, 0, elements, Color32F::TRANSPARENT)
-                .map(|_| ()).map_err(|err| err.to_string())
+                .map(|drawn| drawn.states).map_err(|err| err.to_string())
         });
-        if let Err(err) = drawn {
-            warn!("no picture: {err}");
-            return None;
-        }
-        Some(shot)
+        drawn.inspect_err(|err| warn!("no picture: {err}")).ok().map(|states| (shot, states))
     }
 
     /// The picture on its way, by a shader: `amount` 0 is nothing, 1 is the picture itself.

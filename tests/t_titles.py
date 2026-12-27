@@ -96,6 +96,38 @@ def test_title_clicks(n):
     assert n.pixel(*[v + d for v, d in zip(n.window("two").area[:2], (60, 80))]) != solid
 
 
+def test_wheel_on_titles(n):
+    n.app("one", "--color", "#804040"), n.app("two", "--color", "#408040"), n.still()
+    # shortcuts with the wheel count there, too
+    n.go(*title(n, "two")), n.msg("key", 125, 1), n.msg("axis", "1"), n.msg("key", 125, 0), n.still()
+    assert n.state() and n.ws == 2, n.ws
+    n.keys("super", "1"), n.still()
+    # a step starts where the settings are
+    do(n, "set opacity 60"), do(n, "set opacity_inactive 60"), do(n, "set title_wheel opacity"), time.sleep(.5), n.still()
+    x, y = [v + d for v, d in zip(n.window("two").area[:2], (60, 80))]
+    green = n.pixel(x, y)[1]
+    n.go(*title(n, "two")), n.msg("axis", "1"), n.still()
+    assert n.pixel(x, y)[1] < green < 0x80, (n.pixel(x, y), green)
+    # parts of a notch add up to one workspace
+    do(n, "set title_wheel workspace"), time.sleep(.3)
+    [n.msg("axis", "0.125") for _ in range(8)]
+    n.still()
+    assert n.window("two").ws == 2
+
+
+def test_small_and_far(n):
+    """a window smaller than its app wants comes back where it was"""
+    n.app("one", "--size", "1500x300"), n.still()
+    do(n, "narrower 90"), n.still()
+    x, y = title(n, "one")
+    n.drag((x, y), (x + 600, y + 100)), n.still()
+    was = n.window("one").area
+    assert was[0] > 420 and was[2] < 900 and was[0] + was[2] < 1920, was
+    do(n, "close"), n.until(lambda: not n.state(), "it to go")
+    n.app("one", "--size", "1500x300"), n.still()
+    assert n.window("one").area == was, (n.window("one").area, was)
+
+
 def test_places(n):
     n.app("one", "--color", "#804040"), n.still()
     first = n.window("one").area
@@ -134,6 +166,7 @@ def test_where_it_opens(n):
     assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1], (a, b)
 
 
-for test in [test_window_menu, test_title_clicks, test_where_it_opens]:
+test_small_and_far.nest = dict(config=FREE + "float_remember = on\n")
+for test in [test_window_menu, test_title_clicks, test_where_it_opens, test_wheel_on_titles]:
     test.nest = dict(config=FREE)
 test_places.nest = dict(config=FREE + "float_remember = on\n")

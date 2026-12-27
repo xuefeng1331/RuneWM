@@ -555,7 +555,7 @@ impl Rune {
         let shown = self.through_screen(&mut backend, &elements, now);
         let whole = shown.is_some();
         // only the eyes in front of the monitor get to see these
-        let real = shown.map(|shown| std::mem::replace(&mut elements, vec![shown]));
+        let (real, seen) = shown.map(|(shown, seen)| (std::mem::replace(&mut elements, vec![shown]), seen)).unzip();
         let light = self.light();
         if light != [1.0; 3] {
             elements.insert(0, Tint { id: self.ui.tint.clone(), area: Rectangle::from_size(self.pixels()), light }.into());
@@ -587,6 +587,8 @@ impl Rune {
         let drew = matches!(result, Some((true, _)));
         let outcome = match result {
             Some((changed, states)) => {
+                // the monitor shows one picture then, and the apps are on that one
+                let states = seen.unwrap_or(states);
                 self.note_shown(&output, &states);
                 if changed {
                     let feedback = self.feedback(&output, &states);
@@ -613,14 +615,14 @@ impl Rune {
     }
 
     /// The screen as a shader of the user's shows it, or the magnifier, if one of them is on.
-    fn through_screen(&mut self, backend: &mut Backend, elements: &[Final], now: Duration) -> Option<Final> {
+    fn through_screen(&mut self, backend: &mut Backend, elements: &[Final], now: Duration) -> Option<(Final, RenderElementStates)> {
         let view = self.lens_view();
         let (size, fx) = (self.pixels(), self.fx.as_mut()?);
         let old = fx.screen_shot.take();
         let renderer = backend.renderer().filter(|_| fx.screen.is_some() || view.is_some())?;
-        let shot = fx.paint(renderer, (size.w, size.h).into(), (size.w, size.h).into(), elements, old)?;
+        let (shot, seen) = fx.paint(renderer, (size.w, size.h).into(), (size.w, size.h).into(), elements, old)?;
         let elem = fx.through_screen(shot, view, &self.config.look, now);
-        Some(RescaleRenderElement::from_element(elem, (0, 0).into(), 1.0).into())
+        Some((RescaleRenderElement::from_element(elem, (0, 0).into(), 1.0).into(), seen))
     }
 
     /// Input methods leave it to us where their list of words goes.

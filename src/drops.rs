@@ -223,7 +223,7 @@ impl Rune {
             out.push(switch('\u{f0403}', "Always on top", win.top, Act::Win(id, Action::Top)));
         }
         out.push(line('\u{f05b4}', "To another workspace", "more", Act::Desk(Do::Page(Page::Send))));
-        out.push(Item::act(Form::Slide(win.opacity.unwrap_or(100)), '\u{f05cc}', "Opacity", "", Act::See(id, 100)));
+        out.push(Item::act(Form::Slide(self.opacity_of(id)), '\u{f05cc}', "Opacity", "", Act::See(id, 100)));
         out.push(does('\u{f0156}', "Close", "", Action::Close));
         out.push(line('\u{f068c}', "Force it to quit", "more", Act::Desk(Do::Page(Page::Quit))));
         (title, out)
