@@ -159,7 +159,7 @@ pub fn picture(
 }
 
 /// A rectangle of one colour. `commit` has to change with the colour.
-fn solid(id: &Id, area: Px, colour: Rgb, alpha: f32, commit: usize) -> Elem {
+pub fn solid(id: &Id, area: Px, colour: Rgb, alpha: f32, commit: usize) -> Elem {
     SolidColorRenderElement::new(id.clone(), area.to_physical(1), CommitCounter::from(commit), color(colour) * alpha, Kind::Unspecified).into()
 }
 
@@ -565,6 +565,9 @@ impl Rune {
 
         self.place_lists();
 
+        let fading = !self.lock.on && self.ready_desk(now);
+        self.moving |= fading;
+
         let mut out = Vec::new();
         if with_cursor {
             self.cursor_elements(renderer, self.pointer.current_location(), &mut out);
@@ -596,7 +599,8 @@ impl Rune {
         let landing = self.landing_place();
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
-        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
+        let pointer = self.pointer.current_location().to_i32_floor();
+        let Self { desk, ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
@@ -736,6 +740,7 @@ impl Rune {
         out.extend(first);
         out.extend(second);
         layers(pen.renderer, Layer::Bottom, &mut out);
+        desk.draw(pen.renderer, config, crate::bar::free_of_bar(look, size), pointer, now, &mut out);
         layers(pen.renderer, Layer::Background, &mut out);
 
         // ---- the wallpaper
@@ -942,7 +947,7 @@ impl Rune {
 
     /// Draws again after a while: `which` is 0 for the next picture of an animated cursor, 1 for the snow, 2 for frames that
     /// turn, 3 for a shader over the whole screen.
-    fn wake_in(&mut self, which: usize, after: Duration) {
+    pub fn wake_in(&mut self, which: usize, after: Duration) {
         if !std::mem::replace(&mut self.timers[which], true) {
             let _ = self.handle.insert_source(Timer::from_duration(after), move |_, _, state| {
                 state.timers[which] = false;

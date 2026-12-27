@@ -72,6 +72,14 @@ named!(/// Which side of a tile the next one takes.
     NewTiles { Auto = "auto", Right = "right", Below = "below" });
 named!(/// What becomes of a picture on the wallpaper.
     Paper { Letters = "letters", Picture = "picture" });
+named!(/// What an icon on the desktop looks like: drawn with letters, a symbol, or the picture other desktops have.
+    IconLook { Letters = "letters", Symbols = "symbols", Pictures = "pictures" });
+named!(/// Own is wherever the user put them.
+    IconOrder { Own = "own", Name = "name", Kind = "kind", Date = "date", Size = "size" });
+named!(Clicks { Double = "double", Single = "single" });
+named!(WidgetFrame { Frame = "frame", Panel = "panel", None = "none" });
+named!(/// What the big numbers of the clock are made of.
+    ClockStyle { Blocks = "blocks", Runes = "runes", Digits = "digits", Lines = "lines", Plain = "plain" });
 named!(/// Where notifications show up.
     Corner { TopRight = "topright", TopLeft = "topleft", BottomRight = "bottomright", BottomLeft = "bottomleft" });
 
@@ -244,6 +252,110 @@ pub struct Mouse {
     pub rests: bool,
 }
 
+/// The files on the desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Icons {
+    pub on: bool,
+    /// nothing is the one the system has for it
+    pub folder: String,
+    pub look: IconLook,
+    /// pixels
+    pub size: i32,
+    pub side: Side,
+    pub order: IconOrder,
+    pub open: Clicks,
+    pub names: bool,
+    pub home: bool,
+    pub trash: bool,
+    pub hidden: bool,
+}
+
+/// Where a widget is: percent of the free room to its left, and above it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place { Off, At(f32, f32) }
+
+const CORNERS: [(&str, f32, f32); 9] = [
+    ("topleft", 0.0, 0.0), ("top", 50.0, 0.0), ("topright", 100.0, 0.0), ("left", 0.0, 50.0), ("middle", 50.0, 50.0), ("right", 100.0, 50.0),
+    ("bottomleft", 0.0, 100.0), ("bottom", 50.0, 100.0), ("bottomright", 100.0, 100.0),
+];
+
+impl Place {
+    /// Whether it is a corner, a side or the middle.
+    pub fn named(self) -> bool {
+        CORNERS.iter().any(|(_, x, y)| self == Self::At(*x, *y))
+    }
+}
+
+impl Field for Place {
+    fn read(text: &str) -> Option<Self> {
+        if text == "off" {
+            return Some(Self::Off);
+        }
+        if let Some((_, x, y)) = CORNERS.iter().find(|(name, ..)| *name == text) {
+            return Some(Self::At(*x, *y));
+        }
+        let part = |n: &str| n.trim().parse::<f32>().ok().filter(|n| (0.0..=100.0).contains(n));
+        let (x, y) = text.split_once(',')?;
+        Some(Self::At(part(x)?, part(y)?))
+    }
+    fn text(&self) -> String {
+        let Self::At(x, y) = self else { return "off".into() };
+        CORNERS.iter().find(|(_, cx, cy)| (cx, cy) == (x, y)).map_or(format!("{x},{y}"), |(name, ..)| name.to_string())
+    }
+}
+
+/// A widget that shows what a command prints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnWidget {
+    pub name: String,
+    pub place: Place,
+    /// seconds
+    pub every: u32,
+    pub command: String,
+    pub click: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widgets {
+    /// in the order of `widgets::WIDGETS`
+    pub places: [Place; 6],
+    pub frame: WidgetFrame,
+    /// percent
+    pub opacity: i32,
+    /// they can't be dragged
+    pub fixed: bool,
+    pub clock_style: ClockStyle,
+    pub clock_size: i32,
+    pub clock_text: String,
+    pub clock_date: String,
+    /// what blocks are made of
+    pub clock_letter: String,
+    pub notes_file: String,
+    pub picture_file: String,
+    /// lines
+    pub picture_size: i32,
+    pub own: Vec<OwnWidget>,
+}
+
+impl Default for Icons {
+    fn default() -> Self {
+        Self {
+            on: true, folder: String::new(), look: IconLook::Letters, size: 64, side: Side::Left, order: IconOrder::Own, open: Clicks::Double,
+            names: true, home: true, trash: true, hidden: false,
+        }
+    }
+}
+
+impl Default for Widgets {
+    fn default() -> Self {
+        Self {
+            places: [Place::Off; 6], frame: WidgetFrame::Frame, opacity: 100, fixed: false,
+            clock_style: ClockStyle::Blocks, clock_size: 1, clock_text: "%H:%M".into(), clock_date: "%A, %d %B".into(), clock_letter: "█".into(),
+            notes_file: "notes.txt".into(), picture_file: String::new(), picture_size: 12, own: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub terminal: String,
@@ -280,6 +392,13 @@ pub struct Config {
     pub binds: Binds,
     pub screen: Screen,
     pub snap: Snap,
+    pub icons: Icons,
+    pub widgets: Widgets,
+    /// what happens when the pointer is pushed into one, from the top left one around
+    pub corners: [String; 4],
+    /// pictures that take turns on the wallpaper, and minutes
+    pub paper_folder: String,
+    pub paper_every: i32,
     pub look: Look,
     /// what the settings window shows of itself
     pub descriptions: bool,
@@ -456,6 +575,11 @@ impl Default for Config {
             binds: Binds::default(),
             screen: Screen::default(),
             snap: Snap::default(),
+            icons: Icons::default(),
+            widgets: Widgets::default(),
+            corners: Default::default(),
+            paper_folder: String::new(),
+            paper_every: 0,
             look: Look::default(),
             descriptions: true,
             runesmith: false,
@@ -602,6 +726,13 @@ fields! {
     "left_handed" => mouse.left_handed, "cursor" => cursor, "cursor_size" => cursor_size, "cursor_hide" => cursor_hide,
     "keyboard" => keyboard, "keyboard_options" => keyboard_options, "numlock" => numlock, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
     "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
+    "icons" => icons.on, "icons_folder" => icons.folder, "icons_look" => icons.look, "icons_size" => icons.size, "icons_side" => icons.side,
+    "icons_order" => icons.order, "icons_open" => icons.open, "icons_names" => icons.names, "icons_home" => icons.home, "icons_trash" => icons.trash, "icons_hidden" => icons.hidden,
+    "widget_frame" => widgets.frame, "widget_opacity" => widgets.opacity, "widget_fixed" => widgets.fixed,
+    "widget_clock_style" => widgets.clock_style, "widget_clock_size" => widgets.clock_size, "widget_clock_text" => widgets.clock_text,
+    "widget_clock_date" => widgets.clock_date, "widget_clock_letter" => widgets.clock_letter,
+    "widget_notes_file" => widgets.notes_file, "widget_picture_file" => widgets.picture_file, "widget_picture_size" => widgets.picture_size,
+    "wallpaper_folder" => paper_folder, "wallpaper_every" => paper_every,
     "descriptions" => descriptions, "runesmith" => runesmith,
 }
 
@@ -620,6 +751,17 @@ const SIDES: [&str; 3] = ["bar_left", "bar_center", "bar_right"];
 fn part_of(key: &str) -> Option<Module> {
     let name = key.strip_prefix("part_")?;
     MODULES.iter().find(|(n, _)| *n == name).map(|(_, m)| *m)
+}
+
+/// `corner_topleft` and its like
+fn corner_of(key: &str) -> Option<usize> {
+    let corner = key.strip_prefix("corner_")?;
+    ["topleft", "topright", "bottomright", "bottomleft"].iter().position(|c| *c == corner)
+}
+
+/// `widget_clock` and its like
+fn widget_of(key: &str) -> Option<usize> {
+    crate::widgets::WIDGETS.iter().position(|(k, ..)| *k == key)
 }
 
 /// `snap_left` and its like
@@ -642,6 +784,7 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
             Some("needs ten letters, one for each workspace")
         }
         "snow_letters" if words.is_empty() => Some("needs a letter or more"),
+        "widget_clock_letter" if !narrow || value.chars().count() != 1 => Some("needs one narrow letter"),
         _ => None,
     }
 }
@@ -735,7 +878,7 @@ impl Config {
             config.start.clear();
         }
         // others build on these, wherever they stand in the file
-        lines.sort_by_key(|l| !["theme", "module"].contains(&l.key.as_str()));
+        lines.sort_by_key(|l| !["theme", "module", "widget"].contains(&l.key.as_str()));
         for line in lines {
             if let Err(why) = config.set(&line.key, &line.value, line.own) {
                 wrong.push((line.n, format!("{}: {why}", line.at)));
@@ -801,10 +944,13 @@ impl Config {
         if let Some(why) = misfit(key, inner) {
             return Err(format!("{key} {why}, got {inner:?}"));
         }
-        let field = match zone_of(key) {
-            Some(i) => &mut self.snap.zones[i],
-            None => self.field_mut(key).ok_or(format!("unknown key {key:?}"))?,
-        };
+        if corner_of(key).is_some() && !inner.is_empty() {
+            crate::keys::action(inner)?;
+        }
+        let field: &mut dyn AnyField = if let Some(i) = zone_of(key) { &mut self.snap.zones[i] }
+            else if let Some(i) = corner_of(key) { &mut self.corners[i] }
+            else if let Some(i) = widget_of(key) { &mut self.widgets.places[i] }
+            else { self.field_mut(key).ok_or(format!("unknown key {key:?}"))? };
         if field.put(inner) {
             if let "effect_shader" | "screen_shader" = key {
                 let path = (!inner.is_empty()).then(|| source::path(inner, &Self::dir()));
@@ -819,6 +965,7 @@ impl Config {
         Err(match setting.what {
             What::Switch => format!("{key} is on or off, not {value:?}"),
             What::Colour => format!("{key} needs a color such as #9fd8ff, got {value:?}"),
+            _ if widget_of(key).is_some() => format!("{key} is off, {}, or percent from the left and the top such as 20,75, not {value:?}", CORNERS.map(|c| c.0).join(", ")),
             _ if zone_of(key).is_some() => format!("{key} is maximize, off, or left, top, width and height in percent such as 0 0 50 100, not {value:?}"),
             _ => format!("{key} is {}, not {value:?}", setting.note),
         })
@@ -865,6 +1012,25 @@ impl Config {
                     Some(old) => *old = part,
                     None => self.look.own.push(part),
                 }
+            }
+            "widget" => {
+                let mut words = value.splitn(4, char::is_whitespace);
+                let mut word = || words.next().unwrap_or("").trim();
+                let (name, place, every, command) = (word(), Place::read(word()), word().parse().ok().filter(|n| (1..=86_400).contains(n)), word());
+                let (Some(place), Some(every), false) = (place, every, command.is_empty()) else {
+                    return Err(format!("widget needs a name, a place, seconds and a command, such as system right 60 fastfetch; got {value:?}"));
+                };
+                let widget = OwnWidget { name: name.into(), place, every, command: command.into(), click: String::new() };
+                match self.widgets.own.iter_mut().find(|o| o.name == name) {
+                    Some(old) => *old = widget,
+                    None => self.widgets.own.push(widget),
+                }
+            }
+            "widget_click" => {
+                let (name, command) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                let own = self.widgets.own.iter_mut().find(|o| o.name == name)
+                    .ok_or(format!("widget_click needs the name of a widget of yours and a command, got {value:?}"))?;
+                own.click = command.trim().into();
             }
             _ => {
                 let (name, command) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
@@ -924,10 +1090,10 @@ impl Config {
         if let Some(part) = part_of(key) {
             return PLACES[self.look.modules.iter().position(|side| side.contains(&part)).unwrap_or(3)].into();
         }
-        let text = match zone_of(key) {
-            Some(i) => self.snap.zones[i].text(),
-            None => self.field(key).map(AnyField::get).unwrap_or_default(),
-        };
+        let text = if let Some(i) = zone_of(key) { self.snap.zones[i].text() }
+            else if let Some(i) = corner_of(key) { self.corners[i].clone() }
+            else if let Some(i) = widget_of(key) { Field::text(&self.widgets.places[i]) }
+            else { self.field(key).map(AnyField::get).unwrap_or_default() };
         if text.trim() == text { text } else { format!("\"{text}\"") }
     }
 
@@ -978,6 +1144,7 @@ impl Config {
             "start" => then.start.clear(),
             "on" => then.on.clear(),
             "module" => then.look.own.clear(),
+            "widget" => then.widgets.own.clear(),
             _ => {}
         }
         lines.iter().try_for_each(|line| then.add_line(key, line, true))
@@ -1007,6 +1174,11 @@ impl Config {
         let lines = lines.as_slice();
         Self::rewrite(|text| {
             let mut text = with_all(text, key, lines);
+            if key == "widget" {
+                let all = self.values("widget_click");
+                let clicks: Vec<String> = all.iter().filter(|c| names.contains(&name(c))).cloned().collect();
+                return if clicks.len() < all.len() { with_all(&text, "widget_click", &clicks) } else { text };
+            }
             if key != "module" {
                 return text;
             }
@@ -1110,7 +1282,7 @@ fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "rule" | "module" | "module_click" | "on" => Vec::new(),
+        "rule" | "module" | "module_click" | "widget" | "widget_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

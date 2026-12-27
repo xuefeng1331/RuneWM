@@ -248,6 +248,8 @@ def test_network(n):
     line(n, "Forget a network")
     line(n, "Forget Cafe Rune")
     n.until(lambda: n.asked().count("delete Cafe Rune") == 2, "it to be forgotten")
+    # the lines below it move up
+    n.until(lambda: not any("Forget Cafe Rune" in l for l in lines(n)), "it to leave the list")
     line(n, "Back")
     line(n, "Wi-Fi")
     asked(n, "set /org/freedesktop/NetworkManager WirelessEnabled 0")

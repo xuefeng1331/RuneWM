@@ -77,11 +77,11 @@ Dialogs and warnings stay on top of the window they belong to. They can't hide b
 
 In OBS, add the source **Screen Capture (PipeWire)**. In a call, share your screen as usual.
 RuneWM asks what the app may see: the screen or one window. A red sign in the bar shows that someone is watching.
-Click it to stop.
+Click it to see who, and to stop them.
 
 ## Make it yours
 
-Press Super+comma, or click the gear in the bar. There are fifteen pages, and everything you change shows at once.
+Press Super+comma, or click the gear in the bar. There are sixteen pages, and everything you change shows at once.
 
 - Type to search. All pages, all settings, even your shortcuts.
 - Left and right change a value. Enter opens the list, where you can also type. Delete or ↺ goes back to the usual one.
@@ -94,6 +94,25 @@ Press Super+comma, or click the gear in the bar. There are fifteen pages, and ev
 
 It all ends up in `~/.config/runewm/config`, a plain text file with every setting in it. Edit it there if you like that more.
 Saving is enough, no restart. A line it doesn't understand gets a message on the screen, and the rest still counts.
+
+### Two kinds of desktop
+
+**Window mode** in the settings: tiles that share the screen, like Hyprland, or free windows that lie on top of each other, like Windows.
+You can change it whenever you want, and your windows come along.
+
+The bar goes on any side of the screen. Its parts have menus for sound (each app has its own slider), Wi-Fi, Bluetooth, tray icons, notifications,
+music and a calendar. Turn on what you need.
+
+### The desktop itself
+
+Files, folders and apps can lie on the wallpaper, drawn with letters if you like. Right click an empty spot for everything else: a big clock, a calendar,
+notes, what your computer is up to, or a widget of your own.
+
+```
+widget_clock = top
+widget = weather topright 1800 curl -s 'wttr.in/?0QF'
+corner_topleft = apps
+```
 
 ### Things nobody picked for you
 
@@ -128,9 +147,9 @@ Yuki, mocha, nord, tokyo, gruvbox, rose, sakura, matrix, amber, paper. Or change
 A name, a number of seconds, and a command. Whatever it prints is in the bar.
 
 ```
-module = disk 60 df -h --output=avail / | tail -1
-module_click = disk dolphin /
-bar_right = disk cpu ram volume settings power
+module = home 60 df -h --output=avail ~ | tail -1
+module_click = home dolphin
+bar_right = home cpu ram volume settings power
 ```
 
 A command that keeps running can print a new line whenever it likes.
@@ -163,7 +182,7 @@ From a terminal or a script, `runewm msg do set theme sakura` does the same.
 
 ### All the way down
 
-Glass behind windows, your own shaders, a look for a single app, key modes, pockets, scripts that listen to what happens,
+Your own shaders, a look for a single app, key modes, pockets, scripts that listen to what happens,
 a config split over many files. The [wiki](https://github.com/xuefeng1331/RuneWM/wiki) has all of it, with whole
 desktops to copy.
 

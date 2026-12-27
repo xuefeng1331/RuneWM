@@ -9,8 +9,10 @@ mod canvas;
 mod cast;
 mod config;
 mod cursor;
+mod desk;
 mod display;
 mod drops;
+mod files;
 mod frame;
 mod handlers;
 mod ime;
@@ -46,6 +48,7 @@ mod text;
 mod theme;
 mod tray;
 mod ui;
+mod widgets;
 mod xwayland;
 
 use std::{
@@ -206,6 +209,8 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     }
     let bus = session::begin(&mut state, session);
     state.start_modules();
+    state.start_widgets();
+    state.start_desk();
     state.start_lines();
     // in a window, the desktop around it already does these
     if session != Session::Guest {

@@ -290,8 +290,11 @@ pub fn find(name: &str, own: Option<PathBuf>) -> Option<PathBuf> {
 
 /// A picture file as what a canvas has, `size` wide and high.
 pub fn load(file: &Path, size: i32) -> Option<Vec<u8>> {
-    let done = Command::new("magick").args(["-background", "none"]).arg(file)
-        .args(["-resize", &format!("{size}x{size}"), "-gravity", "center", "-extent", &format!("{size}x{size}"), "-depth", "8", "bgra:-"])
+    let done = Command::new("magick")
+        // a huge picture must not take all the memory, nor all day
+        .args(["-limit", "memory", "256MiB", "-limit", "map", "256MiB", "-limit", "time", "20", "-background", "none"])
+        .arg(format!("{}[0]", file.display()))
+        .args(["-auto-orient", "-resize", &format!("{size}x{size}"), "-gravity", "center", "-extent", &format!("{size}x{size}"), "-depth", "8", "bgra:-"])
         .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
     let mut data = done.stdout;
     if data.len() != (size * size * 4) as usize {

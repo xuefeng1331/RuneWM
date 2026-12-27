@@ -205,6 +205,19 @@ impl Canvas {
         x
     }
 
+    /// The same in letters of any size: how wide and high one is.
+    pub fn letters(&mut self, fonts: &mut Fonts, (mut x, y): (i32, i32), s: &str, c: Rgb, bold: bool, cell: (i32, i32)) {
+        let real = ((cell.0 as f32 * self.zoom).ceil() as i32, (cell.1 as f32 * self.zoom).ceil() as i32);
+        for ch in s.chars() {
+            let cols = char_cols(ch);
+            if cols > 0 {
+                let mask = fonts.sized(ch, bold, real.0, real.1);
+                self.stamp(&mask, self.real(x), self.real(y), c);
+            }
+            x += cols * cell.0;
+        }
+    }
+
     /// A single character as big as you like, its middle at (x, y).
     pub fn icon(&mut self, fonts: &mut Fonts, ch: char, (x, y): (i32, i32), size: i32, c: Rgb) {
         let size = self.real(size).max(2);

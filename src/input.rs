@@ -47,6 +47,7 @@ use crate::{
 
 const LEFT: u32 = 0x110;
 const MIDDLE: u32 = 0x112;
+const RIGHT: u32 = 0x111;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Edges {
@@ -130,6 +131,8 @@ pub enum Action {
     Player(&'static str),
     /// the next keyboard layout, or the one before
     Language(i32),
+    /// the next picture of the folder
+    NextWallpaper,
     Quit,
 }
 
@@ -149,6 +152,8 @@ enum Held {
     Action(Action),
     Again(Action),
     Release(Action),
+    /// for the icons on the desktop
+    Desk(Keysym),
 }
 
 fn vt_key(sym: Keysym) -> Option<Action> {
@@ -166,6 +171,10 @@ pub enum Hit {
     /// Over an open menu, or anywhere else while one is open (no line).
     Menu(Option<usize>),
     Note(u32, NotePart),
+    /// on the desktop, by its place in the list
+    Icon(usize),
+    /// and one of its buttons
+    Widget(crate::widgets::Which, Option<usize>),
     Nothing,
 }
 
@@ -184,6 +193,7 @@ impl Rune {
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
+            (Action::NextWallpaper, _) => self.next_wallpaper(),
             (Action::Quit, _) => self.running = false,
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),
@@ -305,7 +315,10 @@ impl Rune {
                 }
                 Kind::Drop(part) => {
                     self.before_drop(part);
-                    let anchor = self.ui.parts.iter().find(|(_, p)| *p == part).map_or(screen, |(r, _)| *r);
+                    let at = self.pointer.current_location().to_i32_floor::<i32>();
+                    let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
+                        self.ui.parts.iter().find(|(_, p)| *p == part).map_or(screen, |(r, _)| *r)
+                    };
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
             };
@@ -365,7 +378,7 @@ impl Rune {
     }
 
     /// Something in the file was changed, or couldn't be.
-    fn settle(&mut self, saved: Result<(), String>) {
+    pub fn settle(&mut self, saved: Result<(), String>) {
         match (saved, self.ui.menu.as_mut().and_then(|m| m.panel.as_mut())) {
             (Ok(()), _) => self.reload(),
             (Err(err), Some(panel)) => panel.wrong(err),
@@ -423,7 +436,7 @@ impl Rune {
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
-                Held::Heard(..) | Held::Again(_) | Held::Release(_) => {}
+                Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
         });
@@ -596,6 +609,10 @@ impl Rune {
                 }
             }
             match action {
+                None if this.desk_wants(sym, *mods == ModifiersState { caps_lock: mods.caps_lock, num_lock: mods.num_lock, serialized: mods.serialized, ..Default::default() }, mods.ctrl) => {
+                    this.held_keys.insert(code);
+                    FilterResult::Intercept(sym.map(Held::Desk))
+                }
                 Some(action) => {
                     this.held_keys.insert(code);
                     FilterResult::Intercept(Some(if repeat { Held::Again(action) } else { Held::Action(action) }))
@@ -629,6 +646,7 @@ impl Rune {
                 self.run(action);
             }
             Some(Held::Release(action)) => self.run(action),
+            Some(Held::Desk(sym)) => self.desk_key(sym),
             None => {}
         }
         if let Some(action) = tapped {
@@ -776,7 +794,7 @@ impl Rune {
                 return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
             }
         }
-        on_layer(Layer::Bottom).or_else(|| on_layer(Layer::Background)).unwrap_or(Hit::Nothing)
+        on_layer(Layer::Bottom).or_else(|| self.desk_hit((x, y).into())).or_else(|| on_layer(Layer::Background)).unwrap_or(Hit::Nothing)
     }
 
     /// The frame part under the pointer, to light it up.
@@ -843,7 +861,10 @@ impl Rune {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         self.drag_to(at);
-        let hit = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
+        if self.holds_desk() {
+            self.pull_desk(at.to_i32_floor());
+        }
+        let hit = if self.drag.is_some() || self.holds_desk() { Hit::Nothing } else { self.hit(at) };
         let focus = match &hit {
             Hit::App(surface, origin) => Some((surface.clone(), *origin)),
             _ => None,
@@ -881,6 +902,7 @@ impl Rune {
         if let Some(choice) = pulled {
             self.choose(choice);
         }
+        self.feel_corner(at);
         self.queue_redraw();
     }
 
@@ -900,7 +922,7 @@ impl Rune {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize))) => return CursorIcon::Pointer,
-            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..)) => return CursorIcon::Pointer,
+            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
         match (edges.left || edges.right, edges.top || edges.bottom) {
@@ -922,6 +944,9 @@ impl Rune {
             if self.drag.is_some() && [0, button].contains(&self.drag_button) {
                 self.end_drag();
             }
+            if button == LEFT && self.holds_desk() {
+                self.drop_desk();
+            }
             if button == self.drag_button {
                 self.drag_button = 0;
             }
@@ -931,12 +956,15 @@ impl Rune {
             if self.held_buttons.remove(&button) {
                 return;
             }
-        } else if self.drag.is_some() {
+        } else if self.drag.is_some() || self.holds_desk() {
             // a second button during a drag means nothing
             self.held_buttons.insert(button);
             return;
         } else if !pointer.is_grabbed() {
             let hit = self.hit(pointer.current_location());
+            if !matches!(hit, Hit::Icon(_) | Hit::Menu(_)) {
+                self.leave_icons();
+            }
             if let Some(id) = self.window_at(&hit) {
                 self.focus(id);
             } else if let Hit::App(surface, _) = &hit
@@ -1005,11 +1033,31 @@ impl Rune {
                 } else if !menu.rect.contains(at) {
                     let was = menu.kind;
                     self.close_menu();
+                    // the menu of something else on the desktop
+                    let hit = self.hit(self.pointer.current_location());
+                    if button == RIGHT && matches!(hit, Hit::Icon(_) | Hit::Widget(..) | Hit::Nothing) {
+                        self.press_desk(&hit, false, false);
+                        return true;
+                    }
                     // from one menu of the bar straight to the next
                     let next = self.ui.bar_part((at.x, at.y)).filter(|part| matches!(was, Kind::Drop(before) if before != *part));
                     if next.is_some() {
                         return self.press(button, &Hit::Bar(next));
                     }
+                }
+            }
+            (Hit::Icon(_) | Hit::Widget(..) | Hit::Nothing, _) if [LEFT, RIGHT].contains(&button) && !self.lock.on => {
+                let more = self.keyboard.modifier_state();
+                self.press_desk(hit, button == LEFT, more.ctrl || more.shift);
+            }
+            // an app from the list can be put on the desktop
+            (Hit::Menu(Some(line)), _) if button == RIGHT && self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Apps) => {
+                let command = self.ui.menu.as_mut().and_then(|m| { m.point_at(Some(*line)); m.chosen() });
+                let app = installed(&self.config.terminal).into_iter().find(|a| command == Some(Choice::Run(a.command.clone())));
+                if let Some(app) = app.filter(|_| self.config.icons.on) {
+                    self.close_menu();
+                    self.desk_job(crate::files::Job::Add(app.file));
+                    self.say(&format!("{} is on the desktop", app.name), "");
                 }
             }
             (Hit::Menu(Some(line)), _) if button == LEFT => {

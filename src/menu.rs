@@ -81,7 +81,9 @@ pub enum Form {
     Slide(i32),
     /// seven days, and the column of today
     Week(Option<u8>),
-    /// a password is typed here, and its choice gets it
+    /// something is typed here, and its choice gets it
+    Write,
+    /// the same for a password
     Secret,
 }
 
@@ -228,7 +230,8 @@ impl Menu {
         let (x, y) = self.anchor.map_or(middle, |a| {
             let end = (screen.loc.x + screen.size.w, screen.loc.y + screen.size.h);
             let (along_x, along_y) = (a.loc.x + (a.size.w - w) / 2, a.loc.y + (a.size.h - h) / 2);
-            let (x, y) = if a.loc.y >= end.1 { (along_x, end.1 - h - APART) }
+            let (x, y) = if a.size.w == 0 { (a.loc.x, a.loc.y) }
+                else if a.loc.y >= end.1 { (along_x, end.1 - h - APART) }
                 else if a.loc.x >= end.0 { (end.0 - w - APART, along_y) }
                 else if a.loc.x + a.size.w <= screen.loc.x { (screen.loc.x + APART, along_y) }
                 else { (along_x, screen.loc.y + APART) };
@@ -297,13 +300,14 @@ impl Menu {
         }
         // whatever is marked stays marked, even if others came or went above it
         let marked = self.items.get(self.at).map(|i| (i.label.clone(), i.form == Form::Line));
-        let (at, top) = (self.at, self.top);
+        let (at, top, wrote) = (self.at, self.top, self.asks_for_text());
         (self.title, self.items) = (title, items);
         self.shown = (0..self.items.len()).collect();
         self.lay(Self::DROP, screen);
         self.top = top.min(self.shown.len().saturating_sub(self.rows));
         let same = marked.and_then(|(label, _)| self.items.iter().position(|i| i.can_be_marked() && i.label == label));
-        self.mark(same.unwrap_or(at));
+        // a line to type into that just came is what the next key is for
+        self.mark(self.written().filter(|_| !wrote).or(same).unwrap_or(at));
     }
 
     /// Where what is in it begins on the screen.
@@ -394,7 +398,7 @@ impl Menu {
             Key::Page(by) => self.mark((self.at as i32 + by * self.rows as i32).max(0) as usize),
             Key::Choose => {
                 // whatever is marked, this is what was typed for
-                if let Some(at) = self.secret().filter(|_| !self.query.is_empty()) {
+                if let Some(at) = self.written().filter(|_| !self.query.is_empty()) {
                     self.mark(at);
                 }
                 return self.chosen();
@@ -404,18 +408,18 @@ impl Menu {
         None
     }
 
-    /// The line that takes a password.
-    fn secret(&self) -> Option<usize> {
-        self.shown.iter().position(|i| self.items[*i].form == Form::Secret)
+    /// The line that something is typed into.
+    fn written(&self) -> Option<usize> {
+        self.shown.iter().position(|i| matches!(self.items[*i].form, Form::Secret | Form::Write))
     }
 
     fn asks_for_text(&self) -> bool {
-        self.secret().is_some()
+        self.written().is_some()
     }
 
-    /// Nothing is typed yet.
-    pub fn ask_for_text(&mut self) {
-        self.query.clear();
+    /// Lets the user type, with this to begin with.
+    pub fn ask_for_text(&mut self, before: &str) {
+        self.query = before.into();
     }
 
     fn slid(choice: &Choice, to: i32) -> Option<Choice> {
@@ -428,7 +432,7 @@ impl Menu {
         let item = self.item(self.at).filter(|i| i.can_be_marked())?;
         match (&item.form, &item.choice) {
             (Form::Slide(_), Choice::Act(act)) => act.other().map(Choice::Act),
-            (Form::Secret, Choice::Act(act)) => Some(Choice::Act(act.with(&self.query))),
+            (Form::Secret | Form::Write, Choice::Act(act)) => Some(Choice::Act(act.with(&self.query))),
             (_, choice) => Some(choice.clone()),
         }
     }
@@ -617,11 +621,16 @@ impl Menu {
                 c.text(fonts, right - text_cols(&says) * CW, y, &says, if quiet { t.dim } else { t.text }, on);
                 continue;
             }
-            if item.form == Form::Secret {
+            if matches!(item.form, Form::Secret | Form::Write) {
                 let x = c.text(fonts, from, y, &item.label, t.text, on) + CW;
                 c.rect(px(x, y + CH + 2, right - x, 1), t.accent);
                 let room = ((right - x) / CW - 1).max(1) as usize;
-                let x = c.text(fonts, x, y, &"•".repeat(self.query.chars().count().min(room)), t.text, false);
+                let mut says = if item.form == Form::Write { self.query.clone() } else { "•".repeat(self.query.chars().count()) };
+                // the end is where the typing is
+                while text_cols(&says) > room as i32 {
+                    says.remove(0);
+                }
+                let x = c.text(fonts, x, y, &says, t.text, false);
                 c.rect(px(x + 1, y + 1, 2, CH - 2), t.accent);
                 continue;
             }
@@ -680,6 +689,7 @@ impl Menu {
             let state = match item.form {
                 Form::Switch(on) => if on { "on".into() } else { "off".into() },
                 Form::Secret => "•".repeat(self.query.chars().count()),
+                Form::Write => self.query.clone(),
                 Form::Week(Some(day)) => format!("today {day}"),
                 Form::Slide(level) => {
                     let track = self.track();

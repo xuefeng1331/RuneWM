@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title},
 };
 
 /// What a setting can be.
@@ -125,6 +125,17 @@ const fn part(key: &'static str, name: &'static str, about: &'static str) -> Set
     s(key, name, Names(PLACES), about).when("bar!=off")
 }
 
+const fn widget(key: &'static str, name: &'static str, about: &'static str) -> Setting {
+    s(key, name, Ideas(&["off", "topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"]), about)
+        .note("off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it")
+}
+
+/// What pushing the pointer into a corner does.
+const fn corner(key: &'static str, name: &'static str) -> Setting {
+    s(key, name, Ideas(&["", "desktop", "windows", "apps", "settings", "lock", "power", "workspace next", "workspace previous", "screenshot"]),
+        "What happens when you push the mouse into this corner").note("anything a shortcut can do, such as desktop, apps or run firefox").empty("nothing")
+}
+
 const fn g(name: &'static str, all: &'static [Setting]) -> Group {
     Group { name, all }
 }
@@ -167,6 +178,8 @@ pub const PAGES: &[Page] = &[
         g("Wallpaper", &[
             s("wallpaper", "Wallpaper", Pick(List::Pictures), "A drawing made of letters, or a picture of yours")
                 .note("mountains, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
+            s("wallpaper_folder", "Folder to change through", Text, "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers"),
+            s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "minutes|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
             s("wallpaper_as", "Show the picture as", Names(Paper::NAMES), "A letterscape paints your picture with colored letters").when(OF_PICTURES),
             s("wallpaper_letters", "Letters of the picture", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "From the darkest place to the brightest")
                 .when("wallpaper!=mountains|stars|runes|plain&wallpaper_as=letters"),
@@ -179,6 +192,59 @@ pub const PAGES: &[Page] = &[
             s("snow_speed", "Snow speed", n(0.1, 10.0, 0.1, "x"), "2 falls twice as fast").when("snow=on"),
         ]),
     ]},
+    Page { name: "Desktop", icon: '\u{f0379}', groups: &[
+        g("Icons", &[
+            s("icons", "Icons", What::Switch, "Your files, folders and apps on the wallpaper"),
+            s("icons_look", "Look", Names(IconLook::NAMES), "Drawn with letters, simple symbols, or the usual pictures").when("icons=on")
+                .note("pictures need ImageMagick and an icon theme"),
+            s("icons_size", "Size", n(32.0, 160.0, 16.0, "pixels"), "How big each icon is").when("icons=on"),
+            s("icons_names", "Names", What::Switch, "Write the name below each icon").when("icons=on"),
+            s("icons_order", "Order", Names(IconOrder::NAMES), "Own keeps them where you drag them").when("icons=on"),
+            s("icons_side", "Begin at", Names(Side::NAMES), "The side of the screen where the icons start").when("icons=on"),
+            s("icons_open", "Open with a", Names(Clicks::NAMES), "How many clicks it takes to open something").when("icons=on")
+                .note("double or single"),
+            s("icons_home", "Home folder", What::Switch, "Show an icon for your home folder").when("icons=on"),
+            s("icons_trash", "Trash", What::Switch, "Drop files on it to throw them away").when("icons=on"),
+            s("icons_hidden", "Hidden files", What::Switch, "Show files whose names begin with a dot, too").when("icons=on"),
+            s("icons_folder", "Folder", Text, "The folder that is shown on the desktop").empty("your Desktop folder").when("icons=on")
+                .note("nothing for the Desktop folder of your system, or a path such as ~/Things"),
+        ]),
+        g("Widgets", &[
+            widget("widget_clock", "Clock", "The time in big letters"),
+            widget("widget_calendar", "Calendar", "This month, with today marked"),
+            widget("widget_system", "System", "Processor, memory, disk, temperature and network"),
+            widget("widget_music", "Music", "What is playing, with buttons"),
+            widget("widget_notes", "Notes", "A text of yours, click it to write"),
+            widget("widget_picture", "Letterscape", "A small picture made of letters"),
+            s("widget_frame", "Frame", Names(WidgetFrame::NAMES), "The same frame as windows, a plain panel, or only the text"),
+            s("widget_opacity", "Opacity", n(20.0, 100.0, 5.0, "%"), "Lower lets the wallpaper shine through"),
+            s("widget_fixed", "Lock their places", What::Switch, "Widgets can't be dragged by accident"),
+        ]),
+        g("Clock widget", &[
+            s("widget_clock_style", "Digits", Names(ClockStyle::NAMES), "What the big digits are made of").when("widget_clock!=off"),
+            s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "times"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines"),
+            s("widget_clock_letter", "Letter", Ideas(&["█", "▓", "▒", "#", "@", "0", "*", "ᚱ"]), "Blocks are drawn with this letter").when("widget_clock!=off&widget_clock_style=blocks"),
+            s("widget_clock_text", "Time", Ideas(&["%H:%M", "%I:%M %p", "%H:%M:%S", "%H.%M"]), "How the time is written").when("widget_clock!=off")
+                .note("the codes of strftime, as in clock"),
+            s("widget_clock_date", "Date", Ideas(&["%A, %d %B", "%a %d %b", "%d/%m/%Y", "%Y-%m-%d", ""]), "The line below the time").when("widget_clock!=off"),
+        ]),
+        g("Notes and Letterscape", &[
+            s("widget_notes_file", "Notes file", Text, "The text file that the notes show").when("widget_notes!=off")
+                .note("a path; one without a / at the start is beside the config file"),
+            s("widget_picture_file", "Picture", Pick(List::Pictures), "The picture that is turned into letters").when("widget_picture!=off")
+                .note("a picture file (needs ImageMagick), or your own art in a .txt file"),
+            s("widget_picture_size", "Height", n(4.0, 50.0, 2.0, "lines"), "How many lines of letters it has").when("widget_picture!=off"),
+        ]),
+        g("Widgets of your own", &[
+            s("widget", "Widget", Lines, "A name, a place, seconds, and a command to show").expert()
+                .note("name place seconds command. The place is a corner such as topright, or percent such as 20,75. Colors of the command are shown. A program that never ends can start a new page with a form feed"),
+            s("widget_click", "Click on a widget", Lines, "The name of a widget, and what a click on it runs").expert(),
+        ]),
+        g("Screen corners", &[
+            corner("corner_topleft", "Top left"), corner("corner_topright", "Top right"),
+            corner("corner_bottomleft", "Bottom left"), corner("corner_bottomright", "Bottom right"),
+        ]),
+    ] },
     Page { name: "Windows", icon: '\u{f05b2}', groups: &[
         g("Window mode", &[
             s("window_mode", "Window mode", Names(WindowMode::NAMES), "Tiles share the screen, free windows lie on top of each other"),

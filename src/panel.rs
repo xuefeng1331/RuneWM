@@ -1012,6 +1012,13 @@ impl Panel {
                         ("lock playerctl pause".into(), "the screen is locked: pause the music".into()),
                         ("quit notify-send Bye".into(), "RuneWM ends".into()),
                     ]),
+                    "widget" => (String::new(), vec![
+                        ("system bottomright 300 fastfetch --logo none".into(), "system: what is in your computer (fastfetch)".into()),
+                        ("busy topright 3 ps -eo comm,%cpu --sort=-%cpu | head -8".into(), "busy: the apps that work the most".into()),
+                        ("space bottomleft 60 df -h -x tmpfs -x devtmpfs".into(), "space: every disk and what is left".into()),
+                        ("fortune bottom 600 fortune -s".into(), "fortune: a wise word (fortune)".into()),
+                    ]),
+                    "widget_click" => (self.config.widgets.own.first().map_or(String::new(), |o| format!("{} ", o.name)), Vec::new()),
                     "module_click" => (own.first().map_or(String::new(), |o| format!("{o} ")), Vec::new()),
                     "env" => ("NAME=value".into(), Vec::new()),
                     _ => (String::new(), Vec::new()),
@@ -1615,7 +1622,8 @@ fn add(key: &str) -> &'static str {
         "rule" => "Add a rule",
         "start" => "Add a program",
         "module" => "Add a part",
-        "module_click" => "Add a click",
+        "module_click" | "widget_click" => "Add a click",
+        "widget" => "Add a widget",
         "env" => "Add a variable",
         _ => "Add",
     }

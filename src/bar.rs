@@ -42,6 +42,10 @@ pub enum BarPart {
     Language,
     /// one of the user's own
     Own(usize),
+    /// these have a menu, too, but are on the desktop
+    Desktop,
+    Icon,
+    Widget(crate::widgets::Which),
 }
 
 /// What the parts show that isn't a number.

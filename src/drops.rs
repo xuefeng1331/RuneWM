@@ -3,7 +3,11 @@
 use crate::{
     apps::in_path,
     bar::rate,
-    blue, ime,
+    blue,
+    config::Place,
+    desk::word,
+    files::{self, File, Job},
+    ime,
     menu::{Form, Item, Kind},
     net, players,
     share::What,
@@ -11,6 +15,7 @@ use crate::{
     state::Rune,
     text::fit,
     ui::BarPart,
+    widgets::{WIDGETS, Which},
 };
 
 #[derive(Clone, PartialEq, Debug)]
@@ -52,7 +57,34 @@ pub enum Act {
     ClearSeen,
     /// that many months on
     Month(i32),
+    Desk(Do),
 }
+
+/// What can be done with the desktop, and with the icons that are picked.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Do {
+    Page(Page),
+    Open,
+    /// with an app, by its place in the list
+    With(usize),
+    Show,
+    Rename(String),
+    Trash,
+    EmptyTrash,
+    Allow,
+    Copy,
+    Paste,
+    NewFolder,
+    NewText,
+    Wallpaper,
+    NextWallpaper,
+    Terminal,
+    Widget(crate::widgets::Which, bool),
+}
+
+/// What a menu of the desktop shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page { #[default] Main, Order, With, Rename, Empty, Widgets }
 
 impl Act {
     /// The same for something that was pulled to `to` percent.
@@ -68,6 +100,7 @@ impl Act {
     pub fn with(&self, text: &str) -> Self {
         match self {
             Self::Password(name, _) => Self::Password(name.clone(), text.into()),
+            Self::Desk(Do::Rename(_)) => Self::Desk(Do::Rename(text.into())),
             act => act.clone(),
         }
     }
@@ -85,6 +118,24 @@ fn line(icon: char, label: impl Into<String>, note: impl Into<String>, act: Act)
     Item::act(Form::Line, icon, label, note, act)
 }
 
+/// `on` or `off`
+trait ToWord { fn to_word(self) -> String; }
+impl ToWord for bool {
+    fn to_word(self) -> String { if self { "on" } else { "off" }.into() }
+}
+
+fn widget_icon(which: Which) -> char {
+    match which {
+        Which::Clock => '\u{f0954}',
+        Which::Calendar => '\u{f00ed}',
+        Which::System => '\u{f0ee0}',
+        Which::Music => '\u{f075a}',
+        Which::Notes => '\u{f039a}',
+        Which::Picture => '\u{f02e9}',
+        Which::Own(_) => '\u{f018d}',
+    }
+}
+
 fn switch(icon: char, label: &str, on: bool, act: Act) -> Item {
     Item::act(Form::Switch(on), icon, label, "", act)
 }
@@ -97,11 +148,17 @@ pub struct Opened {
     pub spot: Option<String>,
     /// months from now
     pub month: i32,
+    pub page: Page,
+    /// what a file can be opened with
+    pub apps: Vec<crate::apps::App>,
 }
 
 impl Rune {
     pub fn drop_items(&self, part: BarPart) -> (String, Vec<Item>) {
         match part {
+            BarPart::Desktop => self.desktop_items(),
+            BarPart::Icon => self.icon_items(),
+            BarPart::Widget(which) => self.widget_items(which),
             BarPart::Sharing => ("Who can see your screen".into(), self.sharing_items()),
             BarPart::Volume | BarPart::Mic => ("Sound".into(), self.sound_items()),
             BarPart::Brightness => ("Brightness".into(), vec![Item::act(Form::Slide(self.ui.stats.light.unwrap_or(100)), '\u{f00df}', "Screen", "", Act::Light(0))]),
@@ -315,6 +372,197 @@ impl Rune {
         (if p.app.is_empty() { "Music".into() } else { fit(&p.app, 30) }, out)
     }
 
+    fn desktop_items(&self) -> (String, Vec<Item>) {
+        let c = &self.config;
+        let act = |icon, label: &str, act| line(icon, label, "", Act::Desk(act));
+        let back = || line('\u{f0141}', "Back", "", Act::Desk(Do::Page(Page::Main)));
+        match self.opened.page {
+            Page::Order => {
+                let now = c.value("icons_order");
+                let one = |(value, says): (&str, &str)| line(' ', says, if now == value { "now" } else { "" }, Act::Set("icons_order", value.into()));
+                let all = [("own", "Where I put them"), ("name", "By name"), ("kind", "By kind"), ("date", "Newest first"), ("size", "Biggest first")];
+                ("Order of the icons".into(), all.into_iter().map(one).chain([back()]).collect())
+            }
+            Page::Widgets => {
+                let own = c.widgets.own.iter().enumerate().map(|(i, o)| (Which::Own(i), o.name.as_str(), o.place));
+                let all = WIDGETS.iter().zip(c.widgets.places).map(|((_, name, which), place)| (*which, *name, place)).chain(own);
+                let mut out: Vec<Item> = all.map(|(which, name, place)| {
+                    let on = place != Place::Off;
+                    switch(widget_icon(which), name, on, Act::Desk(Do::Widget(which, !on)))
+                }).collect();
+                out.push(switch('\u{f033e}', "Lock their places", c.widgets.fixed, Act::Set("widget_fixed", (!c.widgets.fixed).to_word())));
+                out.push(back());
+                ("Widgets".into(), out)
+            }
+            _ => {
+                let mut out = Vec::new();
+                if c.icons.on {
+                    out.push(act('\u{f0257}', "New folder", Do::NewFolder));
+                    out.push(act('\u{f0214}', "New text file", Do::NewText));
+                    if in_path("wl-paste") {
+                        out.push(act('\u{f0192}', "Paste files", Do::Paste));
+                    }
+                    out.push(line('\u{f04ba}', "Order of the icons", "more", Act::Desk(Do::Page(Page::Order))));
+                }
+                out.push(switch('\u{f003b}', "Icons", c.icons.on, Act::Set("icons", (!c.icons.on).to_word())));
+                out.push(line('\u{f0a0a}', "Widgets", "more", Act::Desk(Do::Page(Page::Widgets))));
+                if !c.paper_folder.is_empty() {
+                    out.push(act('\u{f04ad}', "Next wallpaper", Do::NextWallpaper));
+                }
+                out.push(line('\u{f0e09}', "Change the wallpaper", "", Act::Page("Wallpaper")));
+                out.push(act('\u{f018d}', "Open a terminal here", Do::Terminal));
+                out.push(line('\u{f0493}', "Desktop settings", "", Act::Page("Desktop")));
+                ("Desktop".into(), out)
+            }
+        }
+    }
+
+    fn icon_items(&self) -> (String, Vec<Item>) {
+        let picked = self.picked();
+        let act = |icon, label: &str, act| line(icon, label, "", Act::Desk(act));
+        let back = || line('\u{f0141}', "Back", "", Act::Desk(Do::Page(Page::Main)));
+        let [file] = picked.as_slice() else {
+            let mut out = Vec::new();
+            if !picked.is_empty() {
+                out.push(act('\u{f03cc}', "Open all", Do::Open));
+                out.push(act('\u{f018f}', "Copy", Do::Copy));
+                out.push(act('\u{f0a7a}', "Move to the trash", Do::Trash));
+            }
+            return (format!("{} things", picked.len()), out);
+        };
+        let mut out = Vec::new();
+        match (self.opened.page, file.kind) {
+            (Page::With, _) => {
+                out.extend(self.opened.apps.iter().enumerate().map(|(i, app)| line(' ', app.name.clone(), "", Act::Desk(Do::With(i)))));
+                out.push(back());
+                return ("Open with".into(), out);
+            }
+            (Page::Rename, _) => out = vec![
+                Item::act(Form::Write, '\u{f03eb}', "Name", "", Act::Desk(Do::Rename(String::new()))),
+                act('\u{f0156}', "Leave it as it is", Do::Page(Page::Main)),
+            ],
+            (Page::Empty, _) => out = vec![
+                Item::head("What is in it can't be brought back"),
+                act('\u{f0a79}', "Empty the trash", Do::EmptyTrash),
+                act('\u{f0156}', "Keep it", Do::Page(Page::Main)),
+            ],
+            (_, files::Kind::Home) => out.push(act('\u{f03cc}', "Open", Do::Open)),
+            (_, files::Kind::Trash) => {
+                out.push(act('\u{f03cc}', "Open", Do::Open));
+                if file.full {
+                    out.push(line('\u{f0a79}', "Empty the trash", "", Act::Desk(Do::Page(Page::Empty))));
+                }
+            }
+            (_, kind) => {
+                if file.strange {
+                    out.push(Item::head("Nobody has said yet that this app is safe"));
+                    out.push(act('\u{f0565}', "I know it, let it start", Do::Allow));
+                } else {
+                    out.push(act('\u{f03cc}', "Open", Do::Open));
+                }
+                if kind != files::Kind::App {
+                    out.push(line('\u{f0cf8}', "Open with", "more", Act::Desk(Do::Page(Page::With))));
+                }
+                out.push(act('\u{f0256}', "Show in the folder", Do::Show));
+                if kind == files::Kind::Picture {
+                    out.push(act('\u{f0e09}', "Use as wallpaper", Do::Wallpaper));
+                }
+                if in_path("wl-copy") {
+                    out.push(act('\u{f018f}', "Copy", Do::Copy));
+                }
+                if kind != files::Kind::App {
+                    out.push(line('\u{f03eb}', "Rename", "", Act::Desk(Do::Page(Page::Rename))));
+                }
+                out.push(act('\u{f0a7a}', "Move to the trash", Do::Trash));
+            }
+        }
+        (file.name.clone(), out)
+    }
+
+    fn widget_items(&self, which: Which) -> (String, Vec<Item>) {
+        let name = match which {
+            Which::Own(i) => self.config.widgets.own.get(i).map_or("Widget", |o| o.name.as_str()),
+            which => WIDGETS.iter().find(|(.., w)| *w == which).map_or("Widget", |(_, name, _)| name),
+        };
+        let fixed = self.config.widgets.fixed;
+        (name.into(), vec![
+            line('\u{f0156}', "Take it away", "", Act::Desk(Do::Widget(which, false))),
+            switch('\u{f033e}', "Lock their places", fixed, Act::Set("widget_fixed", (!fixed).to_word())),
+            line('\u{f0a0a}', "All widgets", "more", Act::Desk(Do::Page(Page::Widgets))),
+            line('\u{f0493}', "Widget settings", "", Act::Page("Desktop")),
+        ])
+    }
+
+    /// Shows another page of the menu of the desktop that is open.
+    pub fn turn_page(&mut self, page: Page) {
+        self.opened.page = page;
+        let mut before = String::new();
+        match page {
+            Page::With => self.opened.apps = crate::apps::installed(&self.config.terminal),
+            Page::Rename => before = self.picked().first().map(|f| f.name.clone()).unwrap_or_default(),
+            _ => {}
+        }
+        if let Some(menu) = &mut self.ui.menu {
+            // all widgets are in the other menu
+            if page == Page::Widgets {
+                menu.kind = Kind::Drop(BarPart::Desktop);
+            }
+            menu.ask_for_text(&before);
+        }
+        self.renew_drop();
+        self.queue_redraw();
+    }
+
+    fn desk_act(&mut self, what: Do) {
+        if let Do::Page(page) = what {
+            return self.turn_page(page);
+        }
+        if let Do::Widget(which, on) = what {
+            let place = if !on { Place::Off } else {
+                // away from the icons, which begin on the left
+                match which { Which::Clock => Place::At(50.0, 0.0), Which::Picture => Place::At(50.0, 50.0), Which::Music | Which::Notes => Place::At(100.0, 100.0), _ => Place::At(100.0, 0.0) }
+            };
+            if self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Drop(BarPart::Widget(which))) {
+                self.close_menu();
+            }
+            return self.put_widget(which, place);
+        }
+        let app = if let Do::With(i) = what { self.opened.apps.get(i).cloned() } else { None };
+        if self.ui.menu.is_some() {
+            self.close_menu();
+        }
+        let files: Vec<File> = self.picked().into_iter().cloned().collect();
+        let real: Vec<_> = files.iter().filter(|f| f.real()).map(|f| f.path.clone()).collect();
+        let first = files.first().map(|f| f.path.clone());
+        match (what, first) {
+            (Do::Open, _) => files.iter().for_each(|f| self.open_icon(f)),
+            (Do::With(_), Some(path)) => if let Some(app) = app { self.spawn(&format!("{} {}", app.command, word(&path))) },
+            (Do::Show, Some(path)) => if let Some(folder) = path.parent() { self.spawn(&format!("{} {}", self.config.files, word(folder))) },
+            (Do::Rename(name), Some(path)) => self.desk_job(Job::Rename(path, name)),
+            (Do::Allow, Some(path)) => self.desk_job(Job::Allow(path)),
+            (Do::Wallpaper, Some(path)) => self.change("wallpaper", &path.to_string_lossy()),
+            (Do::Trash, _) if !real.is_empty() => self.desk_job(Job::Trash(real)),
+            (Do::Copy, _) if !real.is_empty() => {
+                let list: Vec<String> = real.iter().map(|p| crate::files::uri(p)).collect();
+                self.spawn(&format!("printf '%s\\r\\n' {} | wl-copy -t text/uri-list", list.iter().map(|u| format!("'{u}'")).collect::<Vec<_>>().join(" ")));
+            }
+            (Do::EmptyTrash, _) => self.desk_job(Job::EmptyTrash),
+            (Do::NewFolder, _) => self.desk_job(Job::NewFolder),
+            (Do::NewText, _) => self.desk_job(Job::NewText),
+            (Do::Paste, _) => {
+                let mut paste = self.command("wl-paste");
+                paste.args(["-n", "-t", "text/uri-list"]);
+                self.desk_job(Job::Paste(paste));
+            }
+            (Do::NextWallpaper, _) => self.next_wallpaper(),
+            (Do::Terminal, _) => {
+                let folder = self.desk_folder();
+                self.spawn(&format!("cd {} && {}", word(&folder), self.config.terminal));
+            }
+            _ => {}
+        }
+    }
+
     /// The first of these programs that is there, ready to run. All but the first letterless ones need a terminal.
     fn first_of(&self, programs: &[&str]) -> Option<String> {
         let found = programs.iter().find(|p| in_path(p))?;
@@ -394,6 +642,7 @@ impl Rune {
                 }
             }
             Act::Set(key, value) => self.change(key, &value),
+            Act::Desk(what) => self.desk_act(what),
             Act::Run(command) => {
                 self.close_menu();
                 self.spawn(&command);
@@ -423,7 +672,7 @@ impl Rune {
                 } else if spot.known.is_none() && spot.locked {
                     self.opened.spot = if self.opened.spot.as_ref() == Some(&name) { None } else { Some(name) };
                     if let Some(menu) = &mut self.ui.menu {
-                        menu.ask_for_text();
+                        menu.ask_for_text("");
                     }
                 } else {
                     self.ask_net(&name, |s| net::Wish::Join(s, String::new()));

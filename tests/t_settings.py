@@ -96,9 +96,9 @@ def test_panel_by_mouse(n):
 def test_panel_by_keyboard(n):
     n.app("a")
     n.keys("super", "comma")
-    n.keys("tab"), n.keys("tab")
+    n.keys("tab"), n.keys("tab"), n.keys("tab")
     assert value(n, "Frame style") == "round", rows(n)
-    n.keys("shift", "tab"), n.keys("shift", "tab"), n.keys("shift", "tab")
+    n.keys("shift", "tab"), n.keys("shift", "tab"), n.keys("shift", "tab"), n.keys("shift", "tab")
     assert "- Open the file" in rows(n) and any(r.startswith("- RuneWM: ") for r in rows(n)), rows(n)
     # what is typed looks for it on every page
     write(n, "gap between")

@@ -159,7 +159,7 @@ pub struct Rune {
     /// what the pointer was last seen on
     pub hover: Hit,
     /// the next picture of an animated cursor is on its way, or the next bit of snow
-    pub timers: [bool; 4],
+    pub timers: [bool; 5],
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
@@ -209,6 +209,13 @@ pub struct Rune {
     /// the cursor is hidden, because the mouse hasn't moved since then
     pub cursor_away: bool,
     pub last_move: Duration,
+    pub desk: crate::desk::Desk,
+    /// the user's own widgets
+    pub widgets: Vec<crate::modules::Module>,
+    /// the pointer is in a corner that does something
+    pub corner: bool,
+    /// when the wallpaper last changed by itself
+    pub paper_since: Duration,
     /// the user's own parts of the bar
     pub modules: Vec<Module>,
     /// settings that are being tried out, and what they were
@@ -355,7 +362,11 @@ impl Rune {
             news: News::default(),
             drag: None,
             hover: Hit::Nothing,
-            timers: [false; 4],
+            timers: [false; 5],
+            desk: Default::default(),
+            widgets: Vec::new(),
+            corner: false,
+            paper_since: Duration::ZERO,
             repeat: None,
             poke_stats: None,
             lines: Lines::default(),
@@ -465,6 +476,11 @@ impl Rune {
             self.apply_screen();
             self.tell_scale();
         }
+        if self.config.widgets.own != old.widgets.own {
+            self.start_widgets();
+        }
+        // nearly everything there has a say in how it looks
+        self.start_desk();
         let room = self.menu_room();
         if let Some(menu) = &mut self.ui.menu {
             menu.refresh(&self.config, room);

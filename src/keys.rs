@@ -144,6 +144,7 @@ const WORDS: &[(&str, &str)] = &[
     ("language next", "Next keyboard layout"),
     ("language previous", "Previous keyboard layout"),
     ("mode off", "Back to the usual shortcuts"),
+    ("wallpaper", "Next wallpaper of the folder"),
     ("quit", "Quit RuneWM"),
 ];
 
@@ -515,6 +516,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "lock" => A::Lock,
         "mute" => A::Mute,
         "mic" => A::MuteMic,
+        "wallpaper" => A::NextWallpaper,
         "quit" => A::Quit,
         _ => return Err(format!("I don't know how to {text:?}")),
     };

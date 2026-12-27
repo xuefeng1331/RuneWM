@@ -11,6 +11,7 @@ pub struct App {
     /// com.example.App, the name of its entry
     pub id: String,
     pub name: String,
+    pub file: PathBuf,
     /// ready for `sh -c`
     pub command: String,
     /// other words it can be found by, lower case
@@ -38,6 +39,7 @@ pub fn installed(terminal: &str) -> Vec<App> {
                     && let Some(mut app) = parse(&String::from_utf8_lossy(&text), terminal, in_path)
                 {
                     app.id = path.file_stem().unwrap_or_default().to_string_lossy().into();
+                    app.file = path;
                     apps.push(app);
                 }
             }
@@ -55,7 +57,7 @@ pub fn in_path(program: &str) -> bool {
     env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|dir| found(&dir.join(program))))
 }
 
-fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<App> {
+pub fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<App> {
     let entry = text.lines().map(str::trim).skip_while(|l| *l != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('['));
     let fields: Vec<(&str, &str)> = entry.filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).collect();
     let get = |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
@@ -76,7 +78,7 @@ fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<Ap
         command = format!("cd '{}' && {command}", unescape(dir).replace('\'', r"'\''"));
     }
     let words = ["GenericName", "Keywords", "Exec"].iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ").to_lowercase();
-    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { id: String::new(), name, command, words })
+    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { id: String::new(), file: PathBuf::new(), name, command, words })
 }
 
 /// The escapes every value in a .desktop file may have.

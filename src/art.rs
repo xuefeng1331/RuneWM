@@ -54,7 +54,8 @@ fn drawing(look: &Look, text: &str, cols: i32, rows: i32) -> Grid {
     g
 }
 
-fn file_of(look: &Look) -> String {
+/// Where the picture of a look is.
+pub fn file_of(look: &Look) -> String {
     match (look.wallpaper.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(home)) => format!("{home}/{rest}"),
         _ => look.wallpaper.clone(),

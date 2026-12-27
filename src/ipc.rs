@@ -201,6 +201,9 @@ impl Rune {
         for (r, module) in &self.ui.spots {
             let _ = writeln!(out, "module-{} {}", format!("{module:?}").to_lowercase().replace(['(', ')'], ""), rect(*r));
         }
+        for line in self.desk.says(&self.config, self.menu_room()) {
+            let _ = writeln!(out, "{line}");
+        }
         if let Some(menu) = &self.ui.menu {
             let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));
             for (i, (x, y, text)) in menu.lines().into_iter().enumerate() {
