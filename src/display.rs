@@ -356,7 +356,7 @@ impl Rune {
         }
         let every = self.config.paper_every as u64 * 60;
         if every > 0 && self.time().saturating_sub(self.paper_since).as_secs() >= every {
-            self.next_wallpaper();
+            self.next_wallpaper("");
         }
         let hide = self.config.cursor_hide;
         let away = hide > 0.0 && self.drag.is_none() && self.time().saturating_sub(self.last_move).as_secs_f32() >= hide;

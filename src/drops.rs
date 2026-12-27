@@ -554,7 +554,7 @@ impl Rune {
                 paste.args(["-n", "-t", "text/uri-list"]);
                 self.desk_job(Job::Paste(paste));
             }
-            (Do::NextWallpaper, _) => self.next_wallpaper(),
+            (Do::NextWallpaper, _) => self.next_wallpaper(""),
             (Do::Terminal, _) => {
                 let folder = self.desk_folder();
                 self.spawn(&format!("cd {} && {}", word(&folder), self.config.terminal));

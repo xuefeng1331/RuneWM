@@ -74,6 +74,17 @@ named!(/// Which side of a tile the next one takes.
     NewTiles { Auto = "auto", Right = "right", Below = "below" });
 named!(/// What becomes of a picture on the wallpaper.
     Paper { Letters = "letters", Picture = "picture" });
+named!(/// How a picture gets as big as the screen.
+    Fit { Fill = "fill", Whole = "fit", Stretch = "stretch", Center = "center", Tile = "tile" });
+named!(/// What stays of a picture that is too big.
+    Keep { Center = "center", Top = "top", Bottom = "bottom", Left = "left", Right = "right" });
+named!(/// The colours of a picture.
+    Inks { Own = "own", Theme = "theme", Gray = "gray" });
+named!(/// How the next wallpaper comes.
+    Change { Runes = "runes", Unroll = "unroll", Glitch = "glitch", Slide = "slide", Fade = "fade", Off = "off" });
+named!(/// Which picture of the folder is next.
+    PaperOrder { Name = "name", Random = "random" });
+named!(Fall { Down = "down", Up = "up" });
 named!(/// What an icon on the desktop looks like: drawn with letters, a symbol, or the picture other desktops have.
     IconLook { Letters = "letters", Symbols = "symbols", Pictures = "pictures" });
 named!(/// Own is wherever the user put them.
@@ -217,11 +228,35 @@ pub struct Look {
     pub wallpaper: String,
     pub wallpaper_as: Paper,
     pub wallpaper_letters: String,
+    /// how big a letter of the wallpaper is
+    pub wallpaper_size: f32,
+    pub wallpaper_fit: Fit,
+    pub wallpaper_keep: Keep,
+    pub wallpaper_colors: Inks,
+    /// percent
+    pub wallpaper_dim: i32,
+    pub wallpaper_moves: bool,
+    pub wallpaper_speed: f32,
+    pub wallpaper_change: Change,
+    pub wallpaper_from: Way,
+    pub wallpaper_time: i32,
     pub signature: String,
+    pub signature_place: Place,
+    pub signature_size: f32,
+    pub signature_colors: Blend,
     pub snow: bool,
     pub snow_letters: String,
     pub snow_amount: i32,
     pub snow_speed: f32,
+    pub snow_size: f32,
+    /// pixels a second, to the right
+    pub snow_wind: i32,
+    pub snow_way: Fall,
+    pub snow_colors: Blend,
+    /// how deep it gets on top of windows, in letters
+    pub snow_depth: f32,
+    /// over the windows as well
+    pub snow_over: bool,
     pub animations: bool,
     /// nothing moves, it only fades
     pub calm: bool,
@@ -428,6 +463,7 @@ pub struct Config {
     /// pictures that take turns on the wallpaper, and minutes
     pub paper_folder: String,
     pub paper_every: i32,
+    pub paper_order: PaperOrder,
     pub look: Look,
     /// what the settings window shows of itself
     pub descriptions: bool,
@@ -467,6 +503,18 @@ impl Look {
     /// The same for notifications.
     pub fn cards(&self) -> (Effect, Effect) {
         (self.calmed(self.notes_open.unwrap_or(self.open)), self.calmed(self.notes_close.unwrap_or(self.close)))
+    }
+
+    /// How the next wallpaper comes.
+    pub fn changes(&self) -> Effect {
+        self.calmed(match self.wallpaper_change {
+            Change::Runes => Effect::Runes,
+            Change::Unroll => Effect::Unroll,
+            Change::Glitch => Effect::Glitch,
+            Change::Slide => Effect::Slide,
+            Change::Fade => Effect::Fade,
+            Change::Off => Effect::Off,
+        })
     }
 
     /// How workspaces change.
@@ -552,11 +600,30 @@ impl Default for Look {
             wallpaper: "mountains".into(),
             wallpaper_as: Paper::Letters,
             wallpaper_letters: " .:-=+*#%@".into(),
+            wallpaper_size: 1.0,
+            wallpaper_fit: Fit::Fill,
+            wallpaper_keep: Keep::Center,
+            wallpaper_colors: Inks::Own,
+            wallpaper_dim: 0,
+            wallpaper_moves: true,
+            wallpaper_speed: 1.0,
+            wallpaper_change: Change::Runes,
+            wallpaper_from: Way::Auto,
+            wallpaper_time: 1200,
             signature: "雪風".into(),
+            signature_place: Place::At(100.0, 100.0),
+            signature_size: 1.0,
+            signature_colors: Blend::default(),
             snow: true,
             snow_letters: "· + *".into(),
             snow_amount: 80,
             snow_speed: 1.0,
+            snow_size: 1.0,
+            snow_wind: 0,
+            snow_way: Fall::Down,
+            snow_colors: Blend::default(),
+            snow_depth: 0.0,
+            snow_over: false,
             animations: true,
             speed: 1.0,
             open: Effect::Runes,
@@ -669,6 +736,7 @@ impl Default for Config {
             corners: Default::default(),
             paper_folder: String::new(),
             paper_every: 0,
+            paper_order: PaperOrder::Name,
             look: Look::default(),
             descriptions: true,
             runesmith: false,
@@ -833,7 +901,13 @@ fields! {
     "widget_clock_style" => widgets.clock_style, "widget_clock_size" => widgets.clock_size, "widget_clock_text" => widgets.clock_text,
     "widget_clock_date" => widgets.clock_date, "widget_clock_letter" => widgets.clock_letter,
     "widget_notes_file" => widgets.notes_file, "widget_picture_file" => widgets.picture_file, "widget_picture_size" => widgets.picture_size,
-    "wallpaper_folder" => paper_folder, "wallpaper_every" => paper_every,
+    "wallpaper_folder" => paper_folder, "wallpaper_every" => paper_every, "wallpaper_order" => paper_order,
+    "wallpaper_size" => look.wallpaper_size, "wallpaper_fit" => look.wallpaper_fit, "wallpaper_keep" => look.wallpaper_keep,
+    "wallpaper_colors" => look.wallpaper_colors, "wallpaper_dim" => look.wallpaper_dim, "wallpaper_moves" => look.wallpaper_moves,
+    "wallpaper_speed" => look.wallpaper_speed, "wallpaper_change" => look.wallpaper_change, "wallpaper_from" => look.wallpaper_from,
+    "wallpaper_time" => look.wallpaper_time,
+    "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
+    "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
     "descriptions" => descriptions, "runesmith" => runesmith,
 }
 

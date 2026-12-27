@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall},
     ways::{Pattern, Travel, Way},
 };
 
@@ -87,7 +87,7 @@ impl Setting {
 
     /// Whether it has anything to say right now. `value` tells what other settings are.
     pub fn matters(&self, value: impl Fn(&str) -> String) -> bool {
-        self.when.split('&').all(|when| {
+        self.when.split("||").any(|some| some.split('&').all(|when| {
             let (key, all, yes) = match (when.split_once("!="), when.split_once('=')) {
                 (Some((key, all)), _) => (key, all, false),
                 (_, Some((key, all))) => (key, all, true),
@@ -95,7 +95,7 @@ impl Setting {
             };
             let now = value(key);
             all.split('|').any(|v| v == now) == yes
-        })
+        }))
     }
 }
 
@@ -152,7 +152,9 @@ const MOVES: &str = "animations=on&calm=off";
 const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 /// a picture of the user's, not a drawing of ours
-const OF_PICTURES: &str = "wallpaper!=mountains|stars|runes|plain";
+const OF_PICTURES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain";
+const OF_LETTERS: &str = "wallpaper=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain||wallpaper_as=letters";
+const OF_LETTERSCAPES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain&wallpaper_as=letters";
 
 pub const PAGES: &[Page] = &[
     Page { name: "Look", icon: '\u{f03d8}', groups: &[
@@ -179,19 +181,46 @@ pub const PAGES: &[Page] = &[
     Page { name: "Wallpaper", icon: '\u{f0e09}', groups: &[
         g("Wallpaper", &[
             s("wallpaper", "Wallpaper", Pick(List::Pictures), "A drawing made of letters, or a picture of yours")
-                .note("mountains, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
-            s("wallpaper_folder", "Folder to change through", Text, "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers"),
-            s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "minutes|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
+                .note("mountains, aurora, ocean, city, yggdrasil, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
             s("wallpaper_as", "Show the picture as", Names(Paper::NAMES), "A letterscape paints your picture with colored letters").when(OF_PICTURES),
             s("wallpaper_letters", "Letters of the picture", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "From the darkest place to the brightest")
-                .when("wallpaper!=mountains|stars|runes|plain&wallpaper_as=letters"),
-            s("signature", "Sigil", Text, "Your name or your sign, in the corner of the wallpaper"),
+                .when(OF_LETTERSCAPES),
+            s("wallpaper_size", "Size of its letters", n(0.5, 8.0, 0.5, "x"), "Small letters show more of a picture, big ones look bolder").when(OF_LETTERS),
+            s("wallpaper_fit", "Fit", Names(Fit::NAMES), "How a picture gets as big as the screen").when(OF_PICTURES),
+            s("wallpaper_keep", "Keep in view", Names(Keep::NAMES), "The part of a picture that is never cut off").when(OF_PICTURES),
+            s("wallpaper_colors", "Colors of the picture", Names(Inks::NAMES), "Theme paints it in the colors of your theme").when(OF_PICTURES),
+            s("wallpaper_dim", "Darker", n(0.0, 100.0, 5.0, "%"), "Makes everything in front of it easier to read"),
+            s("wallpaper_moves", "It moves", ON, "Waves roll, the aurora waves and runes rain").when("wallpaper=runes|ocean|aurora&animations=on&calm=off"),
+            s("wallpaper_speed", "How fast it moves", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast").when("wallpaper=runes|ocean|aurora&animations=on&calm=off&wallpaper_moves=on"),
+        ]),
+        g("Taking turns", &[
+            s("wallpaper_folder", "Folder to change through", Text, "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers"),
+            s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "minutes|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
+            s("wallpaper_order", "Order", Names(PaperOrder::NAMES), "Which picture of the folder is next").when("wallpaper_folder!="),
+        ]),
+        g("When it changes", &[
+            s("wallpaper_change", "The new one comes with", Names(Change::NAMES), "Runecast writes it over the old one").when(MOVES),
+            s("wallpaper_from", "It comes from", Names(Way::NAMES), "Auto is the middle of the screen").when("animations=on&calm=off&wallpaper_change!=fade|off"),
+            s("wallpaper_time", "Time to change", n(0.0, 10000.0, 100.0, "ms"), "1000 ms are one second").when(MOVES).expert(),
+        ]),
+        g("Sigil", &[
+            s("signature", "Sigil", Text, "Your name or your sign on the wallpaper"),
+            s("signature_place", "Place", Ideas(&["topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"]), "Where on the wallpaper it is").when("signature!=")
+                .note("a corner or a side, or percent from the left and the top such as 20,75"),
+            s("signature_size", "Size", n(1.0, 12.0, 0.5, "x"), "1 is as big as normal text").when("signature!="),
+            s("signature_colors", "Colors", Text, "One or more, from its first letter to its last").empty("the accent color").when("signature!="),
         ]),
         g("Snow", &[
             s("snow", "Falling snow", ON, "It snows letters on the wallpaper"),
             s("snow_letters", "Snowflakes", Ideas(&["· + *", "❄ * ·", "✿ ❀ ·", "0 1", "ᚠ ᚱ ᛟ", "♥ ♡ ·"]), "What falls, with a space after each").when("snow=on"),
             s("snow_amount", "Number of snowflakes", n(0.0, 400.0, 10.0, ""), "On the screen at the same time").when("snow=on"),
             s("snow_speed", "Snow speed", n(0.1, 10.0, 0.1, "x"), "2 falls twice as fast").when("snow=on"),
+            s("snow_size", "Size of the snowflakes", n(0.5, 6.0, 0.5, "x"), "1 is as big as normal text").when("snow=on"),
+            s("snow_wind", "Wind", n(-400.0, 400.0, 20.0, "px a second|none"), "Below 0 it blows to the left").when("snow=on"),
+            s("snow_way", "It falls", Names(Fall::NAMES), "Up looks like sparks or bubbles").when("snow=on"),
+            s("snow_colors", "Colors of the snow", Text, "One or more, each flake takes one").empty("the color of the text").when("snow=on"),
+            s("snow_depth", "Snow stays on windows", n(0.0, 3.0, 0.5, "letters|no"), "How deep it gets there; it falls off when the window moves").when("snow=on"),
+            s("snow_over", "Snow over windows", ON, "It also snows in front of them; this keeps the screen busy").when("snow=on"),
         ]),
     ]},
     Page { name: "Desktop", icon: '\u{f0379}', groups: &[
@@ -560,7 +589,8 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("menu_from", "auto") => "the side of its button",
         ("notes_from", "auto") => "the side they are at",
         ("menu_from", "pointer") => "the button itself",
-        ("open_from" | "close_to" | "menu_from" | "notes_from", way) => match way {
+        ("wallpaper_from", "auto") => "auto, the middle",
+        ("open_from" | "close_to" | "menu_from" | "notes_from" | "wallpaper_from", way) => match way {
             "center" => "the middle",
             "edges" => "all the edges",
             "left" => "the left",
@@ -581,6 +611,14 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("switch_way", "across") => "side by side",
         ("switch_way", "down") => "below each other",
         ("wallpaper_as", "letters") => "letterscape",
+        ("wallpaper_change", "runes") => "Runecast",
+        ("wallpaper_fit", "fill") => "fill the screen",
+        ("wallpaper_fit", "fit") => "show all of it",
+        ("wallpaper_fit", "center") => "as big as it is",
+        ("wallpaper_fit", "tile") => "side by side, like tiles",
+        ("wallpaper_colors", "own") => "its own",
+        ("wallpaper_colors", "theme") => "from the theme",
+        ("wallpaper_order", "name") => "by name",
         ("window_mode", "tiles") => "tiles, like Hyprland",
         ("window_mode", "free") => "free, like Windows",
         ("new_tiles", "auto") => "where there is more room",
@@ -657,7 +695,7 @@ mod tests {
             assert!(text_cols(s.about) <= 65, "{}: {} letters", s.key, text_cols(s.about));
             assert!(text_cols(s.name) <= 34, "{}: the name is too long", s.key);
             assert!(!s.about.ends_with('.') && !s.about.contains("  "), "{}: {:?}", s.key, s.about);
-            for other in s.when.split('&').map(|when| when.split(['!', '=']).next().unwrap_or("")) {
+            for other in s.when.split("||").flat_map(|some| some.split('&')).map(|when| when.split(['!', '=']).next().unwrap_or("")) {
                 assert!(other.is_empty() || find(other).is_some(), "{} waits for {other:?}", s.key);
             }
         }
@@ -668,6 +706,8 @@ mod tests {
         let is = |key: &str, other: &'static str| find(key).unwrap().matters(|_| other.into());
         assert!(is("radius", "round") && !is("radius", "double") && is("snow", "whatever"));
         assert!(is("warmth", "on") && !is("warmth", "off") && is("wallpaper_as", "/a/b.png") && !is("wallpaper_as", "stars"));
+        // one of ours or a letterscape, but not a photo
+        assert!(is("wallpaper_size", "ocean") && is("wallpaper_size", "letters") && !is("wallpaper_size", "picture"));
         assert!(is("wallpaper_letters", "letters") && !is("wallpaper_letters", "picture") && !is("wallpaper_letters", "plain"));
     }
 }

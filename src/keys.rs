@@ -145,6 +145,8 @@ const WORDS: &[(&str, &str)] = &[
     ("language previous", "Previous keyboard layout"),
     ("mode off", "Back to the usual shortcuts"),
     ("wallpaper", "Next wallpaper of the folder"),
+    ("wallpaper previous", "The wallpaper before this one"),
+    ("wallpaper random", "Any other wallpaper of the folder"),
     ("quit", "Quit RuneWM"),
 ];
 
@@ -516,7 +518,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "lock" => A::Lock,
         "mute" => A::Mute,
         "mic" => A::MuteMic,
-        "wallpaper" => A::NextWallpaper,
+        "wallpaper" => return ["", "next", "previous", "random"].into_iter().find(|w| *w == rest).map(A::Wallpaper)
+            .ok_or(format!("wallpaper takes next, previous or random, or nothing, got {rest:?}")),
         "quit" => A::Quit,
         _ => return Err(format!("I don't know how to {text:?}")),
     };

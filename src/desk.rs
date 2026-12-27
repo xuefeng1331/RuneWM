@@ -14,8 +14,9 @@ use smithay::{
 };
 
 use crate::{
+    art::noise,
     canvas::{Canvas, Picture, Px, px, zoom},
-    config::{Clicks, Config, IconLook, IconOrder, Icons, Look, Place, Side},
+    config::{Clicks, Config, IconLook, IconOrder, Icons, Look, PaperOrder, Place, Side},
     drops::{Act, Do, Page},
     files::{self, Ask, File, Found, Job, Kind, News, Wanted},
     input::Hit,
@@ -478,19 +479,27 @@ impl Rune {
         if folder.is_dir() { folder } else { files::home() }
     }
 
-    /// Goes on to the next picture of the folder with the wallpapers.
-    pub fn next_wallpaper(&mut self) {
+    /// Goes on to another picture of the folder with the wallpapers: next, previous, random, or as the settings say.
+    pub fn next_wallpaper(&mut self, way: &str) {
         self.paper_since = self.time();
         if self.config.paper_folder.is_empty() {
             return self.say("There is no folder with wallpapers", "Choose one in the settings, on the page about the wallpaper.");
         }
         let folder = full(&self.config.paper_folder);
+        let random = way == "random" || way.is_empty() && self.config.paper_order == PaperOrder::Random;
         let ends = ["png", "jpg", "jpeg", "webp", "avif", "txt"];
         let fits = |p: &PathBuf| p.extension().is_some_and(|e| ends.contains(&e.to_string_lossy().to_lowercase().as_str()));
         let mut all: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(fits).collect();
         all.sort();
         let now = full(&self.config.look.wallpaper);
-        let next = all.iter().position(|p| *p == now).map_or(0, |i| (i + 1) % all.len());
+        let here = all.iter().position(|p| *p == now);
+        let next = match here {
+            // any of the others
+            Some(i) if random && all.len() > 1 => (i + 1 + (noise(self.time().as_millis() as i32, 0, 7) * (all.len() - 1) as f32) as usize % (all.len() - 1)) % all.len(),
+            None if random && !all.is_empty() => self.time().as_millis() as usize % all.len(),
+            Some(i) => (i + if way == "previous" { all.len() - 1 } else { 1 }) % all.len(),
+            None => 0,
+        };
         match all.get(next) {
             Some(path) if *path != now => self.change("wallpaper", &path.to_string_lossy()),
             Some(_) => {}
@@ -619,8 +628,15 @@ impl Rune {
 
 /// Widgets keep away from the edge of the screen, and from the name in the corner of the wallpaper.
 fn widget_room(room: Px, config: &Config) -> Px {
-    let below = if config.look.signature.is_empty() { 24 } else { 48 };
-    px(room.loc.x + 24, room.loc.y + 24, room.size.w - 48, room.size.h - 24 - below)
+    // a sigil at the top or at the bottom has a line of its own
+    let look = &config.look;
+    let tall = 24 + if look.signature.is_empty() { 0 } else { (CH as f32 * look.signature_size) as i32 + 4 };
+    let (above, below) = match look.signature_place {
+        Place::At(_, 100.0) => (24, tall),
+        Place::At(_, 0.0) => (tall, 24),
+        _ => (24, 24),
+    };
+    px(room.loc.x + 24, room.loc.y + above, room.size.w - 48, room.size.h - above - below)
 }
 
 /// The box between two points.

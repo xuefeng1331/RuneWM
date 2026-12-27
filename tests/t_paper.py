@@ -1,0 +1,177 @@
+"""The wallpaper, the sigil on it and the snow: that every setting of theirs can be seen, and that still things stay still."""
+
+import subprocess
+import time
+
+from t_motion import BASE, share
+
+BACK = (0x0b, 0x0e, 0x14)
+RED, BLUE = (200, 30, 30), (30, 30, 200)
+
+
+def put(n, **settings):
+    for key, value in settings.items():
+        n.msg("do", "set", key, value)
+
+
+def colour(n, x, y):
+    """what is there: r, b, a gray, the background or something else"""
+    p = n.pixel(x, y)
+    if max(abs(a - b) for a, b in zip(p, BACK)) <= 3:
+        return "-"
+    if max(p) - min(p) <= 6:
+        return "g"
+    return "r" if p[0] > 150 and p[2] < 90 else "b" if p[2] > 150 and p[0] < 90 else "?"
+
+
+def across(n):
+    """from the left end to the right one, on both sides of the middle; and above and below it"""
+    return "".join(colour(n, x, 540) for x in (20, 320, 860, 1060, 1915)) + " " + "".join(colour(n, 860, y) for y in (60, 1060))
+
+
+def test_pictures_fit(n):
+    file = n.dir / "home/two.png"
+    subprocess.run(["magick", "-size", "200x100", f"xc:rgb{RED}", f"xc:rgb{BLUE}", "+append", file], check=True)
+    put(n, wallpaper_as="picture", wallpaper=file)
+    for settings, wanted in [
+        (dict(wallpaper_fit="fill"), "rrrbb rr"),
+        (dict(wallpaper_keep="left"), "rrrrr rr"),
+        (dict(wallpaper_keep="right"), "bbbbb bb"),
+        (dict(wallpaper_keep="center", wallpaper_fit="fit"), "rrrbb --"),
+        (dict(wallpaper_fit="stretch"), "rrrbb rr"),
+        (dict(wallpaper_fit="center"), "--rb- --"),
+        (dict(wallpaper_fit="tile"), "rbrbb rr"),
+        (dict(wallpaper_fit="fill", wallpaper_colors="gray"), "ggggg gg"),
+        (dict(wallpaper_colors="own", wallpaper_dim="100"), "----- --"),
+        (dict(wallpaper_dim="0"), "rrrbb rr"),
+    ]:
+        put(n, **settings)
+        n.until(lambda: across(n) == wanted, f"{settings} to look like {wanted}", 5)
+test_pictures_fit.nest = dict(config=BASE + "animations = off\n")
+
+
+def test_moving_wallpapers(n):
+    part = lambda: n.pixels(200, 700, 900, 60)
+    def moves():
+        before = part()
+        time.sleep(.3)
+        return part() != before
+    for name in ("ocean", "runes"):
+        put(n, wallpaper=name, wallpaper_moves="on")
+        n.until(moves, f"{name} to move", 6)
+        # all three ways to make it stop
+        for key, stop, go in [("wallpaper_moves", "off", "on"), ("calm", "on", "off"), ("animations", "off", "on")]:
+            put(n, **{key: stop})
+            n.still()
+            assert not moves(), (name, key)
+            put(n, **{key: go})
+    # these never do
+    for name in ("mountains", "city", "yggdrasil", "stars"):
+        put(n, wallpaper=name)
+        n.still()
+        assert not moves(), name
+test_moving_wallpapers.nest = dict(config=BASE)
+
+
+def test_wallpapers_change_their_way(n):
+    put(n, wallpaper_time="3000", wallpaper="city")
+    n.still(12)
+    for how in ("runes", "unroll", "glitch", "slide", "fade"):
+        put(n, wallpaper_change=how, wallpaper="plain")
+        assert "moving true" in n.msg("state"), how
+        # one after the other, without waiting for the end
+        put(n, wallpaper="city")
+    n.still(12)
+    put(n, wallpaper_change="off", wallpaper="plain")
+    n.still(3)
+    assert share(n, 100, 500, 800, 60, BACK) > 0.99
+test_wallpapers_change_their_way.nest = dict(config=BASE)
+
+
+def test_the_sigil(n):
+    ink = lambda x, y, w, h: share(n, x, y, w, h, (0xff, 0x00, 0x00))
+    put(n, signature="████", signature_colors="#ff0000", signature_size="4")
+    # 160 x 80 on the screen, and the pointer isn't in front of it
+    n.go(5, 700)
+    for place, area in [("topleft", (40, 60, 100, 40)), ("middle", (910, 520, 100, 40)), ("bottomright", (1780, 1000, 100, 40)), ("0,50", (40, 520, 100, 40))]:
+        put(n, signature_place=place)
+        n.until(lambda: ink(*area) > 0.95, f"the sigil at {place}", 4)
+    # the first letter has the first colour, the last one the last
+    put(n, signature_place="middle", signature_colors="#ff0000 #0000ff")
+    n.until(lambda: colour(n, 885, 540) == "r" and colour(n, 1035, 540) == "b", "two colours", 4)
+    put(n, signature="")
+    n.until(lambda: share(n, 860, 480, 200, 120, BACK) == 1, "no sigil", 4)
+    # nonsense is said, and changes nothing
+    before = n.msg("get", "signature_place")
+    n.msg("do", "set", "signature_place", "120,5", check=False)
+    assert n.msg("get", "signature_place") == before
+test_the_sigil.nest = dict(config=BASE + "animations = off\n")
+
+
+def test_snow_your_way(n):
+    red = lambda x, y, w, h: share(n, x, y, w, h, (0xff, 0x00, 0x00))
+    n.app("over it", "--color", "#804040")
+    n.still()
+    put(n, snow_letters="█", snow_colors="#ff0000", snow_amount="300", snow_size="3", snow_speed="5", snow="on")
+    x, y, w, h = n.win("over it").content
+    put(n, snow_over="on")
+    n.until(lambda: red(x + 50, y + 50, w - 100, h - 100) > 0.005, "snow in front of a window", 5)
+    put(n, snow_over="off")
+    n.until(lambda: red(x + 50, y + 50, w - 100, h - 100) == 0, "no snow in front of a window", 5)
+    # all the wind there is, both ways, and up: nothing breaks, and it is still snowing
+    for wind, way in [("400", "down"), ("-400", "up")]:
+        put(n, snow_wind=wind, snow_way=way, snow_over="on")
+        time.sleep(.5)
+        assert red(20, 60, 1880, 1000) > 0.005, (wind, way)
+    put(n, snow="off")
+    n.still()
+    assert red(20, 60, 1880, 1000) == 0
+test_snow_your_way.nest = dict(config=BASE)
+
+
+def test_a_random_turn_is_never_the_same(n):
+    folder = n.dir / "home/walls"
+    folder.mkdir()
+    for name in "abcd":
+        (folder / f"{name}.txt").write_text(name)
+    now = lambda: n.msg("get", "wallpaper").strip().rsplit("/", 1)[-1]
+    put(n, wallpaper_folder=folder, wallpaper_order="random")
+    seen = [now()]
+    for _ in range(24):
+        n.msg("do", "wallpaper")
+        seen.append(now())
+    assert all(a != b for a, b in zip(seen, seen[1:])), seen
+    assert set("abcd") == {s[0] for s in seen[1:]}, seen
+    # by hand it goes any way, whatever the order is
+    put(n, wallpaper=folder / "a.txt")
+    for word, wanted in [("next", "b.txt"), ("next", "c.txt"), ("previous", "b.txt"), ("previous", "a.txt"), ("previous", "d.txt")]:
+        n.msg("do", "wallpaper", word)
+        assert now() == wanted, (word, now())
+    n.msg("do", "wallpaper", "random")
+    assert now() != "d.txt"
+test_a_random_turn_is_never_the_same.nest = dict(config=BASE + "animations = off\n")
+
+
+def test_snow_stays_on_windows(n):
+    n.app("under it", "--color", "#406080")
+    n.msg("do", "float")
+    n.still(3) if n.msg("get", "snow").strip() == "off" else time.sleep(.5)
+    def lying():
+        """how much snow there is right above the window"""
+        x, y, w, h = n.win("under it").area
+        return sum(p[0] > 110 and p[1] < 60 and p[2] < 60 for p in n.pixels(x + 200, y - 26, w - 400, 30)) / ((w - 400) * 30)
+    assert lying() < 0.02
+    put(n, snow_depth="2")
+    n.until(lambda: lying() > 0.06, "snow on the window", 15)
+    n.msg("do", "push", "right")
+    n.until(lambda: lying() < 0.02, "it to fall off", 3)
+    n.until(lambda: lying() > 0.06, "new snow", 15)
+    # it goes with the snow, and it isn't left behind
+    put(n, snow="off")
+    n.still()
+    assert lying() < 0.02
+    put(n, snow="on")
+    time.sleep(1)
+    n.msg("do", "maximize"), n.msg("do", "close")
+    n.until(lambda: not n.win("under it"), "it to close")
+test_snow_stays_on_windows.nest = dict(config=BASE.replace("snow = off", "snow = on") + "snow_letters = ·\nsnow_amount = 1\nsnow_speed = 10\nsnow_colors = #ff0000\n")

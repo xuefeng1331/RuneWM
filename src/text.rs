@@ -104,6 +104,13 @@ impl Grid {
         ((0..self.w).contains(&x) && (0..self.h).contains(&y)).then(|| &self.cells[(y * self.w + x) as usize])
     }
 
+    /// Changes every colour in it.
+    pub fn colours(&mut self, change: impl Fn(Rgb) -> Rgb) {
+        for cell in &mut self.cells {
+            (cell.fg, cell.bg) = (change(cell.fg), change(cell.bg));
+        }
+    }
+
     fn set(&mut self, x: i32, y: i32, cell: Cell) {
         if (0..self.w).contains(&x) && (0..self.h).contains(&y) {
             self.cells[(y * self.w + x) as usize] = cell;

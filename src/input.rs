@@ -133,7 +133,8 @@ pub enum Action {
     /// the next keyboard layout, or the one before
     Language(i32),
     /// the next picture of the folder
-    NextWallpaper,
+    /// next, previous, random, or empty for the order of the settings
+    Wallpaper(&'static str),
     Quit,
 }
 
@@ -194,7 +195,7 @@ impl Rune {
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
-            (Action::NextWallpaper, _) => self.next_wallpaper(),
+            (Action::Wallpaper(way), _) => self.next_wallpaper(way),
             (Action::Quit, _) => self.running = false,
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),

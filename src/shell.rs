@@ -88,6 +88,7 @@ pub struct Win {
     pub live: Option<Shot>,
     /// it and its frame in one picture while it is being written, the button it comes from, and its way
     pub whole: Option<Shot>,
+    pub drift: crate::snow::Drift,
     pub from: Option<Px>,
     pub course: Course,
     /// the app's last picture, taken when it was about to be gone
@@ -578,7 +579,7 @@ impl Rune {
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
             open: (look.opens() != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
-            had_focus: false, lit: None, old: None, live: None, whole: None, from: None, course: Course::Edges, last: None, look: own, pocket: None,
+            had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, pocket: None,
         };
         if floating {
             let (w, h) = cells(geo, drawn).0;

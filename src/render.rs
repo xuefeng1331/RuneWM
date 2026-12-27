@@ -43,7 +43,7 @@ use crate::{
     art,
     backend::Backend,
     canvas::{Picture, Px, px},
-    config::{Behind, Corner, Effect, Look, Switch},
+    config::{Behind, Corner, Effect, Look, Paper, Switch},
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
@@ -370,6 +370,14 @@ impl Pen<'_> {
         }
         // on tiles a shadow would only make the others dirty
         let below = if win.floating && !win.maximized { out } else { under };
+        if look.snow && look.snow_depth > 0.0 && look.animations && !look.calm && coming >= 1.0 && !win.maximized && !win.fullscreen {
+            if let Some((snow, at, alpha)) = win.drift.lie(whole, look, self.fonts, now, win.id as u32) {
+                picture(self.renderer, &snow, at, None, alpha, below);
+            }
+        } else {
+            win.drift = Default::default();
+        }
+        let moving = moving || win.drift.falls();
         self.shadow(look, &win.trim, whole, radius, focus, alpha * coming, below);
         moving
     }
@@ -741,6 +749,7 @@ impl Rune {
             out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, 0.45 * shade, (shade * 1000.0) as usize));
         }
         layers(pen.renderer, Layer::Overlay, &mut out);
+        let snow_at = out.len();
         // menus go over every window, whichever they belong to
         for window in self.x11.loose.iter().rev() {
             if let Some(surface) = window.wl_surface() {
@@ -833,16 +842,25 @@ impl Rune {
 
         // ---- the wallpaper
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
-        let raining = look.animations && look.wallpaper == "runes";
-        let falling = look.animations && !hidden && (look.snow || raining);
-        ui.snow.go(now, falling, look.snow_speed);
-        if look.snow && look.animations && !hidden {
+        let raining = art::moves(look);
+        let snowing = look.snow && look.animations && !look.calm;
+        let falling = snowing && (!hidden || look.snow_over) || raining && !hidden;
+        ui.snow.go(now, falling, look);
+        if snowing && falling {
+            let mut flakes = Vec::new();
             for (flake, at) in ui.snow.flakes(look, size, pen.fonts) {
-                picture(pen.renderer, &flake, at, None, 1.0, &mut out);
+                picture(pen.renderer, &flake, at, None, 1.0, &mut flakes);
             }
+            if look.snow_over { out.splice(snow_at..snow_at, flakes); } else { out.extend(flakes) }
         }
-        let cells = paper_cells(pixels);
-        let tall = |cells: (i32, i32)| ((cells.0 * CW) as f64 / zoom, (cells.1 * CH) as f64 / zoom);
+        if !look.signature.is_empty() {
+            let room = crate::bar::free_of_bar(look, size);
+            let at = ui.sigil(look, room, pen.fonts);
+            picture(pen.renderer, &ui.sigil.buffer, at, None, 1.0, &mut out);
+        }
+        let cells = paper_cells(look, pixels);
+        let letter = letter_size(look) as f64;
+        let tall = |cells: (i32, i32)| ((cells.0 * CW) as f64 * letter / zoom, (cells.1 * CH) as f64 * letter / zoom);
         let paper_size = Size::from(tall(cells)).to_i32_round();
         let tick = if raining { ui.snow.ticks() } else { 0 };
         let key = (look.stamp, cells, ui.paper.is_some());
@@ -861,22 +879,17 @@ impl Rune {
             };
             let new = ui.paper_key.is_none_or(|(old, _)| old != key) && if grid.w == 0 { photo.is_some() } else { grid != *ui.wallpaper.grid() };
             let mut old = None;
-            if new && look.animations && ui.paper_key.is_some() {
+            if new && look.changes() != Effect::Off && ui.paper_key.is_some() {
                 let mut before = Vec::new();
                 picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut before);
                 old = pen.fx.shoot(pen.renderer, screen, before, None, None);
             }
             if let Some(data) = photo {
-                let mut c = crate::canvas::Canvas::over(data, cells.0 * CW, cells.1 * CH);
-                let (x, y) = art::sign_at(look, cells.0, cells.1);
-                // it has to be seen on any picture
-                c.text(pen.fonts, x * CW + 1, y * CH + 1, &look.signature, 0x000000, true);
-                c.text(pen.fonts, x * CW, y * CH, &look.signature, look.theme.accent, true);
-                ui.wallpaper.show_photo(c.data(), cells);
+                ui.wallpaper.show_photo(&data, cells);
             }
             ui.wallpaper.update(grid, pen.fonts);
-            if new {
-                ui.intro = Some(Intro { run: Run::new(now, 1200, look), new: None, old });
+            if new && look.changes() != Effect::Off {
+                ui.intro = Some(Intro { run: Run::new(now, look.wallpaper_time as u32, look), new: None, old });
             }
             ui.paper_key = Some((key, tick));
         }
@@ -890,9 +903,18 @@ impl Rune {
             // it writes itself over the one before
             Some(intro) => {
                 *moving = true;
-                let whole = Rectangle::from_size(screen);
+                let (whole, t, effect) = (Rectangle::from_size(screen), intro.run.at(now), look.changes());
+                let course = pen.course(look.wallpaper_from, whole, None, Some(intro.run));
                 intro.new = pen.fx.shoot(pen.renderer, screen, paper, None, intro.new.take());
-                out.extend(intro.new.as_ref().map(|new| pen.fx.magic(Effect::Runes, pen.course(look.open_from, whole, None, Some(intro.run)), false, new, whole, intro.run.at(now), 1.0, look, now)));
+                out.extend(intro.new.as_ref().map(|new| {
+                    if effect.magic() {
+                        return pen.fx.magic(effect, course, false, new, whole, t, 1.0, look, now);
+                    }
+                    // it slides in all the way, and pushes nothing
+                    let far = Look { slide_by: if course.slides().0 == 0.0 { screen.h } else { screen.w }, ..look.clone() };
+                    let (at, alpha) = pose(effect, course, whole, look.curve.at(t), &far);
+                    pen.fx.plain(new, at, if effect == Effect::Fade { alpha } else { 1.0 }, None)
+                }));
                 match &intro.old {
                     Some(old) => out.push(pen.fx.plain(old, whole, 1.0, None)),
                     None => out.push(solid(&ui.under, whole, look.theme.background, 1.0, look.stamp as usize)),
@@ -961,7 +983,8 @@ impl Rune {
 
     /// Turns the user's picture into a wallpaper, aside, because it can take a while.
     pub fn load_paper(&mut self) {
-        let (look, cells) = (self.config.look.clone(), paper_cells(self.pixels()));
+        let look = self.config.look.clone();
+        let cells = paper_cells(&look, self.pixels());
         if art::ours(&look.wallpaper) {
             (self.ui.paper, self.ui.paper_of) = (None, None);
             return;
@@ -1138,8 +1161,15 @@ pub fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &
 }
 
 /// The wallpaper is letters too, and always as many as fit.
-fn paper_cells(pixels: Size<i32, Physical>) -> (i32, i32) {
-    ((pixels.w + CW - 1) / CW, (pixels.h + CH - 1) / CH)
+/// How many letters the wallpaper has. A photo is counted in letters as well, but it always has every pixel.
+fn paper_cells(look: &Look, pixels: Size<i32, Physical>) -> (i32, i32) {
+    let count = |pixels: i32, cell: i32| (pixels as f32 / (cell as f32 * letter_size(look))).ceil().max(1.0) as i32;
+    (count(pixels.w, CW), count(pixels.h, CH))
+}
+
+fn letter_size(look: &Look) -> f32 {
+    let photo = look.wallpaper_as == Paper::Picture && !art::ours(&look.wallpaper) && !look.wallpaper.to_lowercase().ends_with(".txt");
+    if photo { 1.0 } else { look.wallpaper_size }
 }
 
 /// Under the text, or above it where there is no room, and never off the screen.

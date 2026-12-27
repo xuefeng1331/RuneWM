@@ -5,14 +5,14 @@ use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 pub use crate::bar::{BarPart, Signs, bar_strip, beside_bar};
 use crate::{
     snap::Preview,
-    canvas::{Picture, Px},
-    config::Module,
+    canvas::{Canvas, Picture, Px},
+    config::{Look, Module, Place},
     menu::Menu,
     motion::{Run, Shot},
     notes::{Note, Leaving},
     snow::Snow,
     stats::Stats,
-    text::{CH, CW, Panel},
+    text::{CH, CW, Fonts, Panel, text_cols},
 };
 
 /// A new wallpaper on its way.
@@ -36,6 +36,8 @@ pub struct Ui {
     /// whether a hiding bar is out, and since when
     pub bar_shown: (bool, Option<Run>),
     pub wallpaper: Panel,
+    /// the name on the wallpaper
+    pub sigil: Picture,
     /// a picture turned into letters, once it is ready
     pub paper: Option<crate::art::Made>,
     /// what that was made of, or is being made of
@@ -75,7 +77,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), paper: None, paper_of: None,
+            bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(),
              language: String::new(), mode: String::new(),
@@ -88,6 +90,30 @@ pub fn cell_at(at: Point<f64, Logical>) -> (i32, i32) {
 }
 
 impl Ui {
+    /// Paints the name on the wallpaper, and tells where it goes in this room.
+    pub fn sigil(&mut self, look: &Look, room: Px, fonts: &mut Fonts) -> Point<i32, Logical> {
+        let (text, size) = (&look.signature, look.signature_size);
+        let cols = text_cols(text).max(1);
+        self.sigil.show(look.stamp, || {
+            let mut c = Canvas::zoomed(cols * CW + 1, CH + 1, crate::canvas::zoom() * size);
+            let mut x = 0;
+            for ch in text.chars() {
+                let along = x as f32 / ((cols - 1) * CW).max(1) as f32;
+                let ink = if look.signature_colors.is_empty() { look.theme.accent } else { look.signature_colors.at(along) };
+                // a dark edge, or it can't be seen on every picture
+                if !crate::art::ours(&look.wallpaper) {
+                    c.text(fonts, x + 1, 1, &ch.to_string(), 0x000000, true);
+                }
+                x = c.text(fonts, x, 0, &ch.to_string(), ink, true);
+            }
+            c
+        });
+        let (w, h) = (((cols * CW + 1) as f32 * size) as i32, ((CH + 1) as f32 * size) as i32);
+        let Place::At(x, y) = look.signature_place else { return room.loc };
+        let along = |from: i32, room: i32, own: i32, part: f32| from + ((room - own) as f32 * part / 100.0) as i32;
+        (along(room.loc.x + 30, room.size.w - 60, w, x), along(room.loc.y + 14, room.size.h - 28, h, y)).into()
+    }
+
     /// Whether something of ours has the keyboard to itself.
     pub fn modal(&self) -> bool {
         self.menu.is_some()
