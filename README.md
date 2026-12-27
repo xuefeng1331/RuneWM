@@ -61,6 +61,12 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 | Super+Tab | the workspace from before |
 | Super+M | minimize. With Shift: bring them back |
 | Super+D | show the desktop |
+| Super+O | all workspaces at once |
+| Super+G | another layout for the tiles |
+| Super+B | walk along the bar with the arrow keys |
+| Super+V | what you copied before |
+| Super+Ctrl+wheel | magnify the screen. Super+Backspace: back to normal |
+| Super+Shift+C | pick a color from the screen |
 | Super+L | lock |
 | Print | picture of a part. With Shift: the screen. With Ctrl: the window |
 | Ctrl+Alt+Delete | the power menu |
@@ -83,8 +89,10 @@ Click it to see who, and to stop them.
 
 ## Make it yours
 
-Press Super+comma, or click the gear in the bar. There are sixteen pages, and everything you change shows at once.
+Press Super+comma, or click the gear in the bar. There are eighteen pages, and everything you change shows at once.
 
+- **Looks** comes first: twelve ready-made desktops. Click one and wear it, or go back to the one before.
+  Save your own and give it to a friend.
 - Type to search. All pages, all settings, even your shortcuts.
 - Left and right change a value. Enter opens the list, where you can also type. Delete or ↺ goes back to the usual one.
 - Every setting has a line that says what it does. **Descriptions** at the top turns those lines off.
@@ -100,7 +108,7 @@ Saving is enough, no restart. A line it doesn't understand gets a message on the
 ### Two kinds of desktop
 
 **Window mode** in the settings: tiles that share the screen, like Hyprland, or free windows that lie on top of each other, like Windows.
-You can change it whenever you want, and your windows come along.
+You can change it whenever you want, and your windows come along. Tiles come in six layouts, from halves to tabs.
 
 The bar goes on any side of the screen. Its parts have menus for sound (each app has its own slider), Wi-Fi, Bluetooth, tray icons, notifications,
 music and a calendar. Turn on what you need.
@@ -112,9 +120,26 @@ notes, what your computer is up to, or a widget of your own.
 
 ```
 widget_clock = top
+widget_countdown = bottomleft
 widget = weather topright 1800 curl -s 'wttr.in/?0QF'
 corner_topleft = apps
 ```
+
+### How things appear
+
+Written rune by rune, rolled out like a scroll, torn like a bad TV signal, and more. Each of them can come from any side, from the middle,
+from the corners, like doors, or from your mouse. `auto` looks at where things are: a menu comes out of its button, on whichever
+side your bar is.
+
+```
+open = unroll
+open_from = top
+close = runes
+close_to = pointer
+runes_pattern = spiral
+```
+
+`calm = on` stops all of that and only fades.
 
 ### Things nobody picked for you
 
@@ -135,7 +160,7 @@ snap_left = 0 0 33 100
 
 - **Frames** are eight letters: top left, top, top right, right, bottom right, bottom, bottom left, left.
 - **letters** are what windows and menus are made of while they open and close.
-- **Wallpaper** can be mountains, stars, runes, plain, a picture that gets turned into letters (cats included), or your own text art.
+- **Wallpaper** can be one of eight drawings (some of them move), a picture that gets turned into letters (cats included), or your own text art.
 - **Curve** is how things move, the same four numbers as in CSS. Above 1 it swings.
 - **Snap zones** are left, top, width and height in percent.
 

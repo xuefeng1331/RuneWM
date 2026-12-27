@@ -200,7 +200,9 @@ impl Rune {
         let lens = &mut self.lens;
         if c.shake > 1.0 && !held && !self.lock.on {
             lens.way.push_back((now, to));
-            lens.way.retain(|(then, _)| *then + SHAKE > now);
+            // what made it big doesn't count again once it gets smaller
+            let found = lens.found_until;
+            lens.way.retain(|(then, _)| *then + SHAKE > now && (found > now || *then >= found));
             if shaken(&lens.way) {
                 if lens.found_until < now {
                     lens.stepped = now;

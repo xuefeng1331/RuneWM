@@ -45,8 +45,7 @@ def test_quick(n):
     for _ in range(3):
         n.keys("volumeup")
     assert quick(n)[0] == "80%"
-    n.keys("mute")
-    assert quick(n)[0] == "muted"
+    n.keys("mute"), n.until(lambda: quick(n)[0] == "muted", "it to say so")
     n.keys("mute"), time.sleep(.5)
     assert quick(n)[0] == "80%" and (n.dir / "volume").read_text().split() == ["80"]
     # each key starts the time again, and then it goes

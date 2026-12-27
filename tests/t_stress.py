@@ -225,6 +225,9 @@ def monkey(n, seed, looks=False):
     n.keys("esc"), n.keys("esc")
     if looks:
         config.write_text("start =\n")
+    else:
+        # a click in the settings may have moved the bar
+        n.msg("do", "set bar top")
     time.sleep(1)
     if looks:
         n.still()
