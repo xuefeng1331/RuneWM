@@ -289,6 +289,9 @@ impl Rune {
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
         let elements = backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default();
         let result = backend.draw(&elements);
+        if result.is_some() && let Some(renderer) = backend.renderer() {
+            self.send_casts(renderer, &elements, self.pointer_parts);
+        }
         drop(elements);
         if self.moving {
             self.queue_redraw();
@@ -358,8 +361,9 @@ impl Rune {
 
         let mut out = Vec::new();
         if with_cursor {
-            self.cursor_elements(renderer, &mut out);
+            self.cursor_elements(renderer, self.pointer.current_location(), &mut out);
         }
+        self.pointer_parts = out.len();
         if self.lock.on {
             // nothing else, whatever happens to the lock; an empty screen is the background colour
             if let Some(lock) = self.lock.surface.as_ref().filter(|s| s.alive()) {
@@ -384,9 +388,10 @@ impl Rune {
         let carrying = matches!(self.drag, Some(Drag::Move { moved: true, .. }));
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
-        let Self { ui, wm, fonts, fx, config, ghosts, moving, .. } = self;
+        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, .. } = self;
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
+        ui.sharing = share.active();
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let bar = bar_strip(look, size);
         let room = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, screen.w, screen.h - bar.size.h);
@@ -614,11 +619,11 @@ impl Rune {
         }
     }
 
-    fn cursor_elements(&mut self, renderer: &mut GlesRenderer, out: &mut Vec<Elem>) {
+    /// The pointer, or what is dragged with it, at a place in the picture.
+    pub fn cursor_elements(&mut self, renderer: &mut GlesRenderer, at: Point<f64, Logical>, out: &mut Vec<Elem>) {
         if matches!(&self.cursor_status, CursorImageStatus::Surface(s) if !s.alive()) {
             self.cursor_status = CursorImageStatus::default_named();
         }
-        let at = self.pointer.current_location();
         match &self.cursor_status {
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Surface(surface) => {
@@ -718,6 +723,10 @@ impl Rune {
                 if self.moving { Some(output.clone()) } else { surface_primary_scanout_output(surface, states) }
             });
         });
+        // somebody looks at these, even if the screen doesn't show them
+        for surface in self.share.windows().filter_map(|id| self.wm.get(id)?.window.wl_surface()) {
+            send_frames_surface_tree(&surface, output, now, None, |_, _| Some(output.clone()));
+        }
     }
 
     /// The screen as tightly packed B, G, R, x rows.
@@ -733,7 +742,7 @@ impl Rune {
     }
 }
 
-fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &[Elem]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &[Elem]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let buffer = size.to_logical(1).to_buffer(1, Transform::Normal);
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Xrgb8888, buffer)?;
     let mut target = renderer.bind(&mut texture)?;
@@ -752,6 +761,6 @@ fn beside(text: Px, list: Size<i32, Logical>, screen: Px) -> Point<i32, Logical>
     (text.loc.x.min(right).max(screen.loc.x), y.min(bottom).max(screen.loc.y)).into()
 }
 
-fn tree(renderer: &mut GlesRenderer, surface: &WlSurface, at: Point<i32, Physical>, kind: Kind) -> Vec<Elem> {
+pub fn tree(renderer: &mut GlesRenderer, surface: &WlSurface, at: Point<i32, Physical>, kind: Kind) -> Vec<Elem> {
     render_elements_from_surface_tree(renderer, surface, at, 1.0, 1.0, kind)
 }

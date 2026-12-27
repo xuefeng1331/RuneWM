@@ -85,6 +85,16 @@ impl Win {
         [title, name].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
     }
 
+    /// What kind of app it is, as it calls itself.
+    pub fn app_id(&self) -> String {
+        match self.window.underlying_surface() {
+            WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+                states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().app_id.clone().unwrap_or_default()
+            }),
+            WindowSurface::X11(x) => x.class(),
+        }
+    }
+
     /// The app's own area, in pixels.
     pub fn content(&self, screen: Size<i32, Logical>) -> Rectangle<i32, Logical> {
         if self.fullscreen {
@@ -922,6 +932,8 @@ impl Rune {
         if self.dnd_icon.as_ref().is_some_and(|(icon, _)| !icon.alive()) {
             self.dnd_icon = None;
         }
+        self.tidy_casts();
+        self.ask_next();
         self.space.refresh();
         self.popups.cleanup();
     }

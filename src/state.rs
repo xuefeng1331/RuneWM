@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
+use std::{collections::HashSet, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -62,6 +62,8 @@ use crate::{
     xwayland::X11,
     backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock,
     motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
+    session::Session,
+    share::Share,
 };
 
 #[derive(Debug, Default)]
@@ -155,6 +157,14 @@ pub struct Rune {
     pub bus: Option<zbus::Connection>,
     pub telling: Option<JoinHandle<()>>,
     pub note_stamp: u64,
+    pub session: Session,
+    /// our own message bus, if we have one
+    pub bus_address: Option<String>,
+    /// where xdg-desktop-portal reads about us
+    pub portals: Option<PathBuf>,
+    pub share: Share,
+    /// how many of the last frame's pieces are the pointer
+    pub pointer_parts: usize,
 }
 
 /// How many files a program may have open, as it was when we started.
@@ -297,6 +307,11 @@ impl Rune {
             bus: None,
             telling: None,
             note_stamp: 0,
+            session: Session::Guest,
+            bus_address: None,
+            portals: None,
+            share: Share::default(),
+            pointer_parts: 0,
         })
     }
 
@@ -360,12 +375,10 @@ impl Rune {
         self.output.as_ref().and_then(|o| self.space.output_geometry(o)).map_or((1920, 1080).into(), |g| g.size)
     }
 
-    /// Runs a shell command as a program of its own, not tied to the WM's life.
-    pub fn spawn(&self, command: &str) {
-        info!("starting {command:?}");
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", command])
-            .env("WAYLAND_DISPLAY", &self.socket)
+    /// A program that will find this desktop, ready to be started.
+    pub fn command(&self, program: &str) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.env("WAYLAND_DISPLAY", &self.socket)
             .env("XDG_SESSION_TYPE", "wayland")
             .env("XDG_CURRENT_DESKTOP", "RuneWM")
             .env("XCURSOR_THEME", &self.config.cursor)
@@ -374,6 +387,12 @@ impl Rune {
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .stdin(std::process::Stdio::null())
             .process_group(0);
+        if let Some(address) = &self.bus_address {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", address);
+        }
+        if let Some(dir) = &self.portals {
+            cmd.env("XDG_DESKTOP_PORTAL_DIR", dir);
+        }
         match self.x11.display {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
@@ -382,7 +401,13 @@ impl Rune {
             // SAFETY: setrlimit may be called between fork and exec
             unsafe { cmd.pre_exec(move || { libc::setrlimit(libc::RLIMIT_NOFILE, limit); Ok(()) }) };
         }
-        match cmd.spawn() {
+        cmd
+    }
+
+    /// Runs a shell command as a program of its own, not tied to the WM's life.
+    pub fn spawn(&self, command: &str) {
+        info!("starting {command:?}");
+        match self.command("sh").args(["-c", command]).spawn() {
             // someone has to collect the exit status, or it stays around as a zombie
             Ok(mut child) => { std::thread::spawn(move || child.wait()); }
             Err(err) => error!("could not start {command:?}: {err}"),

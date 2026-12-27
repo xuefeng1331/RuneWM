@@ -169,6 +169,9 @@ impl Rune {
             let r = window.geometry();
             let _ = writeln!(out, "popup {} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
         }
+        if let Some(address) = &self.bus_address {
+            let _ = writeln!(out, "bus {address}");
+        }
         if let Some(display) = self.x11.wm.as_ref().and(self.x11.display) {
             let _ = writeln!(out, "x11 :{display}");
         }

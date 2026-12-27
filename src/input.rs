@@ -247,6 +247,10 @@ impl Rune {
                 Kind::Windows => Menu::windows(&self.wm, screen, run),
                 Kind::Settings => Menu::settings(&self.config, screen, run),
                 Kind::Power => Menu::power(screen, run),
+                Kind::Share => {
+                    let (title, choices) = self.share_choices();
+                    Menu::share(title, choices, screen, run)
+                }
             };
             self.end_drag();
             self.ui.menu = Some(menu);
@@ -257,6 +261,10 @@ impl Rune {
 
     /// Takes the menu away; its picture goes slower.
     fn drop_menu(&mut self) {
+        if self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Share) {
+            // closing it without an answer is a no
+            self.take_ask();
+        }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.leaves()
         {
@@ -265,7 +273,7 @@ impl Rune {
         }
     }
 
-    fn close_menu(&mut self) {
+    pub fn close_menu(&mut self) {
         self.stop_repeat();
         self.drop_menu();
         self.refocus();
@@ -294,9 +302,11 @@ impl Rune {
             }
             return;
         }
+        let ask = self.take_ask();
         self.close_menu();
         match choice {
             Choice::Set(..) => {}
+            Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
             Choice::Window(id) => self.show(id),
@@ -728,6 +738,7 @@ impl Rune {
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Settings => self.open_menu(Kind::Settings),
                 BarPart::Volume => self.run(Action::Mute),
+                BarPart::Sharing => self.stop_sharing(),
             },
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });

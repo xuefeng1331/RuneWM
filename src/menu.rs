@@ -9,6 +9,7 @@ use crate::{
     canvas::{Canvas, Picture, Px, px},
     config::{Config, Look, SETTINGS},
     motion::{Run, ease, lerp},
+    share::What,
     shell::Wm,
     text::{CH, CW, Fonts, fit, text_cols},
     theme::{self, ink, mix},
@@ -27,6 +28,8 @@ pub enum Kind {
     Windows,
     Settings,
     Power,
+    /// what an app may see of the screen
+    Share,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,6 +49,8 @@ pub enum Choice {
     /// a setting and its new value
     Set(&'static str, &'static str),
     EditConfig,
+    /// or nothing at all
+    Share(Option<What>),
 }
 
 struct Item {
@@ -102,6 +107,7 @@ impl Key {
 
 pub struct Menu {
     pub kind: Kind,
+    title: String,
     query: String,
     items: Vec<Item>,
     /// what matches the query, as places in `items`
@@ -129,7 +135,7 @@ impl Menu {
         };
         let at = (screen.loc.x + (screen.size.w - w) / 2, screen.loc.y + (screen.size.h - h) / 2);
         let mut menu = Self {
-            kind, query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows,
+            kind, title: format!("{kind:?}"), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows,
             rect: px(at.0, at.1, w, h), picture: Picture::default(), open, glide: (0.0, 0, None),
         };
         menu.search();
@@ -152,6 +158,11 @@ impl Menu {
         menu.glide.0 = menu.at as f32;
         menu.glide.1 = menu.at;
         menu
+    }
+
+    pub fn share(title: String, choices: Vec<(String, String, Option<What>)>, screen: Px, open: Run) -> Self {
+        let items = choices.into_iter().map(|(label, note, what)| Item::new(label, note, Choice::Share(what))).collect();
+        Self { title, ..Self::new(Kind::Share, items, 640, screen, open) }
     }
 
     pub fn power(screen: Px, open: Run) -> Self {
@@ -326,8 +337,7 @@ impl Menu {
                 let x = c.text(fonts, left + 32, y, tail, t.text, true);
                 c.round(px(x + 1, y + 1, 2, CH - 2), 1, t.accent);
             }
-            Kind::Windows => { c.text(fonts, left, y, "Windows", t.text, true); }
-            _ => { c.text(fonts, left, y, "Settings", t.text, true); }
+            _ => { c.text(fonts, left, y, &fit(&self.title, (right - left) / CW), t.text, true); }
         }
         c.rect(px(PAD, HEAD - 5, w - 2 * PAD, 1), t.line);
 
@@ -393,7 +403,7 @@ impl Menu {
 
     /// What it says, line by line, each with its middle on screen; the first is the search or the title.
     pub fn lines(&self) -> Vec<(i32, i32, String)> {
-        let head = if self.kind == Kind::Apps { format!("> {}", self.query) } else { format!("{:?}", self.kind) };
+        let head = if self.kind == Kind::Apps { format!("> {}", self.query) } else { self.title.clone() };
         let at = |r: Px| (self.rect.loc.x + r.loc.x + r.size.w / 2, self.rect.loc.y + r.loc.y + r.size.h / 2);
         let mut out = vec![(self.rect.loc.x + self.rect.size.w / 2, self.rect.loc.y + HEAD / 2, head)];
         for (row, (place, i)) in self.shown.iter().enumerate().skip(self.top).take(self.rows).enumerate() {

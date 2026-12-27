@@ -101,7 +101,7 @@ impl Backend {
     }
 
     /// The card, for apps that say themselves when the GPU is done with a picture.
-    fn card(&self) -> Option<DrmDeviceFd> {
+    pub fn card(&self) -> Option<DrmDeviceFd> {
         match self {
             Self::Drm(b) => Some(b.fd.clone()),
             Self::Headless(b) => Some(b.fd.clone()),

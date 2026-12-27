@@ -1,0 +1,118 @@
+//! How other programs find this desktop: the message bus, and what systemd and D-Bus tell the programs they start.
+
+use std::{
+    error::Error,
+    io::{BufRead, BufReader},
+    os::unix::{net::UnixStream, process::CommandExt},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+};
+
+use tracing::{info, warn};
+
+use crate::state::Rune;
+
+const VARS: &str = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DESKTOP_PORTAL_DIR";
+/// These keep what they were told when they started, so they have to start again for another desktop.
+const PORTALS: &str = "xdg-desktop-portal.service xdg-desktop-portal-gtk.service";
+
+/// Which programs this desktop is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Session {
+    /// Runs in a window; the desktop around it does the rest.
+    Guest,
+    /// The only one, so everything of this user belongs to it.
+    Alone,
+    /// Another desktop is running, and its programs must keep finding it.
+    Beside,
+    /// The tests make their own surroundings.
+    Test,
+}
+
+/// Whether another desktop of this user is already running.
+pub fn other_desktop() -> bool {
+    let Ok(out) = Command::new("systemctl").args(["--user", "show-environment"]).stdin(Stdio::null()).output() else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .find_map(|line| line.strip_prefix("WAYLAND_DISPLAY="))
+        .is_some_and(|name| UnixStream::connect(runtime().join(name)).is_ok())
+}
+
+fn runtime() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default().into()
+}
+
+/// Gets everything ready for programs to be started. The child is our bus, if we need one.
+pub fn begin(state: &mut Rune, session: Session) -> Option<Child> {
+    if session == Session::Guest {
+        return None;
+    }
+    state.session = session;
+    match crate::share::describe(runtime().join(format!("runewm-{}.portals", state.socket))) {
+        Ok(dir) => state.portals = Some(dir),
+        Err(err) => warn!("no screen sharing: {err}"),
+    }
+    if session != Session::Beside {
+        return None;
+    }
+    match own_bus(state) {
+        Ok(child) => Some(child),
+        Err(err) => {
+            warn!("screen sharing and notifications stay with the other desktop: {err}");
+            None
+        }
+    }
+}
+
+/// Services on the usual bus belong to the desktop that was there first: OBS would be shown the wrong screen.
+// shortcut: files that programs in a box (Flatpak) open by dialog need the document portal, and there can only be one of
+// those per user; it stays with the other desktop
+fn own_bus(state: &mut Rune) -> Result<Child, Box<dyn Error>> {
+    let path = runtime().join(format!("runewm-{}.bus", state.socket));
+    let _ = std::fs::remove_file(&path);
+    let mut command = state.command("dbus-daemon");
+    command.args(["--session", "--nofork", "--nopidfile", "--print-address=1"]).arg(format!("--address=unix:path={}", path.display()));
+    // SAFETY: prctl may be called between fork and exec
+    unsafe { command.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }) };
+    let mut child = command.stdout(Stdio::piped()).spawn()?;
+    let mut address = String::new();
+    BufReader::new(child.stdout.take().ok_or("no output")?).read_line(&mut address)?;
+    if address.trim().is_empty() {
+        let _ = child.kill();
+        return Err("dbus-daemon did not start".into());
+    }
+    info!("another desktop is running, so programs get a message bus of their own");
+    state.bus_address = Some(address.trim().into());
+    Ok(child)
+}
+
+impl Rune {
+    /// Our services can be found now, or never will be: time for everybody else to come.
+    pub fn session_ready(&mut self) {
+        if self.session == Session::Alone {
+            self.spawn(&format!("dbus-update-activation-environment --systemd {VARS}; systemctl --user try-restart {PORTALS}"));
+        }
+        for command in self.config.start.clone() {
+            self.spawn(&command);
+        }
+    }
+
+    /// Leaves everything the way the next desktop needs it.
+    pub fn end_session(&mut self, bus: Option<Child>) {
+        if self.session == Session::Alone {
+            self.spawn(&format!("systemctl --user unset-environment {VARS}; systemctl --user stop {PORTALS}"));
+        }
+        if let Some(mut bus) = bus {
+            let _ = bus.kill();
+            let _ = bus.wait();
+        }
+        if let Some(dir) = &self.portals {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        if let Some(path) = self.bus_address.as_ref().and_then(|a| a.strip_prefix("unix:path=")) {
+            let _ = std::fs::remove_file(path.split(',').next().unwrap_or(path));
+        }
+    }
+}

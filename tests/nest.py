@@ -52,7 +52,7 @@ if os.environ.get("NEW_LOOK"):  # today's look instead, for the tests that don't
 
 
 class Nest:
-    def __init__(self, config=PLAIN, env={}):
+    def __init__(self, config=PLAIN, env={}, beside=False):
         self.dir = Path(tempfile.mkdtemp(prefix="runewm-test-"))
         self.log = self.dir / "log"
         for name in ("home", "run", "bin", "home/.config/runewm"):
@@ -79,7 +79,7 @@ class Nest:
         self.expected = []  # parts of error lines that are fine in this test
         self.kids, self.apps = [], {}
         self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
-        self.wm = self.spawn([str(BINARY), "--headless"])
+        self.wm = self.spawn([str(BINARY), "--headless", *(["--beside"] if beside else [])])
         self.until(lambda: list((self.dir / "run").glob("runewm-*.sock")), "the WM to start", 20)
         self.env["WAYLAND_DISPLAY"] = next((self.dir / "run").glob("runewm-*.sock")).stem.removeprefix("runewm-")
 

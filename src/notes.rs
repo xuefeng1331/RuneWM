@@ -98,7 +98,7 @@ impl Server {
 }
 
 /// Starts the service. If another program already shows notifications, it stays the one that does.
-pub fn start(handle: &LoopHandle<'static, Rune>) {
+pub fn start(handle: &LoopHandle<'static, Rune>, bus: Option<String>) {
     let (out, incoming) = channel::channel();
     let added = handle.insert_source(incoming, |event, _, state| {
         let channel::Event::Msg(event) = event else { return };
@@ -115,8 +115,12 @@ pub fn start(handle: &LoopHandle<'static, Rune>) {
     // connecting can take a while, or never finish
     std::thread::spawn(move || {
         let server = Server { out: out.clone(), last: 0 };
+        let builder = match &bus {
+            Some(address) => zbus::connection::Builder::address(address.as_str()),
+            None => zbus::connection::Builder::session(),
+        };
         let bus = zbus::block_on(
-            zbus::connection::Builder::session()
+            builder
                 .allow_name_replacements(false)
                 .replace_existing_names(false)
                 .serve_at(PATH, server)

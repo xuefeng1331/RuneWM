@@ -9,6 +9,7 @@ publish = false
 ab_glyph = "0.2"
 fontdb = "0.24"
 libc = "0.2"
+pipewire = { version = "0.10.1", features = ["v0_3_33"] }
 serde = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -22,10 +22,10 @@ use crate::{
 
 /// Choices that have a name in the config file.
 macro_rules! named {
-    ($(#[$doc:meta])* $name:ident { $($var:ident = $text:literal),* $(,)? }) => {
+    ($(#[$doc:meta])* $name:ident { $($(#[$note:meta])* $var:ident = $text:literal),* $(,)? }) => {
         $(#[$doc])*
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum $name { $($var),* }
+        pub enum $name { $($(#[$note])* $var),* }
         impl $name {
             pub const NAMES: &[&str] = &[$($text),*];
             fn named(text: &str) -> Option<Self> {
@@ -53,6 +53,8 @@ named!(/// The parts the bar can show.
     Module {
         Apps = "apps", Workspaces = "workspaces", Title = "title", Clock = "clock", Cpu = "cpu", Ram = "ram",
         Volume = "volume", Settings = "settings", Power = "power",
+        /// only there while something is shared
+        Sharing = "sharing",
     });
 
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +154,8 @@ impl Default for Config {
             // what fcitx needs for apps that don't speak Wayland's own input method protocol
             env: [("XMODIFIERS", "@im=fcitx"), ("QT_IM_MODULE", "fcitx"), ("SDL_IM_MODULE", "fcitx"), ("GLFW_IM_MODULE", "ibus"), ("QT_QPA_PLATFORMTHEME", "qt6ct")]
                 .map(|(k, v)| (k.into(), v.into())).into(),
-            start: vec!["fcitx5 -d".into()],
+            // the second one asks for the password when a program needs to be root
+            start: vec!["fcitx5 -d".into(), "/usr/lib/polkit-kde-authentication-agent-1".into()],
             binds: Binds::default(),
             look: Look::default(),
         }
@@ -499,7 +502,7 @@ fn template() -> String {
     for line in DEFAULT_BINDS.lines() {
         out += &format!("#bind = {line}\n");
     }
-    out += "\n# ---- When it starts\n# as many as you like\n#start = fcitx5 -d\n#env = NAME=value\n";
+    out += "\n# ---- When it starts\n# as many as you like\n#start = fcitx5 -d\n#start = /usr/lib/polkit-kde-authentication-agent-1\n#env = NAME=value\n";
     out
 }
 

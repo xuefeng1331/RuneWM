@@ -2,6 +2,7 @@ mod apps;
 mod art;
 mod backend;
 mod canvas;
+mod cast;
 mod config;
 mod cursor;
 mod frame;
@@ -16,6 +17,8 @@ mod motion;
 mod notes;
 mod render;
 mod screencopy;
+mod session;
+mod share;
 mod shell;
 mod snow;
 mod state;
@@ -30,7 +33,7 @@ use std::{
     fs::File,
     os::{fd::IntoRawFd, unix::net::UnixStream},
     path::PathBuf,
-    process::{Command, ExitCode, Stdio},
+    process::ExitCode,
     sync::{Mutex, atomic::{AtomicI32, Ordering}},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -47,6 +50,7 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     backend::{Backend, drm::Drm, headless::Headless, winit::Winit},
+    session::Session,
     state::Rune,
 };
 
@@ -54,9 +58,11 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["msg", _, ..] => ipc::send(&args[1..]),
-        [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window),
-        [] => run(Place::Screen),
-        ["--headless"] => run(Place::Nowhere),
+        [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window, false),
+        [] => run(Place::Screen, false),
+        ["--headless"] => run(Place::Nowhere, false),
+        // the tests, as if another desktop was running
+        ["--headless", "--beside"] => run(Place::Nowhere, true),
         _ => Err("usage: runewm [--headless | msg <command>]".into()),
     };
     match result {
@@ -91,27 +97,6 @@ fn log_file() -> Result<File, Box<dyn Error>> {
     Ok(File::create(log)?)
 }
 
-/// Lets programs that systemd or D-Bus start find this desktop.
-fn announce(state: &Rune, on: bool) {
-    let vars = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE";
-    if !on {
-        return state.spawn(&format!("systemctl --user unset-environment {vars}"));
-    }
-    state.spawn(&format!("dbus-update-activation-environment --systemd {vars}"));
-}
-
-/// Whether another desktop of this user is already running, whose programs must keep finding it.
-fn other_desktop() -> bool {
-    let Ok(out) = Command::new("systemctl").args(["--user", "show-environment"]).stdin(Stdio::null()).output() else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    let runtime = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default());
-    text.lines()
-        .find_map(|line| line.strip_prefix("WAYLAND_DISPLAY="))
-        .is_some_and(|name| UnixStream::connect(runtime.join(name)).is_ok())
-}
-
 static STOP: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn stop(_: libc::c_int) {
@@ -135,7 +120,7 @@ fn stop_on_signals(handle: &LoopHandle<'static, Rune>) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn run(place: Place) -> Result<(), Box<dyn Error>> {
+fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,runewm=info"));
     let log = tracing_subscriber::fmt().with_env_filter(filter);
     if place == Place::Screen {
@@ -146,7 +131,12 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
 
     state::raise_file_limit();
     // asked before our own socket exists: it may get the name the last desktop left behind
-    let announced = place == Place::Screen && !other_desktop();
+    let session = match place {
+        Place::Window => Session::Guest,
+        Place::Nowhere if !beside => Session::Test,
+        Place::Screen if !session::other_desktop() => Session::Alone,
+        _ => Session::Beside,
+    };
     let mut events: EventLoop<'static, Rune> = EventLoop::try_new()?;
     let handle = events.handle();
     let (backend, screen) = match place {
@@ -173,15 +163,11 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
     if let Err(err) = config::Config::watch(&handle) {
         tracing::warn!("changes to the settings need a restart: {err}");
     }
-    if announced {
-        announce(&state, true);
-    }
+    let bus = session::begin(&mut state, session);
     // in a window, the desktop around it already does these
-    if !state.backend.is_window() {
-        notes::start(&handle);
-        for command in state.config.start.clone() {
-            state.spawn(&command);
-        }
+    if session != Session::Guest {
+        notes::start(&handle, state.bus_address.clone());
+        share::start(&handle, &mut state);
     }
     // the clock turns over on the minute
     let to_next = || Duration::from_secs(60 - SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60));
@@ -198,8 +184,6 @@ fn run(place: Place) -> Result<(), Box<dyn Error>> {
         state.dh.flush_clients()?;
         events.dispatch(None, &mut state)?;
     }
-    if announced {
-        announce(&state, false);
-    }
+    state.end_session(bus);
     Ok(())
 }

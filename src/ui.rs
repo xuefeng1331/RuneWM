@@ -25,6 +25,7 @@ pub enum BarPart {
     Volume,
     Settings,
     Power,
+    Sharing,
 }
 
 /// A new wallpaper on its way.
@@ -60,6 +61,8 @@ pub struct Ui {
     pub notes: Vec<Note>,
     pub notes_gone: Vec<Leaving>,
     pub stats: Stats,
+    /// somebody sees the screen, or a part of it
+    pub sharing: bool,
 }
 
 impl Default for Ui {
@@ -67,7 +70,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(),
+            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), sharing: false,
         }
     }
 }
@@ -141,6 +144,8 @@ impl Ui {
             }
             Module::Settings => (vec![Icon('\u{f0493}', t.text)], Some(BarPart::Settings)),
             Module::Power => (vec![Icon('\u{f0425}', t.text)], Some(BarPart::Power)),
+            Module::Sharing if self.sharing => (vec![Icon('\u{f0118}', t.alert), Space(8), Text("sharing".into(), t.alert, true)], Some(BarPart::Sharing)),
+            Module::Sharing => return None,
         })
     }
 
@@ -173,6 +178,10 @@ impl Ui {
         let mut groups: Vec<Group> = look.modules.iter()
             .map(|group| group.iter().filter_map(|m| Some((*m, self.bits(*m, wm, look, slots)?))).collect())
             .collect();
+        // nobody should miss it because their bar is an older one
+        if !look.modules.iter().flatten().any(|m| *m == Module::Sharing) && let Some(bits) = self.bits(Module::Sharing, wm, look, slots) {
+            groups[2].insert(0, (Module::Sharing, bits));
+        }
         let whole = |group: &Group| -> i32 {
             group.iter().map(|(m, (bits, _))| bits.iter().map(width).sum::<i32>() + 2 * inside(m) + apart).sum::<i32>() - apart
         };
