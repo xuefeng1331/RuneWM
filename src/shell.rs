@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Effect, Frame, Look, Switch},
+    config::{Effect, Look, Switch},
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
@@ -43,6 +43,8 @@ pub struct Win {
     pub maximized: bool,
     pub fullscreen: bool,
     pub minimized: bool,
+    /// a dialog, a warning, or a window the user wants there: over everything else
+    pub above: bool,
     /// Where it is, frame included. Set by `arrange`.
     pub rect: Rect,
     /// Where it was, or would be, when floating.
@@ -85,14 +87,8 @@ impl Win {
         [title, name].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
     }
 
-    /// What kind of app it is, as it calls itself.
     pub fn app_id(&self) -> String {
-        match self.window.underlying_surface() {
-            WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
-                states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().app_id.clone().unwrap_or_default()
-            }),
-            WindowSurface::X11(x) => x.class(),
-        }
+        app_id(&self.window)
     }
 
     /// The app's own area, in pixels.
@@ -214,17 +210,46 @@ impl Wm {
     pub fn stack(&self, ws: usize, all: bool) -> Vec<&Win> {
         let here = |w: &&Win| w.ws == ws && !w.minimized;
         let full = self.wins.iter().position(|w| here(&w) && w.fullscreen).filter(|_| !all);
-        let mut out: Vec<_> = self
-            .wins
-            .iter()
-            .enumerate()
-            .filter(|(i, w)| here(w) && full.is_none_or(|f| *i == f || (*i > f && (w.floating || w.maximized))))
-            .map(|(_, w)| w)
-            .collect();
-        // bottom to top: tiles, then the fullscreen one, then the rest as they are stacked
-        out.sort_by_key(|w| if w.fullscreen { 1 } else if w.floating || w.maximized { 2 } else { 0 });
+        let over = |i: usize, w: &Win, f: usize| {
+            i == f || (i > f && (w.floating || w.maximized)) || (w.above && self.root(w.id) == self.root(self.wins[f].id))
+        };
+        let mut out: Vec<_> =
+            self.wins.iter().enumerate().filter(|(i, w)| here(w) && full.is_none_or(|f| over(*i, w, f))).map(|(_, w)| w).collect();
+        // bottom to top: tiles, then the fullscreen one, then the rest as they are stacked, and dialogs
+        out.sort_by_key(|w| if w.fullscreen { 1 } else if w.above { 3 } else if w.floating || w.maximized { 2 } else { 0 });
         out.reverse();
         out
+    }
+
+    pub fn parent_of(&self, window: &Window) -> Option<u64> {
+        match window.underlying_surface() {
+            WindowSurface::Wayland(t) => self.id_of(&t.parent()?),
+            WindowSurface::X11(x) => {
+                let parent = x.is_transient_for()?;
+                self.wins.iter().find(|w| w.x11_id() == Some(parent)).map(|w| w.id)
+            }
+        }
+    }
+
+    /// The window a dialog belongs to in the end; any other window is its own.
+    pub fn root(&self, id: u64) -> u64 {
+        // an X11 app can say that two windows belong to each other
+        (0..8).try_fold(id, |id, _| self.get(id).and_then(|w| self.parent_of(&w.window)).ok_or(id)).unwrap_or_else(|root| root)
+    }
+
+    /// A window with all of its dialogs, itself first.
+    pub fn family(&self, id: u64) -> Vec<u64> {
+        let root = self.root(id);
+        let mut all: Vec<_> = self.wins.iter().map(|w| w.id).filter(|w| self.root(*w) == root).collect();
+        all.sort_by_key(|w| *w != root);
+        all
+    }
+
+    /// The dialog that has to be answered before this window goes on.
+    fn answer_first(&self, id: u64) -> Option<u64> {
+        let asks = |w: &&Win| w.id != id && !w.minimized && is_modal(&w.window) && self.root(w.id) == self.root(id);
+        // the newest one: it may be there because of another
+        self.wins.iter().rev().filter(asks).max_by_key(|w| w.id).filter(|w| w.id > id).map(|w| w.id)
     }
 
     fn camera_at(&self, now: Duration) -> f32 {
@@ -284,30 +309,67 @@ fn cells(look: &Look, size: Size<i32, Logical>) -> ((i32, i32), (i32, i32)) {
     let outer = Geo::of(look).around(px(0, 0, size.w.max(1), size.h.max(1))).size;
     let count = |len: i32, cell: i32, min: i32| {
         let n = ((len + cell - 1) / cell).max(min);
-        // the retro frame is made of whole characters; and a tiny app keeps a frame that can be used
-        (n, if look.frame == Frame::Retro || n * cell - len >= cell { 0 } else { n * cell - len })
+        // a tiny app keeps a frame that can be used
+        (n, if n * cell - len >= cell { 0 } else { n * cell - len })
     };
     let ((w, right), (h, below)) = (count(outer.w, CW, MIN_W), count(outer.h, CH, MIN_H));
     ((w, h), (right, below))
 }
 
-fn wants_float(window: &Window) -> bool {
+/// What kind of app it is, as it calls itself.
+fn app_id(window: &Window) -> String {
     match window.underlying_surface() {
-        WindowSurface::Wayland(t) => {
-            let (min, max) = with_states(t.wl_surface(), |states| {
-                let mut state = states.cached_state.get::<SurfaceCachedState>();
-                (state.current().min_size, state.current().max_size)
-            });
-            t.parent().is_some() || (min == max && max.w > 0 && max.h > 0)
-        }
+        WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+            states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().app_id.clone().unwrap_or_default()
+        }),
+        WindowSurface::X11(x) => x.class(),
+    }
+}
+
+/// The one size a window can have, if it can't change it.
+fn fixed_size(window: &Window) -> Option<Size<i32, Logical>> {
+    let (min, max) = match window.underlying_surface() {
+        WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+            let mut state = states.cached_state.get::<SurfaceCachedState>();
+            (state.current().min_size, state.current().max_size)
+        }),
+        WindowSurface::X11(x) => (x.min_size()?, x.max_size()?),
+    };
+    (min == max && max.w > 0 && max.h > 0).then_some(max)
+}
+
+/// Its app can't go on before this window is answered.
+fn is_modal(window: &Window) -> bool {
+    match window.underlying_surface() {
+        WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+            states.data_map.get::<XdgToplevelSurfaceData>().is_some_and(|d| d.lock().unwrap().modal)
+        }),
+        WindowSurface::X11(x) => x.is_popup(),
+    }
+}
+
+/// Programs that only ever ask or warn, also when no window of theirs is open: passwords, files to pick.
+const ASKERS: &[&str] = &["polkit", "pinentry", "askpass", "zenity", "kdialog", "yad", "xdg-desktop-portal", "gcr-prompter", "kwalletd"];
+
+/// Something that waits for an answer, or belongs to another window.
+fn is_dialog(window: &Window) -> bool {
+    let child = match window.underlying_surface() {
+        WindowSurface::Wayland(t) => t.parent().is_some(),
         WindowSurface::X11(x) => {
             use WmWindowType as T;
-            let fixed = x.max_size().is_some_and(|max| Some(max) == x.min_size());
-            x.is_transient_for().is_some()
-                || fixed
-                || matches!(x.window_type(), Some(T::Dialog | T::Utility | T::Splash | T::Toolbar | T::Menu))
+            x.is_transient_for().is_some() || matches!(x.window_type(), Some(T::Dialog | T::Splash))
         }
-    }
+    };
+    let class = app_id(window).to_lowercase();
+    // a small window that can't change size is a message; a bigger one can be a whole program, such as a calculator
+    let message = fixed_size(window).is_some_and(|s| s.w <= 640 && s.h <= 320);
+    child || message || is_modal(window) || ASKERS.iter().any(|name| class.contains(name))
+}
+
+fn wants_float(window: &Window) -> bool {
+    use WmWindowType as T;
+    let tool = window.x11_surface().is_some_and(|x| matches!(x.window_type(), Some(T::Utility | T::Toolbar | T::Menu)));
+    tool || fixed_size(window).is_some() || is_dialog(window)
 }
 
 impl Rune {
@@ -390,7 +452,7 @@ impl Rune {
         let Waiting { window, fullscreen, maximized } = waiting;
         self.wm.last_id += 1;
         let id = self.wm.last_id;
-        let parent = self.parent_of(&window);
+        let parent = self.wm.parent_of(&window);
         let ws = parent.and_then(|p| self.wm.get(p)).map_or(self.wm.ws, |p| p.ws);
         let area = self.usable();
         let mut floating = wants_float(&window);
@@ -405,7 +467,7 @@ impl Rune {
         let hidden = ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
         let (now, look) = (self.time(), &self.config.look);
         let mut win = Win {
-            id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
+            above: is_dialog(&window), id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, float_rect: None, drawn, slack: (0, 0), geo: Geo::of(look),
             frame: Default::default(), places: Default::default(), back: Id::new(), moves: Moves::default(), stretch: false,
             open: (look.open != Effect::Off).then(|| Run::new(now, 420, look)),
@@ -432,16 +494,6 @@ impl Rune {
         }
         self.arrange();
         self.refocus();
-    }
-
-    fn parent_of(&self, window: &Window) -> Option<u64> {
-        match window.underlying_surface() {
-            WindowSurface::Wayland(t) => self.wm.id_of(&t.parent()?),
-            WindowSurface::X11(x) => {
-                let parent = x.is_transient_for()?;
-                self.wm.wins.iter().find(|w| w.x11_id() == Some(parent)).map(|w| w.id)
-            }
-        }
     }
 
     /// Takes a window off the screen for good.
@@ -642,6 +694,7 @@ impl Rune {
 
     /// Makes a window the current one. Floating windows also come to the front.
     pub fn focus(&mut self, id: u64) {
+        let id = self.wm.answer_first(id).unwrap_or(id);
         let Some(i) = self.wm.wins.iter().position(|w| w.id == id) else { return };
         let change = self.wm.focused() != Some(id);
         self.wm.bare = false;
@@ -659,8 +712,15 @@ impl Rune {
         self.refocus();
     }
 
-    /// Brings a window into view wherever it is.
+    /// Brings a window into view wherever it is, with its dialogs.
     pub fn show(&mut self, id: u64) {
+        for id in self.wm.family(id) {
+            self.show_one(id);
+        }
+        self.focus(id);
+    }
+
+    fn show_one(&mut self, id: u64) {
         let Some(win) = self.wm.get_mut(id) else { return };
         if std::mem::take(&mut win.minimized) && self.config.look.open != Effect::Off {
             win.open = Some(Run::new(self.clock.now().into(), 420, &self.config.look));
@@ -670,7 +730,8 @@ impl Rune {
             self.retile(id);
         }
         // it would stay hidden behind a fullscreen window otherwise
-        let covered: Vec<_> = self.wm.wins.iter().filter(|w| w.ws == ws && w.fullscreen && w.id != id).map(|w| w.id).collect();
+        let family = self.wm.family(id);
+        let covered: Vec<_> = self.wm.wins.iter().filter(|w| w.ws == ws && w.fullscreen && !family.contains(&w.id)).map(|w| w.id).collect();
         for other in covered {
             self.set_fullscreen(other, false);
         }
@@ -729,7 +790,17 @@ impl Rune {
         self.go_to(self.wm.before);
     }
 
+    /// To another workspace, with everything that belongs to it.
     pub fn send_to(&mut self, id: u64, ws: usize, follow: bool) {
+        for one in self.wm.family(id) {
+            self.send_one(one, ws, follow);
+        }
+        if follow {
+            self.focus(id);
+        }
+    }
+
+    fn send_one(&mut self, id: u64, ws: usize, follow: bool) {
         let from = self.wm.ws;
         if !follow {
             self.leave(id);
@@ -770,13 +841,17 @@ impl Rune {
         }
     }
 
-    /// Some X11 apps only say after they are shown that they are a dialog or can't change size.
+    /// Some apps only say after a window is shown that it is a dialog or can't change size.
     pub fn float_late(&mut self, id: u64) {
         let (area, look) = (self.usable(), self.config.look.clone());
+        if let Some(win) = self.wm.get_mut(id).filter(|w| !w.above && is_dialog(&w.window)) {
+            win.above = true;
+            self.arrange();
+        }
         let Some(win) = self.wm.get_mut(id).filter(|w| !w.floating && wants_float(&w.window)) else { return };
         win.floating = true;
-        if let Some(x) = win.window.x11_surface() {
-            win.drawn = x.max_size().filter(|max| Some(*max) == x.min_size()).unwrap_or(win.drawn);
+        if win.window.is_x11() {
+            win.drawn = fixed_size(&win.window).unwrap_or(win.drawn);
         }
         let ((w, h), middle) = (cells(&look, win.drawn).0, (area.x + area.w / 2, area.y + area.h / 2));
         win.fit(&look, win.drawn, (middle.0 - w / 2, middle.1 - h / 2), area);
@@ -811,7 +886,14 @@ impl Rune {
         self.arrange();
     }
 
+    /// Out of sight, with its dialogs: a window that waits for a hidden answer looks dead.
     pub fn minimize(&mut self, id: u64) {
+        for one in self.wm.family(id) {
+            self.minimize_one(one);
+        }
+    }
+
+    fn minimize_one(&mut self, id: u64) {
         self.leave(id);
         let Some(win) = self.wm.get_mut(id) else { return };
         win.minimized = true;
@@ -825,8 +907,10 @@ impl Rune {
     /// Brings every minimised window back, onto this workspace.
     pub fn restore_all(&mut self) {
         let ids: Vec<_> = self.wm.wins.iter().filter(|w| w.minimized).map(|w| w.id).collect();
+        for id in &ids {
+            self.wm.get_mut(*id).unwrap().ws = self.wm.ws;
+        }
         for id in ids {
-            self.wm.get_mut(id).unwrap().ws = self.wm.ws;
             self.show(id);
         }
     }

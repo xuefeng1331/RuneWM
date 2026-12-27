@@ -194,6 +194,127 @@ def test_dialogs_float(n):
     n.settle()
 
 
+RED = (0xc0, 0x40, 0x40)
+
+
+def on_top(n, title="doc child"):
+    """whether the window can be seen where it is"""
+    n.still()
+    w = n.win(title)
+    x, y, wide, tall = w.content
+    # near a corner: the arrow may be in the middle
+    return "visible" in w.flags and n.pixel(x + wide - 12, y + tall - 12) == RED
+
+
+def dialog_stays_on_top(n):
+    n.app("doc", "--dialog")
+    n.wait_win("doc child", lambda w: "floating" in w.flags)
+    # over another floating window, wherever the mouse goes
+    n.app("other")
+    n.msg("do", "float")
+    n.settle()
+    child, other = n.win("doc child"), n.win("other")
+    assert other.x < child.x and other.y < child.y, "it has to be in the way"
+    n.click(other.content[0] + 20, other.content[1] + 20)
+    n.until(lambda: n.state() and n.focus == other.id, "the other one to get the keyboard")
+    assert on_top(n), n.state()
+    # over a maximized one
+    n.msg("do", "maximize")
+    n.settle()
+    assert on_top(n), n.state()
+    n.msg("do", "maximize")
+    # over the window it belongs to, also when that one floats and is clicked
+    n.keys("super", "q")
+    n.until(lambda: not n.win("other"), "the other one to go")
+    doc = n.win("^doc$")
+    n.click(doc.content[0] + 20, doc.content[1] + 20)
+    n.settle()
+    assert on_top(n), n.state()
+    n.click(*n.win("doc child").middle)
+    # fullscreen is for the window behind it, and the dialog stays in view
+    n.keys("super", "f")
+    n.until(lambda: "fullscreen" in n.win("^doc$").flags, "fullscreen")
+    n.settle()
+    assert "fullscreen" not in n.win("doc child").flags and on_top(n), n.state()
+    n.keys("super", "f")
+    n.until(lambda: "fullscreen" not in n.win("^doc$").flags, "no fullscreen")
+    # they go to another workspace and out of sight together
+    n.msg("do", "send 3")
+    n.until(lambda: {w.ws for w in n.state()} == {3}, "both to move")
+    n.keys("super", "3")
+    n.settle()
+    assert on_top(n)
+    n.msg("do", "minimize")
+    n.until(lambda: all("minimized" in w.flags for w in n.state()), "both to be gone")
+    n.msg("do", "restore")
+    n.until(lambda: not any("minimized" in w.flags for w in n.state()), "both to be back")
+    n.settle()
+    assert on_top(n)
+
+
+def test_dialog_stays_on_top(n):
+    dialog_stays_on_top(n)
+
+
+def test_dialog_stays_on_top_x11(n):
+    n.use_x11()
+    dialog_stays_on_top(n)
+
+
+def test_modal_dialog_keeps_the_keyboard(n):
+    n.app("doc", "--dialog")
+    n.wait_win("doc child")
+    n.settle()
+    doc = n.win("^doc$")
+    n.go(doc.content[0] + 30, doc.content[1] + 30)
+    n.go(doc.content[0] + 60, doc.content[1] + 60)
+    assert n.win("doc child").id == (n.state() and n.focus), "the keyboard went to the window that waits"
+    n.keys("p")
+    n.hears("doc", "child down p")
+    # one that isn't in the way lets go of it
+    n.apps["doc"].kill()
+    n.until(lambda: not n.state(), "both to go")
+    n.app("pal", "--dialog", "--loose")
+    n.wait_win("pal child")
+    n.settle()
+    n.click(*n.win("pal child").middle)
+    n.go(doc.content[0] + 30, doc.content[1] + 30)
+    n.go(doc.content[0] + 60, doc.content[1] + 60)
+    n.keys("q")
+    n.hears("pal", "down q")
+
+
+def test_dialog_says_it_late(n):
+    n.app("doc", "--dialog", "--late")
+    n.wait_win("doc child")
+    n.wait_win("doc child", lambda w: "floating" in w.flags)
+    n.settle()
+    assert on_top(n)
+
+
+def test_warnings_stay_on_top(n):
+    """a warning that belongs to no window, and a game that opens after it"""
+    n.app("game", "--fullscreen")
+    n.settle()
+    n.spawn(["zenity", "--warning", "--text=The disk is almost full"], GDK_BACKEND="wayland")
+    warning = n.wait_win("Warning", lambda w: "floating" in w.flags)
+    n.settle()
+    assert "visible" in n.win("Warning").flags and "fullscreen" in n.win("game").flags
+    n.keys("super", "f")
+    n.settle()
+    assert "fullscreen" not in n.win("Warning").flags, "a warning isn't for the whole screen"
+    n.click(30, 30)
+    n.keys("super", "f")
+    n.until(lambda: "fullscreen" not in n.win("game").flags, "no fullscreen")
+    n.app("loose")
+    n.msg("do", "float")
+    n.settle()
+    n.click(*n.win("loose").content[:2])
+    n.settle()
+    x, y, w, h = n.win("Warning").content
+    assert min(n.pixel(x + w - 40, y + 12)) > 200, "it isn't on top any more"
+
+
 def test_hide_and_come_back(n):
     n.app("a")
     n.app("b", "--blink", "1")

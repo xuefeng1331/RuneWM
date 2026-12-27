@@ -158,8 +158,7 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
         let c = if info.focused { look.theme.accent } else { look.theme.dim };
         pieces[1].show(all, || {
             let mut canvas = Canvas::new(w, bottom);
-            canvas.rect(px(0, 0, w, bottom), look.theme.background);
-            canvas.text(fonts, 0, 0, &row(style.1, w), c, false);
+            row(&mut canvas, fonts, style.1, c, look.theme.background);
             canvas
         });
         for piece in &mut pieces[2..] {
@@ -301,20 +300,22 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, hue: &dyn Fn(i32, i
     c.text(fonts, x + CW, y, &title, mix(t.dim, ink(t.accent), lit), info.focused);
 }
 
-/// `╔═╗` pulled out to `w` pixels.
-fn row(ends: &str, w: i32) -> String {
-    let mut chars = ends.chars();
-    let (first, middle, last) = (chars.next().unwrap(), chars.next().unwrap(), chars.next().unwrap());
-    let between = (w / CW - 2).max(0) as usize;
-    std::iter::once(first).chain(std::iter::repeat_n(middle, between)).chain([last]).collect()
+/// `╔═╗` pulled out as wide as the canvas. The last one stands at the very end, wherever that is.
+fn row(c: &mut Canvas, fonts: &mut Fonts, ends: &str, front: Rgb, back: Rgb) {
+    let [first, middle, last] = ends.chars().collect::<Vec<_>>()[..] else { return };
+    let w = c.w;
+    c.rect(px(0, 0, w, CH), back);
+    let line: String = std::iter::once(first).chain(std::iter::repeat_n(middle, (w / CW) as usize)).collect();
+    c.text(fonts, 0, 0, &line, front, false);
+    c.rect(px(w - CW, 0, CW, CH), back);
+    c.text(fonts, w - CW, 0, &last.to_string(), front, false);
 }
 
 fn retro_top(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
     let t = &look.theme;
     let w = c.w;
     let line = if info.focused { t.accent } else { t.dim };
-    c.rect(px(0, 0, w, CH), t.background);
-    c.text(fonts, 0, 0, &row(if info.focused { "╔═╗" } else { "┌─┐" }, w), line, false);
+    row(c, fonts, if info.focused { "╔═╗" } else { "┌─┐" }, line, t.background);
     let mut word = |c: &mut Canvas, x: i32, text: &str, front: Rgb, back: Rgb, bold: bool| {
         c.rect(px(x, 0, text_cols(text) * CW, CH), back);
         c.text(fonts, x, 0, text, front, bold)

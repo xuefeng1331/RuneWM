@@ -178,7 +178,13 @@ impl Rune {
             (_, None) => {}
             (Action::Close, Some(id)) => self.close(id),
             (Action::Kill, Some(id)) => self.kill(id),
-            (Action::Fullscreen, Some(id)) => self.set_fullscreen(id, !self.wm.get(id).unwrap().fullscreen),
+            (Action::Fullscreen, Some(id)) => {
+                // a dialog doesn't fill the screen, the window behind it does
+                let id = if self.wm.get(id).unwrap().above { self.wm.root(id) } else { id };
+                if let Some(win) = self.wm.get(id).filter(|w| !w.above || w.fullscreen) {
+                    self.set_fullscreen(id, !win.fullscreen);
+                }
+            }
             (Action::Maximize, Some(id)) => self.set_maximized(id, !self.wm.get(id).unwrap().maximized),
             (Action::Float, Some(id)) => self.toggle_float(id),
             (Action::Centre, Some(id)) => self.centre(id),

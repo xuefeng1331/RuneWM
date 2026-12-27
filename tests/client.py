@@ -14,6 +14,8 @@ a.add_argument("title")
 a.add_argument("--fixed", help="WxH that can't be changed")
 a.add_argument("--size", default="300x200")
 a.add_argument("--dialog", action="store_true", help="opens a child window")
+a.add_argument("--loose", action="store_true", help="the child window doesn't keep the first one waiting")
+a.add_argument("--late", action="store_true", help="the child only says whose it is once it is open")
 a.add_argument("--fullscreen", action="store_true")
 a.add_argument("--maximized", action="store_true")
 a.add_argument("--menu", help="x,y in the window where a right-click style menu opens on any click")
@@ -42,7 +44,7 @@ def key_name(value):
 
 def on_activate(app):
     css = Gtk.CssProvider()
-    css.load_from_string(f"window {{ background: {args.color}; }}")
+    css.load_from_string(f"window {{ background: {args.color}; }} window.child {{ background: #c04040; }}")
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 900)
     win = Gtk.ApplicationWindow(application=app, title=args.title)
     if args.fixed:
@@ -117,8 +119,14 @@ def on_activate(app):
     win.present()
 
     if args.dialog:
-        child = Gtk.Window(title=args.title + " child", transient_for=win, modal=True)
+        child = Gtk.Window(title=args.title + " child", transient_for=None if args.late else win, modal=not args.loose)
+        child.add_css_class("child")
         child.set_default_size(200, 100)
+        typed = Gtk.EventControllerKey()
+        typed.connect("key-pressed", lambda _, v, *r: say("child down", key_name(v)))
+        child.add_controller(typed)
+        if args.late:
+            GLib.timeout_add(900, lambda: child.set_transient_for(win))
         GLib.timeout_add(300, lambda: child.present())
     if args.blink:
         GLib.timeout_add(int(args.blink * 1000), lambda: win.set_visible(False))

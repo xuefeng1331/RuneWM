@@ -9,7 +9,7 @@ use smithay::{
     delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
     delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_shm,
     delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_idle_inhibit, delegate_idle_notify, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
+    delegate_idle_inhibit, delegate_idle_notify, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         LayerSurface, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy, Window,
         WindowSurface, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
@@ -66,6 +66,7 @@ use smithay::{
             xdg::{
                 PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
                 decoration::XdgDecorationHandler,
+                dialog::XdgDialogHandler,
             },
         },
         shm::{ShmHandler, ShmState},
@@ -493,6 +494,12 @@ impl XdgShellHandler for Rune {
         }
     }
 
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        if let Some(id) = self.wm.id_of(surface.wl_surface()) {
+            self.float_late(id);
+        }
+    }
+
     fn new_popup(&mut self, surface: PopupSurface, _: PositionerState) {
         self.place_popup(&surface);
         if let Err(err) = self.popups.track_popup(PopupKind::from(surface)) {
@@ -575,6 +582,13 @@ impl XdgShellHandler for Rune {
     }
 }
 delegate_xdg_shell!(Rune);
+
+impl XdgDialogHandler for Rune {
+    fn modal_changed(&mut self, surface: ToplevelSurface, _: bool) {
+        self.parent_changed(surface);
+    }
+}
+delegate_xdg_dialog!(Rune);
 
 impl Rune {
     /// Does what the client asked and always answers with a configure, as the protocol demands.
