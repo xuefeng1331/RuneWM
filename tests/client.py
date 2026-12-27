@@ -1,0 +1,119 @@
+"""A small GTK app that prints every event it gets. Odd behaviour is switched on with flags."""
+
+import argparse
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+a = argparse.ArgumentParser()
+a.add_argument("title")
+a.add_argument("--fixed", help="WxH that can't be changed")
+a.add_argument("--size", default="300x200")
+a.add_argument("--dialog", action="store_true", help="opens a child window")
+a.add_argument("--fullscreen", action="store_true")
+a.add_argument("--maximized", action="store_true")
+a.add_argument("--menu", help="x,y in the window where a right-click style menu opens on any click")
+a.add_argument("--blink", type=float, help="hides after this many seconds and comes back as long after")
+a.add_argument("--grow", help="WxH taken after a second")
+a.add_argument("--entry", action="store_true", help="a text box")
+a.add_argument("--rename", help="title to take once open")
+a.add_argument("--color", default="#406080")
+args = a.parse_args()
+
+
+def say(*words):
+    print(args.title, *words, flush=True)
+
+
+def size(text):
+    return tuple(map(int, text.split("x")))
+
+
+def key_name(value):
+    return Gdk.keyval_name(value)
+
+
+def on_activate(app):
+    css = Gtk.CssProvider()
+    css.load_from_string(f"window {{ background: {args.color}; }}")
+    Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css, 900)
+    win = Gtk.ApplicationWindow(application=app, title=args.title)
+    if args.fixed:
+        win.set_resizable(False)
+        box = Gtk.Box()
+        box.set_size_request(*size(args.fixed))
+        win.set_child(box)
+    else:
+        win.set_default_size(*size(args.size))
+        box = Gtk.Entry(valign=Gtk.Align.START) if args.entry else Gtk.DrawingArea(hexpand=True, vexpand=True)
+        win.set_child(box)
+        if args.entry:
+            box.connect("changed", lambda e: say("text", e.get_text()))
+        else:
+            box.connect("resize", lambda _, w, h: say("size", w, h))
+    win.connect("notify::is-active", lambda w, _: say("active", int(w.is_active())))
+    win.connect("notify::fullscreened", lambda w, _: say("fullscreen", int(w.is_fullscreen())))
+    win.connect("notify::maximized", lambda w, _: say("maximized", int(w.is_maximized())))
+    win.connect("close-request", lambda _: say("closing"))
+
+    keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+    keys.connect("key-pressed", lambda _, v, *r: say("down", key_name(v)))
+    keys.connect("key-released", lambda _, v, *r: say("up", key_name(v)))
+    win.add_controller(keys)
+    click = Gtk.GestureClick(button=0)
+    click.connect("released", lambda g, n, x, y: say("released", g.get_current_button(), round(x), round(y)))
+    motion = Gtk.EventControllerMotion()
+    motion.connect("enter", lambda _, x, y: say("enter", round(x), round(y)))
+    motion.connect("leave", lambda _: say("leave"))
+    motion.connect("motion", lambda _, x, y: say("motion", round(x), round(y)))
+    wheel = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+    wheel.connect("scroll", lambda _, dx, dy: say("scroll", dy))
+    for c in (click, motion, wheel):
+        win.add_controller(c)
+
+    def pressed(g, n, x, y):
+        say("pressed", g.get_current_button(), round(x), round(y))
+        if args.menu:
+            menu = Gio.Menu()
+            for i in range(8):
+                menu.append(f"entry {i}", f"app.entry{i}")
+            pop = Gtk.PopoverMenu(menu_model=menu, has_arrow=False)
+            pop.set_parent(win)
+            rect = Gdk.Rectangle()
+            rect.x, rect.y = map(int, args.menu.split(","))
+            pop.set_pointing_to(rect)
+            pop.connect("map", lambda _: say("menu open"))
+            pop.connect("closed", lambda _: say("menu closed"))
+            pop.popup()
+
+    click.connect("pressed", pressed)
+    if args.menu:
+        for i in range(8):
+            act = Gio.SimpleAction(name=f"entry{i}")
+            act.connect("activate", lambda _, __, i=i: say("chose", i))
+            app.add_action(act)
+    if args.fullscreen:
+        win.fullscreen()
+    if args.maximized:
+        win.maximize()
+    win.present()
+
+    if args.dialog:
+        child = Gtk.Window(title=args.title + " child", transient_for=win, modal=True)
+        child.set_default_size(200, 100)
+        GLib.timeout_add(300, lambda: child.present())
+    if args.blink:
+        GLib.timeout_add(int(args.blink * 1000), lambda: win.set_visible(False))
+        GLib.timeout_add(int(args.blink * 2000), lambda: win.set_visible(True))
+    if args.rename is not None:
+        GLib.timeout_add(200, lambda: win.set_title(args.rename))
+    if args.grow:
+        GLib.timeout_add(1000, lambda: win.set_default_size(*size(args.grow)))
+
+
+app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+app.connect("activate", on_activate)
+app.run([])

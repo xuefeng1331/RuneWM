@@ -1,0 +1,684 @@
+//! Keyboard and mouse: shortcuts, dragging windows, and handing the rest to apps.
+
+use smithay::{
+    backend::input::{
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
+        GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent, KeyState,
+        KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    },
+    desktop::{WindowSurfaceType, layer_map_for_output},
+    input::{
+        keyboard::{FilterResult, Keysym, ModifiersState, keysyms},
+        pointer::{
+            AxisFrame, ButtonEvent, CursorIcon, CursorImageStatus, GestureHoldBeginEvent, GestureHoldEndEvent,
+            GesturePinchBeginEvent, GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+            GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent, RelativeMotionEvent,
+        },
+    },
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point, SERIAL_COUNTER},
+    wayland::{
+        pointer_constraints::{PointerConstraint, with_pointer_constraint},
+        shell::wlr_layer::Layer,
+    },
+};
+
+use crate::{
+    layout::{Dir, MIN_H, MIN_W, Rect},
+    shell::WORKSPACES,
+    state::Glyph,
+    ui::{Part, cell_at, frame_part},
+};
+
+const LEFT: u32 = 0x110;
+const RIGHT: u32 = 0x111;
+const MIDDLE: u32 = 0x112;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Edges {
+    pub left: bool,
+    pub right: bool,
+    pub top: bool,
+    pub bottom: bool,
+}
+
+/// A window being moved or resized with the mouse. `cell` is where the pointer grabbed it.
+#[derive(Debug)]
+pub enum Drag {
+    Move { id: u64, cell: (i32, i32), from: Rect, tiled: bool, moved: bool },
+    Resize { id: u64, cell: (i32, i32), from: Rect, edges: Edges },
+}
+
+impl Drag {
+    pub fn id(&self) -> u64 {
+        match self {
+            Self::Move { id, .. } | Self::Resize { id, .. } => *id,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// The key was taken but there is nothing to do.
+    None,
+    Terminal,
+    Files,
+    Browser,
+    Close,
+    Kill,
+    Fullscreen,
+    Maximize,
+    Float,
+    Flip,
+    Centre,
+    Minimize,
+    RestoreAll,
+    Focus(Dir),
+    Push(Dir),
+    Go(usize),
+    Step(i32),
+    Back,
+    Send { ws: usize, follow: bool },
+    Vt(i32),
+    Quit,
+}
+
+fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
+    use Action as A;
+    if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&sym.raw()) {
+        return Some(A::Vt((sym.raw() - keysyms::KEY_XF86Switch_VT_1 + 1) as i32));
+    }
+    if mods.ctrl && mods.alt && sym == Keysym::BackSpace {
+        return Some(A::Quit);
+    }
+    if !mods.logo || mods.ctrl {
+        return None;
+    }
+    let dir = match sym {
+        Keysym::Left => Some(Dir::Left),
+        Keysym::Right => Some(Dir::Right),
+        Keysym::Up => Some(Dir::Up),
+        Keysym::Down => Some(Dir::Down),
+        _ => None,
+    };
+    let digit = sym.key_char().and_then(|c| c.to_digit(10)).map(|d| (d as usize + 9) % 10);
+    Some(match (mods.shift, mods.alt, sym) {
+        (false, false, _) if dir.is_some() => A::Focus(dir?),
+        (true, false, _) if dir.is_some() => A::Push(dir?),
+        (false, false, _) if digit.is_some() => A::Go(digit?),
+        (true, false, _) if digit.is_some() => A::Send { ws: digit?, follow: true },
+        (false, true, _) if digit.is_some() => A::Send { ws: digit?, follow: false },
+        (false, false, Keysym::h) => A::Focus(Dir::Left),
+        (false, false, Keysym::k) => A::Focus(Dir::Up),
+        (false, false, Keysym::n) => A::Focus(Dir::Down),
+        (false, false, Keysym::Return) => A::Terminal,
+        (false, false, Keysym::e) => A::Files,
+        (false, false, Keysym::w) => A::Browser,
+        (false, false, Keysym::q) => A::Close,
+        (true, false, Keysym::q) => A::Kill,
+        (false, false, Keysym::f) => A::Fullscreen,
+        (true, false, Keysym::f) => A::Maximize,
+        (false, true, Keysym::space) => A::Float,
+        (false, false, Keysym::j) => A::Flip,
+        (false, false, Keysym::c) => A::Centre,
+        (false, false, Keysym::m) => A::Minimize,
+        (true, false, Keysym::m) => A::RestoreAll,
+        (false, false, Keysym::Tab) => A::Back,
+        (true, false, Keysym::Page_Up) => A::Step(-1),
+        (true, false, Keysym::Page_Down) => A::Step(1),
+        _ => return None,
+    })
+}
+
+/// What is under the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Hit {
+    App(WlSurface, Point<f64, Logical>),
+    /// A window's frame, or the gap an app leaves inside it (no part).
+    Frame(u64, Option<Part>),
+    Bar(i32),
+    Nothing,
+}
+
+impl Glyph {
+    pub fn run(&mut self, action: Action) {
+        let id = self.wm.focused();
+        match (action, id) {
+            (Action::None, _) => {}
+            (Action::Terminal, _) => self.spawn(&self.config.terminal),
+            (Action::Files, _) => self.spawn(&self.config.files),
+            (Action::Browser, _) => self.spawn(&self.config.browser),
+            (Action::Focus(dir), _) => self.focus_towards(dir),
+            (Action::Push(dir), _) => self.push_towards(dir),
+            (Action::Flip, _) => self.flip_split(),
+            (Action::Go(ws), _) => self.go_to(ws),
+            (Action::Back, _) => self.go_back(),
+            (Action::RestoreAll, _) => self.restore_all(),
+            (Action::Vt(vt), _) => self.backend.change_vt(vt),
+            (Action::Quit, _) => self.running = false,
+            (_, None) => {}
+            (Action::Close, Some(id)) => self.close(id),
+            (Action::Kill, Some(id)) => self.kill(id),
+            (Action::Fullscreen, Some(id)) => self.set_fullscreen(id, !self.wm.get(id).unwrap().fullscreen),
+            (Action::Maximize, Some(id)) => self.set_maximized(id, !self.wm.get(id).unwrap().maximized),
+            (Action::Float, Some(id)) => self.toggle_float(id),
+            (Action::Centre, Some(id)) => self.centre(id),
+            (Action::Minimize, Some(id)) => self.minimize(id),
+            (Action::Send { ws, follow }, Some(id)) => self.send_to(id, ws, follow),
+            (Action::Step(by), Some(id)) => {
+                let ws = (self.wm.ws as i32 + by).rem_euclid(WORKSPACES as i32) as usize;
+                self.send_to(id, ws, true);
+            }
+        }
+    }
+
+    pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        let pointer = self.pointer.clone();
+        let serial = SERIAL_COUNTER.next_serial();
+        match event {
+            InputEvent::Keyboard { event } => self.on_key(event.key_code(), event.state(), event.time_msec()),
+            InputEvent::PointerMotion { event } => {
+                self.on_motion(event.delta(), event.delta_unaccel(), event.time())
+            }
+            InputEvent::PointerMotionAbsolute { event } => {
+                let at = event.position_transformed(self.output_size());
+                self.on_motion_to(at, event.time_msec())
+            }
+            InputEvent::PointerButton { event } => self.on_button(event.button_code(), event.state(), event.time_msec()),
+            InputEvent::PointerAxis { event } => {
+                let mut frame = AxisFrame::new(event.time_msec()).source(event.source());
+                let mut notches = 0.0;
+                for axis in [Axis::Horizontal, Axis::Vertical] {
+                    let steps = event.amount_v120(axis);
+                    let amount = event.amount(axis).unwrap_or_else(|| steps.unwrap_or(0.0) * 15.0 / 120.0);
+                    if amount != 0.0 {
+                        frame = frame.relative_direction(axis, event.relative_direction(axis)).value(axis, amount);
+                        if let Some(steps) = steps {
+                            frame = frame.v120(axis, steps as i32);
+                        }
+                    } else if event.source() == AxisSource::Finger {
+                        frame = frame.stop(axis);
+                    }
+                    if axis == Axis::Vertical {
+                        notches = steps.unwrap_or(0.0) / 120.0;
+                    }
+                }
+                self.on_axis(frame, notches);
+            }
+            InputEvent::GestureSwipeBegin { event } => {
+                let (time, fingers) = (event.time_msec(), event.fingers());
+                pointer.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time, fingers })
+            }
+            InputEvent::GestureSwipeUpdate { event } => {
+                let (time, delta) = (event.time_msec(), event.delta());
+                pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time, delta })
+            }
+            InputEvent::GestureSwipeEnd { event } => {
+                let (time, cancelled) = (event.time_msec(), event.cancelled());
+                pointer.gesture_swipe_end(self, &GestureSwipeEndEvent { serial, time, cancelled })
+            }
+            InputEvent::GesturePinchBegin { event } => {
+                let (time, fingers) = (event.time_msec(), event.fingers());
+                pointer.gesture_pinch_begin(self, &GesturePinchBeginEvent { serial, time, fingers })
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                let (time, delta, scale, rotation) = (event.time_msec(), event.delta(), event.scale(), event.rotation());
+                pointer.gesture_pinch_update(self, &GesturePinchUpdateEvent { time, delta, scale, rotation })
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                let (time, cancelled) = (event.time_msec(), event.cancelled());
+                pointer.gesture_pinch_end(self, &GesturePinchEndEvent { serial, time, cancelled })
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                let (time, fingers) = (event.time_msec(), event.fingers());
+                pointer.gesture_hold_begin(self, &GestureHoldBeginEvent { serial, time, fingers })
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                let (time, cancelled) = (event.time_msec(), event.cancelled());
+                pointer.gesture_hold_end(self, &GestureHoldEndEvent { serial, time, cancelled })
+            }
+            // shortcut: no touchscreen or drawing tablet; add when there is one to test with
+            _ => {}
+        }
+    }
+
+    /// Super, or Alt when running in a window: the desktop around it keeps Super.
+    fn mods(&self, mut mods: ModifiersState) -> ModifiersState {
+        if self.backend.is_window() {
+            (mods.logo, mods.alt) = (mods.alt, false);
+        }
+        mods
+    }
+
+    /// Lets go of every key, for when the releases will never come.
+    pub fn release_keys(&mut self) {
+        let time = self.time().as_millis() as u32;
+        for code in self.keyboard.pressed_keys() {
+            self.on_key(code, KeyState::Released, time);
+        }
+    }
+
+    pub fn on_key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        let keyboard = self.keyboard.clone();
+        let serial = SERIAL_COUNTER.next_serial();
+        let action = keyboard.input(self, code, state, serial, time, |this, mods, key| {
+            if state == KeyState::Released {
+                return if this.held_keys.remove(&code) {
+                    FilterResult::Intercept(Action::None)
+                } else {
+                    FilterResult::Forward
+                };
+            }
+            // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
+            let vt = shortcut(ModifiersState::default(), key.modified_sym());
+            let action = vt.or_else(|| shortcut(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
+            match action {
+                Some(action) => {
+                    this.held_keys.insert(code);
+                    FilterResult::Intercept(action)
+                }
+                None => FilterResult::Forward,
+            }
+        });
+        if let Some(action) = action {
+            self.run(action);
+        }
+    }
+
+    pub fn clamp_to_output(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
+        let size = self.output_size();
+        (at.x.clamp(0.0, size.w as f64 - 1.0), at.y.clamp(0.0, size.h as f64 - 1.0)).into()
+    }
+
+    pub fn hit(&self, at: Point<f64, Logical>) -> Hit {
+        let Some(output) = &self.output else { return Hit::Nothing };
+        let screen = self.output_size();
+        let on_layer = |layer: Layer| {
+            let map = layer_map_for_output(output);
+            map.layers_on(layer).rev().find_map(|l| {
+                let origin = map.layer_geometry(l)?.loc;
+                let (surface, offset) = l.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)?;
+                Some(Hit::App(surface, (origin + offset).to_f64()))
+            })
+        };
+        if let Some(hit) = on_layer(Layer::Overlay) {
+            return hit;
+        }
+        let windows = self.wm.visible();
+        let in_window = |win: &crate::shell::Win, kinds| {
+            let origin = win.origin(screen);
+            let (surface, offset) = win.window.surface_under(at - origin.to_f64(), kinds)?;
+            Some(Hit::App(surface, (origin + offset).to_f64()))
+        };
+        let popups = WindowSurfaceType::POPUP | WindowSurfaceType::SUBSURFACE;
+        if let Some(hit) = windows.iter().find_map(|w| in_window(w, popups)) {
+            return hit;
+        }
+        let (x, y) = cell_at(at);
+        if !self.wm.has_fullscreen() {
+            if let Some(hit) = on_layer(Layer::Top) {
+                return hit;
+            }
+            if y == 0 {
+                return Hit::Bar(x);
+            }
+        }
+        for win in windows {
+            if win.fullscreen {
+                let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
+                return in_window(win, main).unwrap_or(Hit::Frame(win.id, None));
+            }
+            if win.rect.contains(x, y) {
+                let part = frame_part(win.rect, x, y);
+                let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
+                return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
+            }
+        }
+        on_layer(Layer::Bottom).or_else(|| on_layer(Layer::Background)).unwrap_or(Hit::Nothing)
+    }
+
+    /// The frame part under the pointer, to light it up.
+    pub fn hot_part(&self) -> Option<(u64, Part)> {
+        match self.hover {
+            Hit::Frame(id, Some(part)) if self.drag.is_none() => Some((id, part)),
+            _ => None,
+        }
+    }
+
+    fn window_at(&self, hit: &Hit) -> Option<u64> {
+        match hit {
+            Hit::Frame(id, _) => Some(*id),
+            Hit::App(surface, _) => self.wm.id_of(&crate::handlers::root_of(surface)),
+            _ => None,
+        }
+    }
+
+    pub fn on_motion(&mut self, delta: Point<f64, Logical>, delta_unaccel: Point<f64, Logical>, utime: u64) {
+        let pointer = self.pointer.clone();
+        let at = pointer.current_location();
+        let under = if self.drag.is_some() { None } else { self.app_under(at) };
+        // a game may hold the mouse still, or keep it inside its window
+        let (mut locked, mut confined) = (false, None);
+        if let Some((surface, origin)) = &under {
+            with_pointer_constraint(surface, &pointer, |constraint| {
+                let Some(constraint) = constraint.filter(|c| c.is_active()) else { return };
+                if constraint.region().is_some_and(|r| !r.contains((at - *origin).to_i32_round())) {
+                    return;
+                }
+                match &*constraint {
+                    PointerConstraint::Locked(_) => locked = true,
+                    PointerConstraint::Confined(c) => confined = Some(c.region().cloned()),
+                }
+            });
+        }
+        pointer.relative_motion(self, under.clone(), &RelativeMotionEvent { delta, delta_unaccel, utime });
+        if locked {
+            pointer.frame(self);
+            return;
+        }
+        let to = self.clamp_to_output(at + delta);
+        if let (Some(region), Some((surface, origin))) = (confined, &under) {
+            let stays = self.app_under(to).is_some_and(|(s, _)| s == *surface)
+                && region.is_none_or(|r| r.contains((to - *origin).to_i32_round()));
+            if !stays {
+                pointer.frame(self);
+                return;
+            }
+        }
+        self.on_motion_to(to, (utime / 1000) as u32);
+    }
+
+    fn app_under(&self, at: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        match self.hit(at) {
+            Hit::App(surface, origin) => Some((surface, origin)),
+            _ => None,
+        }
+    }
+
+    pub fn on_motion_to(&mut self, at: Point<f64, Logical>, time: u32) {
+        let at = self.clamp_to_output(at);
+        let pointer = self.pointer.clone();
+        let serial = SERIAL_COUNTER.next_serial();
+        self.drag_to(cell_at(at));
+        let hit = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
+        let focus = match &hit {
+            Hit::App(surface, origin) => Some((surface.clone(), *origin)),
+            _ => None,
+        };
+        // the keyboard follows the mouse, but only when it crosses into another window
+        let window = self.window_at(&hit);
+        if let Some(id) = window
+            && self.drag.is_none()
+            && !pointer.is_grabbed()
+            && window != self.window_at(&self.hover)
+        {
+            self.focus(id);
+        }
+        if focus.is_none() && !pointer.is_grabbed() {
+            self.cursor_status = CursorImageStatus::Named(self.frame_cursor(&hit));
+        }
+        self.hover = hit;
+        pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
+        pointer.frame(self);
+        if let Some((surface, origin)) = focus {
+            with_pointer_constraint(&surface, &pointer, |constraint| {
+                if let Some(constraint) = constraint.filter(|c| !c.is_active())
+                    && constraint.region().is_none_or(|r| r.contains((at - origin).to_i32_round()))
+                {
+                    constraint.activate();
+                }
+            });
+        }
+        self.queue_redraw();
+    }
+
+    /// Something moved under a pointer that stood still.
+    pub fn pointer_moved(&mut self) {
+        // the window that slid under it must not take the keyboard
+        let at = self.pointer.current_location();
+        self.hover = self.hit(at);
+        self.on_motion_to(at, self.time().as_millis() as u32);
+    }
+
+    fn frame_cursor(&self, hit: &Hit) -> CursorIcon {
+        let edges = match (&self.drag, hit) {
+            (Some(Drag::Move { .. }), _) => return CursorIcon::Grabbing,
+            (Some(Drag::Resize { edges, .. }), _) => *edges,
+            (None, Hit::Frame(_, Some(Part::Edge { left, right, bottom }))) => {
+                Edges { left: *left, right: *right, top: false, bottom: *bottom }
+            }
+            (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize))) => return CursorIcon::Pointer,
+            (None, Hit::Bar(x)) if *x < WORKSPACES as i32 * 3 => return CursorIcon::Pointer,
+            _ => return CursorIcon::Default,
+        };
+        match (edges.left || edges.right, edges.top || edges.bottom) {
+            (true, true) if edges.left == edges.top => CursorIcon::NwseResize,
+            (true, true) => CursorIcon::NeswResize,
+            (true, false) => CursorIcon::EwResize,
+            (false, true) => CursorIcon::NsResize,
+            (false, false) => CursorIcon::Default,
+        }
+    }
+
+    pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        let pointer = self.pointer.clone();
+        let serial = SERIAL_COUNTER.next_serial();
+        if state == ButtonState::Released {
+            if self.drag.is_some() && button != MIDDLE {
+                self.end_drag();
+            }
+            if self.held_buttons.remove(&button) {
+                return;
+            }
+        } else if self.drag.is_some() {
+            // a second button during a drag means nothing
+            self.held_buttons.insert(button);
+            return;
+        } else if !pointer.is_grabbed() {
+            let hit = self.hit(pointer.current_location());
+            if let Some(id) = self.window_at(&hit) {
+                self.focus(id);
+            } else if let Hit::App(surface, _) = &hit
+                && let Some(layer) = self.layer_of(&crate::handlers::root_of(surface))
+                && layer.can_receive_keyboard_focus()
+            {
+                self.set_focus(Some(crate::handlers::KeyFocus::Layer(layer)));
+            }
+            if self.press(button, &hit) {
+                self.held_buttons.insert(button);
+                return;
+            }
+        }
+        pointer.button(self, &ButtonEvent { button, state, serial, time });
+        pointer.frame(self);
+    }
+
+    /// Presses that are for the WM. Returns false when the app should get it.
+    fn press(&mut self, button: u32, hit: &Hit) -> bool {
+        let logo = self.mods(self.keyboard.modifier_state()).logo;
+        let window = self.window_at(hit);
+        match (hit, window) {
+            (_, Some(id)) if logo && button == LEFT => self.start_move(id),
+            (_, Some(id)) if logo && button == RIGHT => {
+                let r = self.wm.get(id).unwrap().rect;
+                let (x, y) = cell_at(self.pointer.current_location());
+                // the nearest corner
+                let (left, top) = (x < r.x + r.w / 2, y < r.y + r.h / 2);
+                self.start_resize(id, Edges { left, right: !left, top, bottom: !top });
+            }
+            (Hit::App(..), _) => return false,
+            (Hit::Bar(x), _) if button == LEFT && *x < WORKSPACES as i32 * 3 => self.go_to((*x / 3) as usize),
+            (Hit::Frame(id, Some(part)), _) if button == LEFT => match part {
+                Part::Close => self.close(*id),
+                Part::Minimize => self.minimize(*id),
+                Part::Maximize => self.set_maximized(*id, !self.wm.get(*id).unwrap().maximized),
+                Part::Title => self.start_move(*id),
+                Part::Edge { left, right, bottom } => {
+                    self.start_resize(*id, Edges { left: *left, right: *right, top: false, bottom: *bottom })
+                }
+            },
+            (Hit::Frame(id, Some(Part::Title)), _) if button == MIDDLE => self.close(*id),
+            _ => {}
+        }
+        true
+    }
+
+    pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
+        let pointer = self.pointer.clone();
+        let hit = self.hit(pointer.current_location());
+        if notches != 0.0 && (matches!(hit, Hit::Bar(_)) || self.mods(self.keyboard.modifier_state()).logo) {
+            let ws = (self.wm.ws as i32 + notches.signum() as i32).clamp(0, WORKSPACES as i32 - 1);
+            self.go_to(ws as usize);
+            return;
+        }
+        pointer.axis(self, frame);
+        pointer.frame(self);
+    }
+
+    // ---- dragging
+
+    /// The app under the pointer loses it for the length of the drag.
+    fn begin(&mut self, drag: Drag) {
+        let pointer = self.pointer.clone();
+        let (serial, time) = (SERIAL_COUNTER.next_serial(), self.time().as_millis() as u32);
+        pointer.unset_grab(self, serial, time);
+        self.drag = Some(drag);
+        self.cursor_status = CursorImageStatus::Named(self.frame_cursor(&Hit::Nothing));
+        pointer.motion(self, None, &MotionEvent { location: pointer.current_location(), serial, time });
+        pointer.frame(self);
+        self.queue_redraw();
+    }
+
+    pub fn start_move(&mut self, id: u64) {
+        let Some(win) = self.wm.get(id).filter(|w| !w.fullscreen) else { return };
+        let (from, tiled) = (win.rect, !win.floating);
+        let cell = cell_at(self.pointer.current_location());
+        self.focus(id);
+        self.begin(Drag::Move { id, cell, from, tiled, moved: false });
+    }
+
+    pub fn start_resize(&mut self, id: u64, edges: Edges) {
+        let Some(win) = self.wm.get(id).filter(|w| !w.fullscreen && !w.maximized) else { return };
+        let from = win.rect;
+        let cell = cell_at(self.pointer.current_location());
+        self.focus(id);
+        self.begin(Drag::Resize { id, cell, from, edges });
+    }
+
+    fn drag_to(&mut self, (x, y): (i32, i32)) {
+        let area = self.usable();
+        let ws = self.wm.ws;
+        match &mut self.drag {
+            None => {}
+            Some(Drag::Move { id, cell, from, tiled, moved }) => {
+                let (dx, dy) = (x - cell.0, y - cell.1);
+                if dx == 0 && dy == 0 && !*moved {
+                    return;
+                }
+                let (id, tiled) = (*id, *tiled);
+                let first = !std::mem::replace(moved, true);
+                let Some(win) = self.wm.get_mut(id) else { return };
+                if first && (tiled || win.maximized) {
+                    // it lifts off smaller, still under the pointer
+                    win.maximized = false;
+                    win.floating = true;
+                    let (w, h) = win.float_rect.map_or((from.w * 3 / 5, from.h * 3 / 5), |r| (r.w, r.h));
+                    let (w, h) = (w.clamp(MIN_W, area.w), h.clamp(MIN_H, area.h));
+                    let grip = ((cell.0 - from.x) * w / from.w.max(1)).clamp(0, w - 1);
+                    *from = Rect::new(cell.0 - grip, cell.1, w, h);
+                    self.wm.trees[ws].remove(id);
+                }
+                let r = Rect::new(from.x + dx, from.y + dy, from.w, from.h);
+                // the title bar always stays reachable
+                let r = Rect { x: r.x.clamp(area.x + 4 - r.w, area.x + area.w - 4), y: r.y.clamp(area.y, area.y + area.h - 1), ..r };
+                let win = self.wm.get_mut(id).unwrap();
+                if win.float_rect != Some(r) || first {
+                    win.float_rect = Some(r);
+                    self.arrange();
+                }
+            }
+            Some(Drag::Resize { id, cell, from, edges }) => {
+                let (id, edges, from) = (*id, *edges, *from);
+                let (dx, dy) = (x - cell.0, y - cell.1);
+                let Some(win) = self.wm.get_mut(id) else { return };
+                if win.floating {
+                    let mut r = from;
+                    if edges.right { r.w = (from.w + dx).clamp(MIN_W, area.x + area.w - from.x) }
+                    if edges.bottom { r.h = (from.h + dy).clamp(MIN_H, area.y + area.h - from.y) }
+                    if edges.left {
+                        let left = (from.x + dx).clamp(area.x.min(from.x), from.x + from.w - MIN_W);
+                        (r.x, r.w) = (left, from.x + from.w - left);
+                    }
+                    if edges.top {
+                        let top = (from.y + dy).clamp(area.y, from.y + from.h - MIN_H);
+                        (r.y, r.h) = (top, from.y + from.h - top);
+                    }
+                    if win.float_rect == Some(r) {
+                        return;
+                    }
+                    win.float_rect = Some(r);
+                } else {
+                    let tree = &mut self.wm.trees[ws];
+                    if edges.right { tree.set_edge(id, Dir::Right, from.x + from.w + dx, area) }
+                    if edges.left { tree.set_edge(id, Dir::Left, from.x + dx, area) }
+                    if edges.bottom { tree.set_edge(id, Dir::Down, from.y + from.h + dy, area) }
+                    if edges.top { tree.set_edge(id, Dir::Up, from.y + dy, area) }
+                }
+                self.arrange();
+            }
+        }
+    }
+
+    fn end_drag(&mut self) {
+        let Some(drag) = self.drag.take() else { return };
+        if let Drag::Move { id, tiled: true, moved: true, .. } = drag {
+            self.drop_tile(id);
+        }
+        self.arrange();
+        self.pointer_moved();
+    }
+
+    /// A tile that was carried off goes back into the layout where it was let go.
+    fn drop_tile(&mut self, id: u64) {
+        let (x, y) = cell_at(self.pointer.current_location());
+        let (area, ws) = (self.usable(), self.wm.ws);
+        // dropped on a workspace number: it goes there
+        if y == 0 && x < WORKSPACES as i32 * 3 && (x / 3) as usize != ws {
+            if let Some(win) = self.wm.get_mut(id) {
+                win.floating = false;
+            }
+            self.send_to(id, (x / 3) as usize, false);
+            return;
+        }
+        let target = self.wm.trees[ws].arrange(area).into_iter().find(|(_, r)| r.contains(x, y));
+        let side = target.map(|(_, r)| {
+            // which side of the middle, counted in halves of the tile
+            let (fx, fy) = ((x - r.x) as f32 / r.w as f32 - 0.5, (y - r.y) as f32 / r.h as f32 - 0.5);
+            if fx.abs() > fy.abs() {
+                if fx < 0.0 { Dir::Left } else { Dir::Right }
+            } else if fy < 0.0 { Dir::Up } else { Dir::Down }
+        });
+        if self.wm.trees[ws].insert(id, target.map(|t| t.0), side, area) && let Some(win) = self.wm.get_mut(id) {
+            win.floating = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts() {
+        let logo = ModifiersState { logo: true, ..Default::default() };
+        let shift = ModifiersState { shift: true, ..logo };
+        assert_eq!(shortcut(logo, Keysym::_1), Some(Action::Go(0)));
+        assert_eq!(shortcut(logo, Keysym::_0), Some(Action::Go(9)));
+        assert_eq!(shortcut(shift, Keysym::_3), Some(Action::Send { ws: 2, follow: true }));
+        assert_eq!(shortcut(shift, Keysym::q), Some(Action::Kill));
+        assert_eq!(shortcut(logo, Keysym::x), None);
+        assert_eq!(shortcut(ModifiersState::default(), Keysym::q), None);
+        // apps' own Ctrl+Super shortcuts are left alone
+        assert_eq!(shortcut(ModifiersState { ctrl: true, ..logo }, Keysym::q), None);
+    }
+}

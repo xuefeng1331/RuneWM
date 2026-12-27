@@ -1,0 +1,168 @@
+//! `glyphwm msg`: ask the running WM something, or drive it from a test.
+
+use std::{
+    error::Error,
+    fmt::Write as _,
+    io::{ErrorKind, Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    time::Duration,
+};
+
+use smithay::{
+    backend::input::{Axis, AxisSource, ButtonState, KeyState},
+    input::pointer::AxisFrame,
+    reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
+};
+use tracing::warn;
+
+use crate::state::Glyph;
+
+fn path(display: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("glyphwm-{display}.sock")))
+}
+
+/// Takes the socket away again when the WM ends.
+pub struct Socket(PathBuf);
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn listen(handle: &LoopHandle<'static, Glyph>, display: &str) -> Result<Socket, Box<dyn Error>> {
+    let path = path(display).ok_or("XDG_RUNTIME_DIR is not set")?;
+    // the Wayland socket's name is ours alone, so anything here is left over from a crash
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path)?;
+    listener.set_nonblocking(true)?;
+    handle.insert_source(Generic::new(listener, Interest::READ, Mode::Level), |_, listener, state| {
+        while let Ok((stream, _)) = listener.accept() {
+            if let Err(err) = serve(&state.handle, stream) {
+                warn!("control socket: {err}");
+            }
+        }
+        Ok(PostAction::Continue)
+    }).map_err(|err| err.error)?;
+    Ok(Socket(path))
+}
+
+/// Reads one line, answers it and hangs up.
+fn serve(handle: &LoopHandle<'static, Glyph>, stream: UnixStream) -> Result<(), Box<dyn Error>> {
+    stream.set_nonblocking(true)?;
+    let mut line = Vec::new();
+    handle.insert_source(Generic::new(stream, Interest::READ, Mode::Level), move |_, stream, state| {
+        // SAFETY: the stream is not dropped here
+        let stream = unsafe { stream.get_mut() };
+        let mut buffer = [0; 4096];
+        match stream.read(&mut buffer) {
+            Ok(n) => {
+                line.extend_from_slice(&buffer[..n]);
+                if n > 0 && !line.contains(&b'\n') && line.len() < 65536 {
+                    return Ok(PostAction::Continue);
+                }
+            }
+            Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                return Ok(PostAction::Continue);
+            }
+            Err(_) => return Ok(PostAction::Remove),
+        }
+        let answer = match state.answer(String::from_utf8_lossy(&line).trim()) {
+            Ok(text) => text,
+            Err(text) => format!("error: {text}\n"),
+        };
+        // a client that doesn't read can't hold us up for long
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+        let _ = stream.write_all(answer.as_bytes());
+        Ok(PostAction::Remove)
+    }).map_err(|err| err.error)?;
+    Ok(())
+}
+
+/// The client side. Fails when the WM says so.
+pub fn send(words: &[String]) -> Result<(), Box<dyn Error>> {
+    let display = std::env::var("WAYLAND_DISPLAY").map_err(|_| "WAYLAND_DISPLAY is not set")?;
+    let path = path(&display).ok_or("XDG_RUNTIME_DIR is not set")?;
+    let mut stream = UnixStream::connect(path).map_err(|_| format!("glyphwm is not running on {display}"))?;
+    writeln!(stream, "{}", words.join(" "))?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    match answer.strip_prefix("error: ") {
+        Some(err) => Err(err.trim().into()),
+        None => {
+            print!("{answer}");
+            Ok(())
+        }
+    }
+}
+
+impl Glyph {
+    fn answer(&mut self, line: &str) -> Result<String, String> {
+        let (command, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        let number = |i: usize| -> Result<f64, String> {
+            let word = rest.split_whitespace().nth(i).ok_or("a number is missing")?;
+            word.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(format!("{word:?} is not a number"))
+        };
+        let time = self.time().as_millis() as u32;
+        match command {
+            "state" => return Ok(self.describe()),
+            "exec" => self.spawn(rest),
+            "quit" => self.running = false,
+            "screenshot" => {
+                let (size, pixels) = self.screenshot(true)?;
+                let mut out = format!("P6 {} {} 255\n", size.w, size.h).into_bytes();
+                out.extend(pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]));
+                std::fs::write(rest, out).map_err(|err| format!("{rest}: {err}"))?;
+            }
+            // test input: evdev codes, and 1 for down, 0 for up
+            "key" => {
+                let state = if number(1)? != 0.0 { KeyState::Pressed } else { KeyState::Released };
+                self.on_key((number(0)? as u32 + 8).into(), state, time);
+            }
+            "motion" => self.on_motion_to((number(0)?, number(1)?).into(), time),
+            "move" => {
+                let delta = (number(0)?, number(1)?).into();
+                self.on_motion(delta, delta, self.time().as_micros() as u64);
+            }
+            "button" => {
+                let state = if number(1)? != 0.0 { ButtonState::Pressed } else { ButtonState::Released };
+                self.on_button(number(0)? as u32, state, time);
+            }
+            "axis" => {
+                let notches = number(0)?;
+                let frame = AxisFrame::new(time)
+                    .source(AxisSource::Wheel)
+                    .value(Axis::Vertical, notches * 15.0)
+                    .v120(Axis::Vertical, (notches * 120.0) as i32);
+                self.on_axis(frame, notches);
+            }
+            _ => return Err(format!("unknown command {command:?}")),
+        }
+        Ok(String::new())
+    }
+
+    fn describe(&self) -> String {
+        let mut out = String::new();
+        let (at, size) = (self.pointer.current_location(), self.output_size());
+        let focus = self.wm.focused().unwrap_or(0);
+        let _ = writeln!(out, "screen {} {}\nworkspace {}\nfocus {focus}", size.w, size.h, self.wm.ws + 1);
+        let _ = writeln!(out, "pointer {:.1} {:.1}", at.x, at.y);
+        let seen: Vec<_> = self.wm.visible().iter().map(|w| w.id).collect();
+        for w in &self.wm.wins {
+            let (r, drawn) = (w.rect, w.window.geometry().size);
+            let title: String = w.title().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+            let flags: Vec<_> = [
+                (w.floating, "floating"), (w.maximized, "maximized"), (w.fullscreen, "fullscreen"),
+                (w.minimized, "minimized"), (seen.contains(&w.id), "visible"),
+            ].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
+            let _ = writeln!(
+                out, "window {} ws={} rect={},{},{},{} drawn={},{} flags={} title={title}",
+                w.id, w.ws + 1, r.x, r.y, r.w, r.h, drawn.w, drawn.h, flags.join(","),
+            );
+        }
+        out
+    }
+}

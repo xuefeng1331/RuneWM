@@ -4,7 +4,10 @@ use std::{collections::HashMap, rc::Rc};
 
 use ab_glyph::{Font, FontRef, GlyphId, point};
 use smithay::{
-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
+    backend::{
+        allocator::Fourcc,
+        renderer::{Color32F, element::memory::MemoryRenderBuffer},
+    },
     utils::{Buffer, Rectangle, Transform},
 };
 use unicode_width::UnicodeWidthChar;
@@ -16,6 +19,11 @@ const EM: f32 = 16.0;
 
 /// 0xRRGGBB
 pub type Rgb = u32;
+
+pub fn color(rgb: Rgb) -> Color32F {
+    let part = |shift: u32| ((rgb >> shift) & 255) as f32 / 255.0;
+    Color32F::new(part(16), part(8), part(0), 1.0)
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Cell {

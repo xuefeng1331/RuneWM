@@ -1,0 +1,215 @@
+"""A glyphwm nobody sees, with its own home, session bus and runtime folder, driven through `glyphwm msg`.
+
+The system tools that could reach the real session are replaced by stubs that do nothing.
+"""
+
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BINARY = Path(os.environ.get("GLYPHWM", ROOT / "target/debug/glyphwm"))
+STUBS = "pkexec sudo systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5".split()
+
+KEYS = {name: code for code, name in enumerate("esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p "
+        "leftbrace rightbrace enter ctrl a s d f g h j k l semicolon apostrophe grave shift backslash z x c v b n m "
+        "comma dot slash rightshift kpasterisk alt space".split(), 1)}
+KEYS |= dict(super=125, up=103, left=105, right=106, down=108, pageup=104, pagedown=109, sysrq=99, delete=111,
+             f1=59, f4=62)
+LEFT, RIGHT, MIDDLE = 272, 273, 274
+
+
+class Window:
+    def __init__(self, line):
+        head, self.title = line.split(" title=", 1)
+        words = head.split()
+        self.id = int(words[1])
+        f = dict(w.split("=", 1) for w in words[2:])
+        self.ws = int(f["ws"])
+        self.x, self.y, self.w, self.h = map(int, f["rect"].split(","))
+        self.drawn = tuple(map(int, f["drawn"].split(",")))
+        self.flags = set(filter(None, f["flags"].split(",")))
+
+    def __repr__(self):
+        return f"<{self.id} ws{self.ws} {self.x},{self.y} {self.w}x{self.h} {self.drawn} {sorted(self.flags)} {self.title!r}>"
+
+    @property
+    def middle(self):
+        return (self.x + self.w / 2) * 10, (self.y + self.h / 2) * 20
+
+
+class Nest:
+    def __init__(self, config="start =\n", env={}):
+        self.dir = Path(tempfile.mkdtemp(prefix="glyphwm-test-"))
+        self.log = self.dir / "log"
+        for name in ("home", "run", "bin", "home/.config/glyphwm"):
+            (self.dir / name).mkdir(mode=0o700, parents=True, exist_ok=True)
+        (self.dir / "home/.config/glyphwm/config").write_text(config)
+        for stub in STUBS:
+            path = self.dir / "bin" / stub
+            path.write_text(f'#!/bin/sh\necho "{stub} $*" >> {self.dir}/stubs\n')
+            path.chmod(0o755)
+        (self.dir / "bus.conf").write_text(
+            f'<busconfig><type>session</type><listen>unix:path={self.dir}/run/bus</listen>'
+            '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow receive_sender="*" eavesdrop="true"/>'
+            '<allow own="*"/></policy></busconfig>')
+        real = Path.home()
+        self.env = {
+            "PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": f"{self.dir}/home", "XDG_RUNTIME_DIR": f"{self.dir}/run",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/run/bus", "LANG": "C.UTF-8", "USER": "test", "SHELL": "/bin/sh",
+            "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
+            "XCURSOR_PATH": f"{real}/.local/share/icons:/usr/share/icons", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
+            "RUST_BACKTRACE": "1", "NO_COLOR": "1", **env,
+        }
+        self.kids, self.apps = [], {}
+        self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
+        self.wm = self.spawn([str(BINARY), "--headless"])
+        self.until(lambda: list((self.dir / "run").glob("glyphwm-*.sock")), "the WM to start", 20)
+        self.env["WAYLAND_DISPLAY"] = next((self.dir / "run").glob("glyphwm-*.sock")).name[8:-5]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        alive = self.wm.poll() is None
+        for kid in reversed(self.kids):
+            if kid.poll() is None:
+                os.killpg(kid.pid, signal.SIGTERM)
+        for kid in self.kids:
+            try:
+                kid.wait(3)
+            except subprocess.TimeoutExpired:
+                os.killpg(kid.pid, signal.SIGKILL)
+        text = self.log.read_text(errors="replace")
+        bad = [l for l in text.splitlines() if ("glyphwm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)]
+        for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l}):
+            print("note:", line[:300])
+        if kind or not alive or bad:
+            print(f"---- log: {self.log}\n" + "\n".join(text.splitlines()[-40:]))
+            assert kind or alive, "the WM died"
+            assert kind or not bad, bad
+        else:
+            shutil.rmtree(self.dir)
+
+    def spawn(self, command, **env):
+        with open(self.log, "ab") as log:
+            kid = subprocess.Popen(command, env=self.env | env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                   start_new_session=True, cwd=self.dir / "home")
+        self.kids.append(kid)
+        return kid
+
+    def msg(self, *words):
+        out = subprocess.run([str(BINARY), "msg", *map(str, words)], env=self.env, capture_output=True, text=True, timeout=10)
+        assert out.returncode == 0, f"msg {words}: {out.stderr}"
+        return out.stdout
+
+    def until(self, check, what, seconds=8):
+        end = time.time() + seconds
+        while time.time() < end:
+            if result := check():
+                return result
+            assert not self.kids or self.kids[-1] is not getattr(self, "wm", None) or self.wm.poll() is None, "the WM died"
+            time.sleep(0.03)
+        raise AssertionError(f"waited too long for {what}\n{self.msg('state') if 'WAYLAND_DISPLAY' in self.env else ''}")
+
+    # ---- looking
+    def state(self):
+        text = self.msg("state")
+        s = {l.split()[0]: l.split()[1:] for l in text.splitlines() if not l.startswith("window ")}
+        self.ws, self.focus = int(s["workspace"][0]), int(s["focus"][0])
+        self.pointer = tuple(map(float, s["pointer"]))
+        self.raw = s
+        return [Window(l) for l in text.splitlines() if l.startswith("window ")]
+
+    def win(self, title):
+        return next((w for w in self.state() if re.search(title, w.title)), None)
+
+    def wait_win(self, title, check=lambda w: True, seconds=10):
+        def look():
+            w = self.win(title)
+            return w if w and check(w) else None
+        return self.until(look, f"window {title!r}", seconds)
+
+    def shot(self, png):
+        ppm = self.dir / "shot.ppm"
+        self.msg("screenshot", ppm)
+        subprocess.run(["magick", ppm, png], check=True)
+
+    def pixels(self, x, y, w, h):
+        ppm = self.dir / "pixel.ppm"
+        self.msg("screenshot", ppm)
+        head, body = ppm.read_bytes().split(b"\n", 1)
+        width = int(head.split()[1])
+        at = lambda x, y: tuple(body[(y * width + x) * 3:][:3])
+        return [at(int(x) + i, int(y) + j) for j in range(h) for i in range(w)]
+
+    def pixel(self, x, y):
+        return self.pixels(x, y, 1, 1)[0]
+
+    # ---- doing
+    def kitty(self, title, *command):
+        self.spawn(["kitty", "--config", "NONE", "-o", "background=#203040", "-o", "remember_window_size=no", "-T", title,
+                    *(command or ("sh",))])
+        return self.wait_win(title)
+
+    def app(self, title, *flags, wait=True, **env):
+        """tests/client.py; what it prints ends up in `heard`"""
+        kid = self.spawn(["/usr/bin/python3", str(ROOT / "tests/client.py"), title, *flags], **env)
+        self.apps[title] = kid
+        return self.wait_win(f"^{re.escape(title)}$") if wait else kid
+
+    def heard(self, title):
+        text = self.log.read_text(errors="replace")
+        return [l[len(title) + 1:] for l in text.splitlines() if l.startswith(title + " ")]
+
+    def hears(self, title, what, since=0):
+        """waits until the app prints exactly this line"""
+        return self.until(lambda: what in self.heard(title)[since:], f"{title!r} to hear {what!r}", 5)
+
+    def settle(self):
+        """waits until every visible window drew the size it was given, then checks the layout makes sense"""
+        def fits():
+            wins = [w for w in self.state() if "visible" in w.flags]
+            for w in wins:
+                want = (1920, 1080) if "fullscreen" in w.flags else ((w.w - 2) * 10, (w.h - 2) * 20)
+                if w.drawn != want and "floating" not in w.flags:
+                    return False
+            return wins or True
+        wins = self.until(fits, "windows to draw their size", 5)
+        wins = [] if wins is True else wins
+        tiles = [w for w in wins if not w.flags & {"floating", "maximized", "fullscreen"}]
+        for i, a in enumerate(tiles):
+            assert a.x >= 0 and a.y >= 1 and a.x + a.w <= 192 and a.y + a.h <= 54, f"off screen: {a}"
+            for b in tiles[:i]:
+                assert a.x + a.w <= b.x or b.x + b.w <= a.x or a.y + a.h <= b.y or b.y + b.h <= a.y, f"{a} over {b}"
+        if tiles and not any(w.flags & {"maximized", "fullscreen"} for w in wins):
+            assert sum(w.w * w.h for w in tiles) == 192 * 53, f"holes: {tiles}"
+        assert (self.focus != 0) == bool(wins), f"focus {self.focus} with {wins}"
+        assert not wins or self.focus in [w.id for w in wins], f"focus {self.focus} is not in {wins}"
+        return wins
+
+    def keys(self, *names):
+        for name in names:
+            self.msg("key", KEYS[name], 1)
+        for name in reversed(names):
+            self.msg("key", KEYS[name], 0)
+
+    def go(self, x, y):
+        self.msg("motion", x, y)
+
+    def click(self, x, y, button=LEFT):
+        self.go(x, y)
+        self.msg("button", button, 1)
+        self.msg("button", button, 0)
+
+    def drag(self, start, end, button=LEFT):
+        self.go(*start)
+        self.msg("button", button, 1)
+        for i in range(1, 6):
+            self.go(*(a + (b - a) * i / 5 for a, b in zip(start, end)))
+        self.msg("button", button, 0)

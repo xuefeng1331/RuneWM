@@ -1,0 +1,700 @@
+//! Windows: where they go, which one has the keyboard, and what each command does to them.
+
+use smithay::{
+    backend::renderer::{element::solid::SolidColorBuffer, utils::with_renderer_surface_state},
+    desktop::{Window, WindowSurface, layer_map_for_output},
+    reexports::{
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as Tl,
+        wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    },
+    utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
+    wayland::{
+        compositor::with_states,
+        seat::WaylandFocus,
+        shell::{
+            wlr_layer::{KeyboardInteractivity, Layer},
+            xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
+        },
+    },
+    xwayland::xwm::WmWindowType,
+};
+use tracing::warn;
+
+use crate::{
+    handlers::KeyFocus,
+    layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
+    state::Glyph,
+    text::{CH, CW, Panel},
+};
+
+pub const WORKSPACES: usize = 10;
+
+pub struct Win {
+    pub id: u64,
+    pub window: Window,
+    pub ws: usize,
+    pub floating: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+    pub minimized: bool,
+    /// Where it is, frame included. Set by `arrange`.
+    pub rect: Rect,
+    /// Where it was, or would be, when floating.
+    pub float_rect: Option<Rect>,
+    /// The last size the app drew, to notice when it changes its own size.
+    drawn: Size<i32, Logical>,
+    /// top, bottom, left, right
+    pub frame: [Panel; 4],
+    /// fills what the app leaves empty
+    pub back: SolidColorBuffer,
+}
+
+impl Win {
+    pub fn title(&self) -> String {
+        let (title, name) = match self.window.underlying_surface() {
+            WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+                let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap();
+                (data.title.clone().unwrap_or_default(), data.app_id.clone().unwrap_or_default())
+            }),
+            WindowSurface::X11(x) => (x.title(), x.class()),
+        };
+        [title, name].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
+    }
+
+    /// The app's own area, in pixels.
+    pub fn content(&self, screen: Size<i32, Logical>) -> Rectangle<i32, Logical> {
+        if self.fullscreen {
+            return Rectangle::from_size(screen);
+        }
+        let r = self.rect.inner();
+        Rectangle::new((r.x * CW, r.y * CH).into(), (r.w * CW, r.h * CH).into())
+    }
+
+    /// Where pixel (0, 0) of the app's surface lands; shadows it draws itself hang over the edge.
+    pub fn origin(&self, screen: Size<i32, Logical>) -> Point<i32, Logical> {
+        let (content, geo) = (self.content(screen), self.window.geometry());
+        let mut at = content.loc - geo.loc;
+        if self.fullscreen {
+            at += Point::from((((content.size.w - geo.size.w) / 2).max(0), ((content.size.h - geo.size.h) / 2).max(0)));
+        }
+        at
+    }
+
+    fn x11_id(&self) -> Option<u32> {
+        self.window.x11_surface().map(|x| x.window_id())
+    }
+}
+
+/// A window that has not drawn anything yet.
+pub struct Waiting {
+    pub window: Window,
+    pub fullscreen: bool,
+    pub maximized: bool,
+}
+
+impl Waiting {
+    pub fn new(window: Window) -> Self {
+        Self { window, fullscreen: false, maximized: false }
+    }
+}
+
+#[derive(Default)]
+pub struct Wm {
+    /// bottom to top
+    pub wins: Vec<Win>,
+    pub waiting: Vec<Waiting>,
+    pub trees: [Tree; WORKSPACES],
+    pub ws: usize,
+    before: usize,
+    /// least to most recently used
+    recent: Vec<u64>,
+    last_id: u64,
+}
+
+impl Wm {
+    pub fn get(&self, id: u64) -> Option<&Win> {
+        self.wins.iter().find(|w| w.id == id)
+    }
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Win> {
+        self.wins.iter_mut().find(|w| w.id == id)
+    }
+    pub fn id_of(&self, surface: &WlSurface) -> Option<u64> {
+        self.wins.iter().find(|w| w.window.wl_surface().as_deref() == Some(surface)).map(|w| w.id)
+    }
+    pub fn window_of(&self, surface: &WlSurface) -> Option<&Window> {
+        let mut all = self.wins.iter().map(|w| &w.window).chain(self.waiting.iter().map(|w| &w.window));
+        all.find(|w| w.wl_surface().as_deref() == Some(surface))
+    }
+
+    /// The windows of the current workspace that can be seen, front to back.
+    pub fn visible(&self) -> Vec<&Win> {
+        let here = |w: &&Win| w.ws == self.ws && !w.minimized;
+        let full = self.wins.iter().position(|w| here(&w) && w.fullscreen);
+        let mut out: Vec<_> = self
+            .wins
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| here(w) && full.is_none_or(|f| *i == f || (*i > f && (w.floating || w.maximized))))
+            .map(|(_, w)| w)
+            .collect();
+        // bottom to top: tiles, then the fullscreen one, then the rest as they are stacked
+        out.sort_by_key(|w| if w.fullscreen { 1 } else if w.floating || w.maximized { 2 } else { 0 });
+        out.reverse();
+        out
+    }
+
+    pub fn has_fullscreen(&self) -> bool {
+        self.wins.iter().any(|w| w.ws == self.ws && w.fullscreen && !w.minimized)
+    }
+
+    /// The window the keyboard belongs to on the current workspace.
+    pub fn focused(&self) -> Option<u64> {
+        self.recent.iter().rev().copied().find(|id| self.get(*id).is_some_and(|w| w.ws == self.ws && !w.minimized))
+    }
+
+    pub fn occupied(&self, ws: usize) -> bool {
+        self.wins.iter().any(|w| w.ws == ws)
+    }
+}
+
+fn cells(size: Size<i32, Logical>) -> (i32, i32) {
+    let up = |px: i32, cell: i32| (px.max(1) + cell - 1) / cell + 2;
+    (up(size.w, CW).max(MIN_W), up(size.h, CH).max(MIN_H))
+}
+
+fn wants_float(window: &Window) -> bool {
+    match window.underlying_surface() {
+        WindowSurface::Wayland(t) => {
+            let (min, max) = with_states(t.wl_surface(), |states| {
+                let mut state = states.cached_state.get::<SurfaceCachedState>();
+                (state.current().min_size, state.current().max_size)
+            });
+            t.parent().is_some() || (min == max && max.w > 0 && max.h > 0)
+        }
+        WindowSurface::X11(x) => {
+            use WmWindowType as T;
+            let fixed = x.max_size().is_some_and(|max| Some(max) == x.min_size());
+            x.is_transient_for().is_some()
+                || fixed
+                || matches!(x.window_type(), Some(T::Dialog | T::Utility | T::Splash | T::Toolbar | T::Menu))
+        }
+    }
+}
+
+impl Glyph {
+    /// The cells windows may use: below the bar and clear of panels that reserve room.
+    pub fn usable(&self) -> Rect {
+        let zone = match &self.output {
+            Some(output) => layer_map_for_output(output).non_exclusive_zone(),
+            None => Rectangle::from_size(self.output_size()),
+        };
+        let (left, top) = ((zone.loc.x + CW - 1) / CW, ((zone.loc.y + CH - 1) / CH).max(1));
+        let (right, bottom) = ((zone.loc.x + zone.size.w) / CW, (zone.loc.y + zone.size.h) / CH);
+        Rect::new(left, top, (right - left).max(MIN_W), (bottom - top).max(MIN_H))
+    }
+
+    /// Called for every commit of a window's main surface.
+    pub fn window_commit(&mut self, surface: &WlSurface) {
+        let drawn = with_renderer_surface_state(surface, |s| s.buffer().is_some()).unwrap_or(false);
+        if let Some(i) = self.wm.waiting.iter().position(|w| w.window.wl_surface().as_deref() == Some(surface)) {
+            let Some(toplevel) = self.wm.waiting[i].window.toplevel().cloned() else { return };
+            if !toplevel.is_initial_configure_sent() {
+                self.configure_waiting(i);
+            } else if drawn {
+                let waiting = self.wm.waiting.remove(i);
+                self.map(waiting);
+            }
+        } else if let Some(id) = self.wm.id_of(surface) {
+            let window = self.wm.get(id).unwrap().window.clone();
+            match window.toplevel() {
+                Some(toplevel) if !drawn => {
+                    // hidden by the app; it may come back, starting over
+                    self.unmap(id);
+                    toplevel.reset_initial_configure_sent();
+                    self.wm.waiting.push(Waiting::new(window));
+                }
+                Some(toplevel) => self.follow_app_size(id, toplevel),
+                None => {}
+            }
+        }
+    }
+
+    /// Tells a new window the size it is about to get, so it draws right the first time.
+    pub fn configure_waiting(&mut self, i: usize) {
+        let Waiting { window, fullscreen, maximized } = &self.wm.waiting[i];
+        let (window, fullscreen, maximized) = (window.clone(), *fullscreen, *maximized);
+        let area = self.usable();
+        let size = if fullscreen {
+            Some(self.output_size())
+        } else {
+            let mut tree = self.wm.trees[self.wm.ws].clone();
+            let tiled = !wants_float(&window) && tree.insert(0, self.split_target(), None, area);
+            let rect = if maximized { Some(area) } else { tiled.then(|| tree.arrange(area)).and_then(|t| t.into_iter().find(|(id, _)| *id == 0)).map(|(_, r)| r) };
+            rect.map(|r| { let r = r.inner(); (r.w * CW, r.h * CH).into() })
+        };
+        let toplevel = window.toplevel().unwrap();
+        toplevel.with_pending_state(|s| {
+            s.size = size;
+            s.bounds = Some((area.w * CW - 2 * CW, area.h * CH - 2 * CH).into());
+            for (state, on) in [(Tl::Fullscreen, fullscreen), (Tl::Maximized, maximized)] {
+                if on { s.states.set(state) } else { s.states.unset(state) };
+            }
+            for edge in [Tl::TiledLeft, Tl::TiledRight, Tl::TiledTop, Tl::TiledBottom] {
+                s.states.set(edge);
+            }
+        });
+        toplevel.send_configure();
+    }
+
+    /// The tile a new window should share space with.
+    fn split_target(&self) -> Option<u64> {
+        let tree = &self.wm.trees[self.wm.ws];
+        self.wm.recent.iter().rev().copied().find(|id| tree.has(*id))
+    }
+
+    /// Puts a window on screen for the first time.
+    pub fn map(&mut self, waiting: Waiting) {
+        let Waiting { window, fullscreen, maximized } = waiting;
+        self.wm.last_id += 1;
+        let id = self.wm.last_id;
+        let parent = self.parent_of(&window);
+        let ws = parent.and_then(|p| self.wm.get(p)).map_or(self.wm.ws, |p| p.ws);
+        let area = self.usable();
+        let mut floating = wants_float(&window);
+        if !floating {
+            let target = if ws == self.wm.ws { self.split_target() } else { None };
+            // no room for another tile
+            floating = !self.wm.trees[ws].insert(id, target, None, area);
+        }
+        let drawn = window.geometry().size;
+        let (w, h) = cells(drawn);
+        let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
+        let float_rect = floating.then(|| {
+            Rect::new(around.x + (around.w - w) / 2, around.y + (around.h - h) / 2, w, h).clamp_to(area)
+        });
+        // a game keeps the keyboard when something unrelated opens behind it
+        let hidden = ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
+        self.wm.wins.push(Win {
+            id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
+            rect: float_rect.unwrap_or(area), float_rect, drawn,
+            frame: std::array::from_fn(|_| Panel::new()),
+            back: SolidColorBuffer::default(),
+        });
+        if hidden {
+            // next in line, not first
+            let at = self.wm.recent.len().saturating_sub(1);
+            self.wm.recent.insert(at, id);
+        } else {
+            self.wm.recent.push(id);
+        }
+        if maximized {
+            self.set_maximized(id, true);
+        }
+        if fullscreen {
+            self.set_fullscreen(id, true);
+        }
+        self.arrange();
+        self.refocus();
+    }
+
+    fn parent_of(&self, window: &Window) -> Option<u64> {
+        match window.underlying_surface() {
+            WindowSurface::Wayland(t) => self.wm.id_of(&t.parent()?),
+            WindowSurface::X11(x) => {
+                let parent = x.is_transient_for()?;
+                self.wm.wins.iter().find(|w| w.x11_id() == Some(parent)).map(|w| w.id)
+            }
+        }
+    }
+
+    /// Takes a window off the screen for good.
+    pub fn unmap(&mut self, id: u64) {
+        let Some(i) = self.wm.wins.iter().position(|w| w.id == id) else { return };
+        let win = self.wm.wins.remove(i);
+        self.space.unmap_elem(&win.window);
+        self.wm.trees[win.ws].remove(id);
+        self.wm.recent.retain(|r| *r != id);
+        if self.drag.as_ref().is_some_and(|d| d.id() == id) {
+            self.drag = None;
+        }
+        self.arrange();
+        self.refocus();
+    }
+
+    /// A floating app that picked another size than it was given gets a frame that fits.
+    fn follow_app_size(&mut self, id: u64, toplevel: &ToplevelSurface) {
+        let area = self.usable();
+        let resizing = self.drag.as_ref().is_some_and(|d| d.id() == id);
+        let Some(win) = self.wm.get_mut(id) else { return };
+        let drawn = win.window.geometry().size;
+        if drawn == win.drawn || resizing {
+            return;
+        }
+        win.drawn = drawn;
+        // an answer to an older size says nothing about the newest one
+        let up_to_date = !toplevel.has_pending_changes()
+            && with_states(toplevel.wl_surface(), |states| {
+                let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap();
+                data.pending_configures().is_empty()
+            });
+        if !win.floating || win.maximized || win.fullscreen || !up_to_date {
+            return;
+        }
+        let (w, h) = cells(drawn);
+        let old = win.rect;
+        if (w, h) != (old.w, old.h) {
+            win.float_rect = Some(Rect::new(old.x, old.y, w, h).clamp_to(area));
+            self.arrange();
+        }
+    }
+
+    /// Works out every rectangle on the current workspace and tells the apps.
+    pub fn arrange(&mut self) {
+        let (area, screen, ws) = (self.usable(), self.output_size(), self.wm.ws);
+        let focused = self.wm.focused();
+        let tiles = self.wm.trees[ws].arrange(area);
+        for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized) {
+            if win.maximized {
+                win.rect = area;
+            } else if let Some((_, tile)) = tiles.iter().find(|(id, _)| *id == win.id) {
+                win.rect = *tile;
+            } else if let Some(rect) = win.float_rect {
+                win.rect = rect;
+            }
+            let content = win.content(screen);
+            win.back.update(content.size, crate::text::color(crate::ui::theme::BG));
+            let active = focused == Some(win.id);
+            match win.window.underlying_surface() {
+                WindowSurface::Wayland(t) => {
+                    t.with_pending_state(|s| {
+                        s.size = Some(content.size);
+                        let mut set = |state, on| if on { s.states.set(state) } else { s.states.unset(state) };
+                        set(Tl::Activated, active);
+                        set(Tl::Fullscreen, win.fullscreen);
+                        set(Tl::Maximized, win.maximized);
+                        for edge in [Tl::TiledLeft, Tl::TiledRight, Tl::TiledTop, Tl::TiledBottom] {
+                            set(edge, true);
+                        }
+                    });
+                    if t.is_initial_configure_sent() {
+                        t.send_pending_configure();
+                    }
+                }
+                WindowSurface::X11(x) => {
+                    let result = (|| {
+                        if x.geometry() != content {
+                            x.configure(content)?;
+                        }
+                        if x.is_activated() != active { x.set_activated(active)? }
+                        if x.is_fullscreen() != win.fullscreen { x.set_fullscreen(win.fullscreen)? }
+                        if x.is_maximized() != win.maximized { x.set_maximized(win.maximized)? }
+                        Ok::<_, smithay::xwayland::xwm::X11SurfaceError>(())
+                    })();
+                    if let Err(err) = result {
+                        warn!("X11 window: {err}");
+                    }
+                }
+            }
+        }
+        // the space only knows what can be seen; it tells apps which screen they are on
+        let seen: Vec<_> = self.wm.visible().iter().rev().map(|w| (w.window.clone(), w.content(screen).loc)).collect();
+        let gone: Vec<_> = self.space.elements().filter(|e| !seen.iter().any(|(w, _)| w == *e)).cloned().collect();
+        for window in gone {
+            self.space.unmap_elem(&window);
+        }
+        for (window, at) in seen {
+            self.space.map_element(window, at, false);
+        }
+        self.queue_redraw();
+    }
+
+    /// Gives the keyboard to whatever should have it now.
+    pub fn refocus(&mut self) {
+        let layer = self.output.as_ref().and_then(|output| {
+            let map = layer_map_for_output(output);
+            let current = self.keyboard.current_focus();
+            let wants = |l: &&smithay::desktop::LayerSurface| {
+                let state = l.cached_state();
+                match state.keyboard_interactivity {
+                    KeyboardInteractivity::Exclusive => matches!(state.layer, Layer::Top | Layer::Overlay),
+                    KeyboardInteractivity::OnDemand => current == Some(KeyFocus::Layer((*l).clone())),
+                    KeyboardInteractivity::None => false,
+                }
+            };
+            map.layers().rev().find(wants).cloned()
+        });
+        let focus = if self.ui.modal() {
+            None
+        } else if let Some(layer) = layer {
+            Some(KeyFocus::Layer(layer))
+        } else {
+            self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| KeyFocus::Window(w.window.clone()))
+        };
+        self.set_focus(focus);
+    }
+
+    pub fn set_focus(&mut self, focus: Option<KeyFocus>) {
+        let keyboard = self.keyboard.clone();
+        let current = keyboard.current_focus();
+        if current == focus {
+            return;
+        }
+        // an open menu holds the keyboard for its own window; it closes when another window takes over
+        if let Some(KeyFocus::Popup(popup)) = &current {
+            let same = smithay::desktop::find_popup_root_surface(popup).ok()
+                == focus.as_ref().and_then(|f| f.wl_surface()).map(|s| s.into_owned());
+            if same && popup.alive() {
+                return;
+            }
+            let serial = SERIAL_COUNTER.next_serial();
+            keyboard.unset_grab(self);
+            self.pointer.clone().unset_grab(self, serial, self.time().as_millis() as u32);
+        }
+        keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
+        self.queue_redraw();
+    }
+
+    /// Makes a window the current one. Floating windows also come to the front.
+    pub fn focus(&mut self, id: u64) {
+        let Some(i) = self.wm.wins.iter().position(|w| w.id == id) else { return };
+        let change = self.wm.focused() != Some(id);
+        self.wm.recent.retain(|r| *r != id);
+        self.wm.recent.push(id);
+        let top = self.wm.wins.iter().rposition(|w| w.ws == self.wm.ws);
+        if (self.wm.wins[i].floating || self.wm.wins[i].maximized) && top != Some(i) {
+            let win = self.wm.wins.remove(i);
+            self.wm.wins.push(win);
+        } else if !change {
+            self.refocus();
+            return;
+        }
+        self.arrange();
+        self.refocus();
+    }
+
+    /// Brings a window into view wherever it is.
+    pub fn show(&mut self, id: u64) {
+        let Some(win) = self.wm.get_mut(id) else { return };
+        win.minimized = false;
+        let ws = win.ws;
+        if !win.floating && !self.wm.trees[ws].has(id) {
+            self.retile(id);
+        }
+        // it would stay hidden behind a fullscreen window otherwise
+        let covered: Vec<_> = self.wm.wins.iter().filter(|w| w.ws == ws && w.fullscreen && w.id != id).map(|w| w.id).collect();
+        for other in covered {
+            self.set_fullscreen(other, false);
+        }
+        self.go_to(ws);
+        self.focus(id);
+        self.arrange();
+        self.refocus();
+    }
+
+    fn retile(&mut self, id: u64) {
+        let area = self.usable();
+        let Some(ws) = self.wm.get(id).map(|w| w.ws) else { return };
+        let target = self.wm.recent.iter().rev().copied().find(|r| *r != id && self.wm.trees[ws].has(*r));
+        if !self.wm.trees[ws].insert(id, target, None, area) {
+            let win = self.wm.get_mut(id).unwrap();
+            win.floating = true;
+            win.float_rect.get_or_insert(Rect::centred_in(area.w / 2, area.h / 2, area));
+        }
+    }
+
+    pub fn go_to(&mut self, ws: usize) {
+        if ws >= WORKSPACES || ws == self.wm.ws {
+            return;
+        }
+        self.drag = None;
+        self.wm.before = std::mem::replace(&mut self.wm.ws, ws);
+        self.arrange();
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    pub fn go_back(&mut self) {
+        self.go_to(self.wm.before);
+    }
+
+    pub fn send_to(&mut self, id: u64, ws: usize, follow: bool) {
+        let from = self.wm.ws;
+        let Some(win) = self.wm.get_mut(id).filter(|w| w.ws != ws && ws < WORKSPACES) else { return };
+        let old = std::mem::replace(&mut win.ws, ws);
+        let tiled = !win.floating && !win.minimized;
+        self.wm.trees[old].remove(id);
+        if tiled {
+            self.retile(id);
+        }
+        if self.wm.get(id).is_some_and(|w| w.fullscreen) {
+            for other in self.wm.wins.iter_mut().filter(|w| w.ws == ws && w.id != id) {
+                other.fullscreen = false;
+            }
+        }
+        if follow && old == from {
+            self.go_to(ws);
+            self.focus(id);
+        }
+        self.arrange();
+        self.refocus();
+    }
+
+    pub fn set_fullscreen(&mut self, id: u64, on: bool) {
+        let Some(ws) = self.wm.get(id).map(|w| w.ws) else { return };
+        for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws) {
+            win.fullscreen = on && win.id == id;
+        }
+        self.arrange();
+        self.refocus();
+    }
+
+    pub fn set_maximized(&mut self, id: u64, on: bool) {
+        if let Some(win) = self.wm.get_mut(id) {
+            win.maximized = on;
+            self.arrange();
+        }
+    }
+
+    pub fn toggle_float(&mut self, id: u64) {
+        let area = self.usable();
+        let Some(win) = self.wm.get_mut(id) else { return };
+        win.maximized = false;
+        win.fullscreen = false;
+        win.floating = !win.floating;
+        let ws = win.ws;
+        if win.floating {
+            // a bit smaller than the tile, so it's plain what happened
+            let r = win.rect;
+            let rect = win.float_rect.unwrap_or_else(|| {
+                let (w, h) = ((r.w * 3 / 4).clamp(MIN_W, area.w), (r.h * 3 / 4).clamp(MIN_H, area.h));
+                Rect::centred_in(w, h, area)
+            });
+            win.float_rect = Some(rect.clamp_to(area));
+            self.wm.trees[ws].remove(id);
+        } else {
+            self.retile(id);
+        }
+        self.focus(id);
+        self.arrange();
+    }
+
+    pub fn minimize(&mut self, id: u64) {
+        let Some(win) = self.wm.get_mut(id) else { return };
+        win.minimized = true;
+        win.fullscreen = false;
+        let ws = win.ws;
+        self.wm.trees[ws].remove(id);
+        self.arrange();
+        self.refocus();
+    }
+
+    /// Brings every minimised window back, onto this workspace.
+    pub fn restore_all(&mut self) {
+        let ids: Vec<_> = self.wm.wins.iter().filter(|w| w.minimized).map(|w| w.id).collect();
+        for id in ids {
+            self.wm.get_mut(id).unwrap().ws = self.wm.ws;
+            self.show(id);
+        }
+    }
+
+    pub fn close(&mut self, id: u64) {
+        match self.wm.get(id).map(|w| w.window.underlying_surface()) {
+            Some(WindowSurface::Wayland(t)) => t.send_close(),
+            Some(WindowSurface::X11(x)) => { let _ = x.close(); }
+            None => {}
+        }
+    }
+
+    pub fn kill(&mut self, id: u64) {
+        let Some(win) = self.wm.get(id) else { return };
+        let pid = match win.window.underlying_surface() {
+            WindowSurface::Wayland(t) => {
+                t.wl_surface().client().and_then(|c| c.get_credentials(&self.dh).ok()).map(|c| c.pid)
+            }
+            WindowSurface::X11(x) => x.get_client_pid().ok().or(x.pid()).map(|p| p as i32),
+        };
+        // 0 and 1 are never an app, and killing ourselves would end the session
+        match pid.filter(|p| *p > 1 && *p != std::process::id() as i32) {
+            Some(pid) => {
+                let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+            None => self.close(id),
+        }
+    }
+
+    pub fn centre(&mut self, id: u64) {
+        let area = self.usable();
+        if let Some(win) = self.wm.get_mut(id).filter(|w| w.floating) {
+            win.float_rect = Some(Rect::centred_in(win.rect.w, win.rect.h, area));
+            self.arrange();
+        }
+    }
+
+    fn neighbour_of(&self, id: u64, dir: Dir) -> Option<u64> {
+        let all: Vec<_> = self.wm.visible().iter().map(|w| (w.id, w.rect)).collect();
+        let from = *all.iter().find(|(other, _)| *other == id)?;
+        neighbour(from, &all, dir)
+    }
+
+    pub fn focus_towards(&mut self, dir: Dir) {
+        let next = match self.wm.focused() {
+            Some(id) => self.neighbour_of(id, dir),
+            None => self.wm.visible().first().map(|w| w.id),
+        };
+        if let Some(next) = next {
+            self.focus(next);
+        }
+    }
+
+    /// Swaps two tiles; a floating window moves instead.
+    pub fn push_towards(&mut self, dir: Dir) {
+        let Some(id) = self.wm.focused() else { return };
+        let area = self.usable();
+        if let Some(win) = self.wm.get_mut(id).filter(|w| w.floating) {
+            let r = win.rect;
+            let (dx, dy) = match dir { Dir::Left => (-4, 0), Dir::Right => (4, 0), Dir::Up => (0, -2), Dir::Down => (0, 2) };
+            win.float_rect = Some(Rect::new(r.x + dx, r.y + dy, r.w, r.h).clamp_to(area));
+        } else if let Some(other) = self.neighbour_of(id, dir) {
+            let ws = self.wm.ws;
+            self.wm.trees[ws].swap(id, other);
+        }
+        self.arrange();
+    }
+
+    pub fn flip_split(&mut self) {
+        if let Some(id) = self.wm.focused() {
+            let ws = self.wm.ws;
+            self.wm.trees[ws].flip(id);
+            self.arrange();
+        }
+    }
+
+    /// Where a window's or panel's pixel (0, 0) of its visible part is on screen.
+    pub fn root_origin(&self, root: &WlSurface) -> Option<Point<i32, Logical>> {
+        if let Some(win) = self.wm.id_of(root).and_then(|id| self.wm.get(id)) {
+            return Some(win.origin(self.output_size()) + win.window.geometry().loc);
+        }
+        let layer = self.layer_of(root)?;
+        Some(layer_map_for_output(self.output.as_ref()?).layer_geometry(&layer)?.loc)
+    }
+
+    /// Where a surface's own (0, 0) is, for a main surface.
+    pub fn surface_origin(&self, surface: &WlSurface) -> Option<Point<f64, Logical>> {
+        let win = self.wm.get(self.wm.id_of(surface)?)?;
+        Some(win.origin(self.output_size()).to_f64())
+    }
+
+    /// Drops what died without saying so and keeps the space and popups current. Runs every loop.
+    pub fn tidy(&mut self) {
+        let dead: Vec<_> = self.wm.wins.iter().filter(|w| !w.window.alive()).map(|w| w.id).collect();
+        for id in dead {
+            self.unmap(id);
+        }
+        self.wm.waiting.retain(|w| w.window.alive());
+        if self.dnd_icon.as_ref().is_some_and(|(icon, _)| !icon.alive()) {
+            self.dnd_icon = None;
+        }
+        self.space.refresh();
+        self.popups.cleanup();
+    }
+}

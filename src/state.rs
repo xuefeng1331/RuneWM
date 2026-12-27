@@ -1,0 +1,262 @@
+//! Everything the WM knows, and how it is set up.
+
+use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::Arc, time::Duration};
+
+use smithay::{
+    backend::input::Keycode,
+    desktop::{PopupManager, Space, Window},
+    input::{
+        Seat, SeatState,
+        keyboard::{KeyboardHandle, XkbConfig},
+        pointer::{CursorImageStatus, PointerHandle},
+    },
+    output::Output,
+    reexports::{
+        calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
+        wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
+        wayland_server::{
+            Display, DisplayHandle,
+            backend::{ClientData, ClientId, DisconnectReason},
+            protocol::wl_surface::WlSurface,
+        },
+    },
+    utils::{Clock, Logical, Monotonic, Point, Size},
+    wayland::{
+        compositor::{CompositorClientState, CompositorState},
+        cursor_shape::CursorShapeManagerState,
+        dmabuf::{DmabufGlobal, DmabufState},
+        drm_syncobj::DrmSyncobjState,
+        fractional_scale::FractionalScaleManagerState,
+        input_method::InputMethodManagerState,
+        output::OutputManagerState,
+        pointer_constraints::PointerConstraintsState,
+        pointer_gestures::PointerGesturesState,
+        presentation::PresentationState,
+        relative_pointer::RelativePointerManagerState,
+        selection::{
+            data_device::DataDeviceState, primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
+        },
+        shell::{
+            kde::decoration::KdeDecorationState,
+            wlr_layer::WlrLayerShellState,
+            xdg::{XdgShellState, decoration::XdgDecorationState},
+        },
+        shm::ShmState,
+        single_pixel_buffer::SinglePixelBufferState,
+        socket::ListeningSocketSource,
+        text_input::TextInputManagerState,
+        viewporter::ViewporterState,
+        virtual_keyboard::VirtualKeyboardManagerState,
+        xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
+    },
+};
+use tracing::{error, info, warn};
+
+use crate::{
+    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit}, render::Redraw, shell::Wm, text::Fonts, ui::Ui,
+};
+
+#[derive(Debug, Default)]
+pub struct ClientState {
+    pub compositor: CompositorClientState,
+}
+impl ClientData for ClientState {
+    fn initialized(&self, _: ClientId) {}
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
+}
+
+/// Protocol bookkeeping that is only ever handed back to Smithay.
+pub struct Protocols {
+    pub compositor: CompositorState,
+    pub shm: ShmState,
+    pub xdg_shell: XdgShellState,
+    pub layer_shell: WlrLayerShellState,
+    pub data_device: DataDeviceState,
+    pub primary_selection: PrimarySelectionState,
+    pub data_control: DataControlState,
+    pub activation: XdgActivationState,
+    pub foreign: XdgForeignState,
+    pub kde_decoration: KdeDecorationState,
+    pub dmabuf: DmabufState,
+    pub dmabuf_global: Option<DmabufGlobal>,
+    pub syncobj: Option<DrmSyncobjState>,
+    /// kept alive, never read
+    _rest: (
+        OutputManagerState, ViewporterState, XdgDecorationState, PresentationState, FractionalScaleManagerState,
+        SinglePixelBufferState, CursorShapeManagerState,
+    ),
+}
+
+pub struct Glyph {
+    pub handle: LoopHandle<'static, Glyph>,
+    pub running: bool,
+    pub dh: DisplayHandle,
+    pub socket: String,
+    pub clock: Clock<Monotonic>,
+    pub config: Config,
+
+    pub backend: Backend,
+    pub redraw: Redraw,
+    /// The one monitor in use; none while it is unplugged.
+    pub output: Option<Output>,
+
+    pub proto: Protocols,
+    pub seat_state: SeatState<Glyph>,
+    pub seat: Seat<Glyph>,
+    pub pointer: PointerHandle<Glyph>,
+    pub keyboard: KeyboardHandle<Glyph>,
+    pub popups: PopupManager,
+
+    pub space: Space<Window>,
+    pub wm: Wm,
+    pub ui: Ui,
+    pub fonts: Fonts,
+
+    pub cursor: Cursor,
+    pub cursor_status: CursorImageStatus,
+    pub dnd_icon: Option<(WlSurface, Point<i32, Logical>)>,
+    /// Keys and buttons whose press the WM took, so their release is taken too.
+    pub held_keys: HashSet<Keycode>,
+    pub held_buttons: HashSet<u32>,
+    pub drag: Option<Drag>,
+    /// what the pointer was last seen on
+    pub hover: Hit,
+    /// the next picture of an animated cursor is on its way
+    pub cursor_timer: bool,
+}
+
+impl Glyph {
+    pub fn new(
+        handle: LoopHandle<'static, Glyph>,
+        display: Display<Glyph>,
+        backend: Backend,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let dh = display.handle();
+        let clock = Clock::new();
+        let config = Config::load();
+        let fonts = Fonts::load()?;
+
+        let listener = ListeningSocketSource::new_auto()?;
+        let socket = listener.socket_name().to_string_lossy().into_owned();
+        handle.insert_source(listener, |stream, _, state: &mut Glyph| {
+            if let Err(err) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
+                warn!("could not add a client: {err}");
+            }
+        })?;
+        handle.insert_source(Generic::new(display, Interest::READ, Mode::Level), |_, display, state| {
+            // SAFETY: the display is never dropped while the loop runs
+            if let Err(err) = unsafe { display.get_mut() }.dispatch_clients(state) {
+                error!("dispatching clients failed: {err}");
+            }
+            Ok(PostAction::Continue)
+        })?;
+        info!("listening on {socket}");
+
+        let mut seat_state = SeatState::new();
+        let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
+        let pointer = seat.add_pointer();
+        let xkb = XkbConfig { layout: &config.keyboard, ..Default::default() };
+        let keyboard = match seat.add_keyboard(xkb, 250, 40) {
+            Ok(keyboard) => keyboard,
+            Err(err) => {
+                warn!("keyboard layout {:?} doesn't work ({err}), using the default", config.keyboard);
+                seat.add_keyboard(XkbConfig::default(), 250, 40)?
+            }
+        };
+
+        let primary_selection = PrimarySelectionState::new::<Self>(&dh);
+        let data_control = DataControlState::new::<Self, _>(&dh, Some(&primary_selection), |_| true);
+        // globals without any state to keep
+        TextInputManagerState::new::<Self>(&dh);
+        InputMethodManagerState::new::<Self, _>(&dh, |_| true);
+        VirtualKeyboardManagerState::new::<Self, _>(&dh, |_| true);
+        RelativePointerManagerState::new::<Self>(&dh);
+        PointerConstraintsState::new::<Self>(&dh);
+        PointerGesturesState::new::<Self>(&dh);
+
+        let proto = Protocols {
+            compositor: CompositorState::new::<Self>(&dh),
+            shm: ShmState::new::<Self>(&dh, vec![]),
+            xdg_shell: XdgShellState::new::<Self>(&dh),
+            layer_shell: WlrLayerShellState::new::<Self>(&dh),
+            data_device: DataDeviceState::new::<Self>(&dh),
+            primary_selection,
+            data_control,
+            activation: XdgActivationState::new::<Self>(&dh),
+            foreign: XdgForeignState::new::<Self>(&dh),
+            kde_decoration: KdeDecorationState::new::<Self>(&dh, KdeMode::Server),
+            dmabuf: DmabufState::new(),
+            dmabuf_global: None,
+            syncobj: None,
+            _rest: (
+                OutputManagerState::new_with_xdg_output::<Self>(&dh),
+                ViewporterState::new::<Self>(&dh),
+                XdgDecorationState::new::<Self>(&dh),
+                PresentationState::new::<Self>(&dh, clock.id() as u32),
+                FractionalScaleManagerState::new::<Self>(&dh),
+                SinglePixelBufferState::new::<Self>(&dh),
+                CursorShapeManagerState::new::<Self>(&dh),
+            ),
+        };
+
+        Ok(Self {
+            cursor: Cursor::load(&config.cursor, config.cursor_size),
+            handle,
+            running: true,
+            dh,
+            socket,
+            clock,
+            config,
+            backend,
+            redraw: Redraw::Idle,
+            output: None,
+            proto,
+            seat_state,
+            seat,
+            pointer,
+            keyboard,
+            popups: PopupManager::default(),
+            space: Space::default(),
+            wm: Wm::default(),
+            ui: Ui::default(),
+            fonts,
+            cursor_status: CursorImageStatus::default_named(),
+            dnd_icon: None,
+            held_keys: HashSet::new(),
+            held_buttons: HashSet::new(),
+            drag: None,
+            hover: Hit::Nothing,
+            cursor_timer: false,
+        })
+    }
+
+    pub fn time(&self) -> Duration {
+        self.clock.now().into()
+    }
+
+    pub fn output_size(&self) -> Size<i32, Logical> {
+        self.output.as_ref().and_then(|o| self.space.output_geometry(o)).map_or((1920, 1080).into(), |g| g.size)
+    }
+
+    /// Runs a shell command as a program of its own, not tied to the WM's life.
+    pub fn spawn(&self, command: &str) {
+        info!("starting {command:?}");
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", command])
+            .env("WAYLAND_DISPLAY", &self.socket)
+            .env("XDG_SESSION_TYPE", "wayland")
+            .env("XDG_CURRENT_DESKTOP", "glyphwm")
+            .env("XCURSOR_THEME", &self.config.cursor)
+            .env("XCURSOR_SIZE", self.config.cursor_size.to_string())
+            .env_remove("DISPLAY")
+            .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+            .stdin(std::process::Stdio::null())
+            .process_group(0);
+        match cmd.spawn() {
+            // someone has to collect the exit status, or it stays around as a zombie
+            Ok(mut child) => { std::thread::spawn(move || child.wait()); }
+            Err(err) => error!("could not start {command:?}: {err}"),
+        }
+    }
+}

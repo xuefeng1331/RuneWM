@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Runs every test_* function in tests/t_*.py, four at a time, each in its own hidden WM.
+
+    tests/run.py [words in the test's name]
+"""
+
+import importlib
+import sys
+import time
+import traceback
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from nest import Nest  # noqa: E402
+
+
+def run(module, name):
+    start = time.time()
+    test = getattr(importlib.import_module(module), name)
+    import contextlib, io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            with Nest(**getattr(test, "nest", {})) as n:
+                test(n)
+            ok = True
+        except BaseException:
+            ok = False
+            traceback.print_exc(file=out)
+    return name, ok, time.time() - start, out.getvalue()
+
+
+if __name__ == "__main__":
+    tests = [(p.stem, name) for p in sorted(Path(__file__).parent.glob("t_*.py"))
+             for name in dir(importlib.import_module(p.stem)) if name.startswith("test_")]
+    if sys.argv[1:]:
+        tests = [t for t in tests if any(w in t[1] for w in sys.argv[1:])]
+    failed = 0
+    with ProcessPoolExecutor(4, max_tasks_per_child=1) as pool:
+        for job in as_completed([pool.submit(run, *t) for t in tests]):
+            name, ok, took, out = job.result()
+            print(f"{'ok  ' if ok else 'FAIL'} {name} ({took:.1f}s)", flush=True)
+            if ok and out:
+                print("    " + "\n    ".join(out.splitlines()), flush=True)
+            if not ok:
+                failed += 1
+                print("    " + "\n    ".join(out[-6000:].splitlines()), flush=True)
+    print(f"{len(tests) - failed} passed, {failed} failed")
+    sys.exit(bool(failed))
