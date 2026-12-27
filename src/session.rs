@@ -4,7 +4,7 @@ use std::{
     error::Error,
     io::{BufRead, BufReader},
     os::unix::{net::UnixStream, process::CommandExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
 
@@ -29,13 +29,15 @@ pub enum Session {
     Test,
 }
 
+/// What systemd tells the programs it starts, `NAME=value` in each line.
+fn told() -> String {
+    let out = Command::new("systemctl").args(["--user", "show-environment"]).stdin(Stdio::null()).output();
+    out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default()
+}
+
 /// Whether another desktop of this user is already running.
 pub fn other_desktop() -> bool {
-    let Ok(out) = Command::new("systemctl").args(["--user", "show-environment"]).stdin(Stdio::null()).output() else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
+    told().lines()
         .find_map(|line| line.strip_prefix("WAYLAND_DISPLAY="))
         .is_some_and(|name| UnixStream::connect(runtime().join(name)).is_ok())
 }
@@ -50,9 +52,12 @@ pub fn begin(state: &mut Rune, session: Session) -> Option<Child> {
         return None;
     }
     state.session = session;
-    match crate::share::describe(runtime().join(format!("runewm-{}.portals", state.socket))) {
-        Ok(dir) => state.portals = Some(dir),
-        Err(err) => warn!("no screen sharing: {err}"),
+    // installed properly, the usual places say it all, and no other desktop hears of it
+    if session != Session::Alone || !Path::new("/usr/share/xdg-desktop-portal/portals/runewm.portal").exists() {
+        match crate::share::describe(runtime().join(format!("runewm-{}.portals", state.socket))) {
+            Ok(dir) => state.portals = Some(dir),
+            Err(err) => warn!("no screen sharing: {err}"),
+        }
     }
     if session != Session::Beside {
         return None;
@@ -101,8 +106,17 @@ impl Rune {
 
     /// Leaves everything the way the next desktop needs it.
     pub fn end_session(&mut self, bus: Option<Child>) {
+        self.handle.remove(self.door);
         if self.session == Session::Alone {
-            self.spawn(&format!("systemctl --user unset-environment {VARS}; systemctl --user stop {PORTALS}"));
+            let told = told();
+            let ours = |name: &str, value: &str| told.lines().any(|line| line.strip_prefix(name).and_then(|l| l.strip_prefix('=')) == Some(value));
+            let portals = self.portals.as_ref().is_some_and(|dir| ours("XDG_DESKTOP_PORTAL_DIR", &dir.to_string_lossy()));
+            if ours("WAYLAND_DISPLAY", &self.socket) {
+                self.spawn(&format!("systemctl --user unset-environment {VARS}; systemctl --user stop {PORTALS}"));
+            } else if portals {
+                // another desktop took over since, only this one is unknown to it
+                self.spawn(&format!("systemctl --user unset-environment XDG_DESKTOP_PORTAL_DIR; systemctl --user try-restart {PORTALS}"));
+            }
         }
         if let Some(mut bus) = bus {
             let _ = bus.kill();

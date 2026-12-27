@@ -106,6 +106,8 @@ pub struct Rune {
     pub running: bool,
     pub dh: DisplayHandle,
     pub socket: String,
+    /// where apps come in; its files go when it is taken out of the loop
+    pub door: RegistrationToken,
     pub clock: Clock<Monotonic>,
     pub config: Config,
     /// what is wrong with the settings file
@@ -215,7 +217,7 @@ impl Rune {
 
         let listener = ListeningSocketSource::new_auto()?;
         let socket = listener.socket_name().to_string_lossy().into_owned();
-        handle.insert_source(listener, |stream, _, state: &mut Rune| {
+        let door = handle.insert_source(listener, |stream, _, state: &mut Rune| {
             if let Err(err) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
                 warn!("could not add a client: {err}");
             }
@@ -289,6 +291,7 @@ impl Rune {
             running: true,
             dh,
             socket,
+            door,
             clock,
             config,
             config_wrong,

@@ -8,6 +8,8 @@ exec >/dev/ttyS0 2>&1 </dev/null
 for n in systemctl dbus-update-activation-environment; do
   printf '#!/bin/sh\necho "%s $*" >> /run/asked\n[ "$2" = show-environment ] && cat /run/user-env 2>/dev/null\nexit 0\n' $n > /run/bin/$n; chmod +x /run/bin/$n
 done
+# what programs are told from now on, like the real one
+printf '#!/bin/sh\necho "dbus-update-activation-environment $*" >> /run/asked\nshift; for n; do env | grep "^$n="; done > /run/user-env\n' > /run/bin/dbus-update-activation-environment
 modprobe virtio_gpu; modprobe virtio_input
 /usr/lib/systemd/systemd-udevd --daemon; udevadm trigger --action=add; udevadm settle -t 10
 ls /dev/dri /dev/input; echo "== guest is up"

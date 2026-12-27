@@ -137,6 +137,32 @@ def test_two_desktops(v):
     assert "dbus-update" not in v.run("cat /run/asked"), v.run("cat /run/asked")
 
 
+def test_another_takes_over(v):
+    """Hyprland started after us: on our way out, what systemd tells its programs is no longer ours to clear."""
+    ours = "/run/user/0/runewm-wayland-1.portals"
+    told = f"WAYLAND_DISPLAY=wayland-1\\nXDG_CURRENT_DESKTOP=RuneWM\\nXDG_DESKTOP_PORTAL_DIR={ours}\\n"
+    for theirs, gone, kept in [
+        # nobody else came: everything goes
+        (told, ["unset-environment WAYLAND_DISPLAY", "stop xdg-desktop-portal"], []),
+        # somebody did, and still has the folder that only we know
+        (told.replace("wayland-1", "wayland-7", 1).replace("=RuneWM", "=Hyprland"),
+         ["unset-environment XDG_DESKTOP_PORTAL_DIR", "try-restart xdg-desktop-portal"], ["WAYLAND_DISPLAY", " stop "]),
+        # or has put everything right
+        ("WAYLAND_DISPLAY=wayland-7\\nXDG_CURRENT_DESKTOP=Hyprland\\n", [], ["unset", " stop ", "try-restart"]),
+    ]:
+        v.run("rm -f /run/user-env /run/asked")
+        up(v)
+        until("telling systemd", lambda: "dbus-update" in v.run("cat /run/asked 2>/dev/null"))
+        time.sleep(.5)
+        v.run(f"rm /run/asked; printf '{theirs}' > /run/user-env")
+        v.key("ctrl", "alt", "backspace")
+        until("the end", lambda: not v.run("pgrep -x runewm"))
+        time.sleep(.5)
+        asked = v.run("cat /run/asked")
+        assert all(g in asked for g in gone) and not any(k in asked for k in kept), (theirs, asked)
+        assert not v.run("ls /run/user/0 | grep -E '^(wayland|runewm)-'"), v.run("ls /run/user/0")
+
+
 def test_screen_settings(v):
     """Another size, another way up, warm light, and a monitor that goes to sleep."""
     up(v)

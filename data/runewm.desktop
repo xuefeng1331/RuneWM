@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=RuneWM
+Comment=A window manager with letters in its blood
+Exec=runewm
+Type=Application
+DesktopNames=RuneWM

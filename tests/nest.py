@@ -110,6 +110,8 @@ class Nest:
             assert kind or alive, "the WM died"
             assert kind or not bad, bad
         else:
+            left = [p.name for p in (self.dir / "run").iterdir() if p.name.startswith(("wayland-", "runewm-"))]
+            assert self.wm.returncode or not left, f"left behind: {left}"
             shutil.rmtree(self.dir)
 
     def spawn(self, command, **env):

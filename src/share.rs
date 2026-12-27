@@ -340,10 +340,8 @@ pub fn describe(dir: PathBuf) -> std::io::Result<PathBuf> {
             std::os::unix::fs::symlink(file.path(), dir.join(file.file_name()))?;
         }
     }
-    let ours = "org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.Screenshot;";
-    std::fs::write(dir.join("runewm.portal"), format!("[portal]\nDBusName={NAME}\nInterfaces={ours}\nUseIn=RuneWM\n"))?;
-    std::fs::write(dir.join("runewm-portals.conf"), "[preferred]\ndefault=gtk\n\
-        org.freedesktop.impl.portal.ScreenCast=runewm\norg.freedesktop.impl.portal.Screenshot=runewm\n")?;
+    std::fs::write(dir.join("runewm.portal"), include_str!("../data/runewm.portal"))?;
+    std::fs::write(dir.join("runewm-portals.conf"), include_str!("../data/runewm-portals.conf"))?;
     Ok(dir)
 }
 
