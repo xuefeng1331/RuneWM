@@ -5,6 +5,7 @@ use std::time::Duration;
 use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 
 use crate::{
+    snap::Preview,
     canvas::{Canvas, Picture, Px, px},
     config::{Bar, BarStyle, Look, Module},
     menu::Menu,
@@ -55,6 +56,10 @@ pub struct Ui {
     /// told apart from other plain rectangles: what lies under a menu, and under a new wallpaper
     pub shade: Id,
     pub under: Id,
+    pub tint: Id,
+    /// where a dragged window would land
+    pub preview: Option<Preview>,
+    pub pane: Id,
     pub snow: Snow,
     pub menu: Option<Menu>,
     pub menu_gone: Option<(Menu, Run)>,
@@ -69,7 +74,7 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None,
-            paper_key: None, intro: None, shade: Id::new(), under: Id::new(),
+            paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), sharing: false,
         }
     }

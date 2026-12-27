@@ -384,7 +384,9 @@ impl Rune {
 }
 
 impl FractionalScaleHandler for Rune {
-    fn new_fractional_scale(&mut self, _: WlSurface) {}
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        crate::display::suggest_to(&surface, self.zoom());
+    }
 }
 delegate_fractional_scale!(Rune);
 

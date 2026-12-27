@@ -17,7 +17,8 @@ use crate::canvas::near;
 /// One character cell in pixels. 1920x1080 is exactly 192x54 cells.
 pub const CW: i32 = 10;
 pub const CH: i32 = 20;
-const EM: f32 = 16.0;
+/// how much of a cell's height a letter's own measure takes
+const EM: f32 = 0.8;
 
 /// 0xRRGGBB
 pub type Rgb = u32;
@@ -174,7 +175,8 @@ impl Grid {
 }
 
 pub struct Mask {
-    pub cols: i32,
+    /// pixels in a row
+    pub w: i32,
     pub alpha: Vec<u8>,
 }
 
@@ -185,7 +187,7 @@ pub struct Fonts {
     /// opened as characters need them, in the order they are tried
     fallback: Vec<FontRef<'static>>,
     preferred: Vec<fontdb::ID>,
-    masks: HashMap<(char, bool), Rc<Mask>>,
+    masks: HashMap<(char, bool, i32, i32), Rc<Mask>>,
     icons: HashMap<(char, i32), Rc<Mask>>,
 }
 
@@ -268,28 +270,33 @@ impl Fonts {
                 }
             }
         }
-        let mask = Rc::new(Mask { cols: 0, alpha });
+        let mask = Rc::new(Mask { w: size, alpha });
         self.icons.insert((ch, size), mask.clone());
         mask
     }
 
     pub fn mask(&mut self, ch: char, bold: bool) -> Rc<Mask> {
-        if let Some(mask) = self.masks.get(&(ch, bold)) {
+        self.sized(ch, bold, CW, CH)
+    }
+
+    /// A character in a cell of this many pixels; wide ones take two.
+    pub fn sized(&mut self, ch: char, bold: bool, w: i32, h: i32) -> Rc<Mask> {
+        let key = (ch, bold, w, h);
+        if let Some(mask) = self.masks.get(&key) {
             return mask.clone();
         }
-        let cols = char_cols(ch).max(1);
-        let (w, h) = (cols * CW, CH);
+        let w = char_cols(ch).max(1) * w;
         let mut alpha = vec![0u8; (w * h) as usize];
-        if !draw_box(ch, &mut alpha) && !draw_rune(ch, &mut alpha) && !ch.is_whitespace() {
+        if !draw_box(ch, w, h, &mut alpha) && !draw_rune(ch, w, h, &mut alpha) && !ch.is_whitespace() {
             match self.font_for(ch, bold) {
                 Some((font, id)) => draw_glyph(&font, id, w, h, &mut alpha),
                 // nothing on this system can draw it (colour emoji mostly): a hollow box
-                None => hollow(w, &mut alpha),
+                None => hollow(w, h, &mut alpha),
             }
         }
         // shortcut: the cache is never trimmed; about 200 bytes per distinct character ever shown
-        let mask = Rc::new(Mask { cols, alpha });
-        self.masks.insert((ch, bold), mask.clone());
+        let mask = Rc::new(Mask { w, alpha });
+        self.masks.insert(key, mask.clone());
         mask
     }
 }
@@ -298,8 +305,9 @@ fn draw_glyph(font: &FontRef<'static>, id: GlyphId, w: i32, h: i32, alpha: &mut 
     let upem = font.units_per_em().unwrap_or(1000.0);
     let (asc, desc) = (font.ascent_unscaled(), font.descent_unscaled());
     // shrink characters that are too wide for their cells (icons, fallback fonts)
-    let advance = font.h_advance_unscaled(id) / upem * EM;
-    let em = if advance > w as f32 + 0.5 { EM * w as f32 / advance } else { EM };
+    let full = EM * h as f32;
+    let advance = font.h_advance_unscaled(id) / upem * full;
+    let em = if advance > w as f32 + 0.5 { full * w as f32 / advance } else { full };
     let unit = em / upem;
     let x = ((w as f32 - font.h_advance_unscaled(id) * unit) / 2.0).max(0.0);
     let baseline = ((h as f32 - (asc - desc) * unit) / 2.0 + asc * unit).round();
@@ -340,20 +348,23 @@ pub fn runes() -> impl Iterator<Item = char> {
     STROKES.iter().map(|(ch, _)| *ch)
 }
 
-fn draw_rune(ch: char, alpha: &mut [u8]) -> bool {
+fn draw_rune(ch: char, w: i32, h: i32, alpha: &mut [u8]) -> bool {
     let Some((_, strokes)) = STROKES.iter().find(|(c, _)| *c == ch) else { return false };
+    // they are written down for a cell of 10 by 20
+    let (sx, sy) = (w as f32 / 10.0, h as f32 / 20.0);
     for (i, a) in alpha.iter_mut().enumerate() {
-        let (x, y) = (i as i32 % CW, i as i32 / CW);
-        let cover = strokes.iter().map(|s| near((s[0], s[1]), (s[2], s[3]), 1.5, x, y)).fold(0.0, f32::max);
+        let (x, y) = (i as i32 % w, i as i32 / w);
+        let cover = strokes.iter().map(|s| near((s[0] * sx, s[1] * sy), (s[2] * sx, s[3] * sy), 1.5 * sy, x, y)).fold(0.0, f32::max);
         *a = (cover * 255.0) as u8;
     }
     true
 }
 
-fn hollow(w: i32, alpha: &mut [u8]) {
-    for y in 4..CH - 4 {
-        for x in 2..w - 2 {
-            if y == 4 || y == CH - 5 || x == 2 || x == w - 3 {
+fn hollow(w: i32, h: i32, alpha: &mut [u8]) {
+    let (left, top) = (w / 5, h / 5);
+    for y in top..h - top {
+        for x in left..w - left {
+            if y == top || y == h - top - 1 || x == left || x == w - left - 1 {
                 alpha[(y * w + x) as usize] = 200;
             }
         }
@@ -361,11 +372,11 @@ fn hollow(w: i32, alpha: &mut [u8]) {
 }
 
 /// Lines and blocks, drawn to the cell edges so neighbours join. Returns false when `ch` isn't one.
-fn draw_box(ch: char, alpha: &mut [u8]) -> bool {
+fn draw_box(ch: char, w: i32, h: i32, alpha: &mut [u8]) -> bool {
     let mut rect = |x0: i32, y0: i32, x1: i32, y1: i32| {
-        for y in y0.max(0)..y1.min(CH) {
-            for x in x0.max(0)..x1.min(CW) {
-                alpha[(y * CW + x) as usize] = 255;
+        for y in y0.max(0)..y1.min(h) {
+            for x in x0.max(0)..x1.min(w) {
+                alpha[(y * w + x) as usize] = 255;
             }
         }
     };
@@ -393,15 +404,15 @@ fn draw_box(ch: char, alpha: &mut [u8]) -> bool {
         '╦' => ([0, 1, 1, 1], true),
         '╩' => ([1, 1, 0, 1], true),
         '╬' => ([1, 1, 1, 1], true),
-        '█' => { rect(0, 0, CW, CH); return true }
-        '▀' => { rect(0, 0, CW, CH / 2); return true }
+        '█' => { rect(0, 0, w, h); return true }
+        '▀' => { rect(0, 0, w, h / 2); return true }
         // one to seven eighths, from the bottom
-        '▁'..='▇' => { rect(0, CH - (ch as i32 - '▁' as i32 + 1) * CH / 8, CW, CH); return true }
-        '▌' => { rect(0, 0, CW / 2, CH); return true }
-        '▐' => { rect(CW / 2, 0, CW, CH); return true }
+        '▁'..='▇' => { rect(0, h - (ch as i32 - '▁' as i32 + 1) * h / 8, w, h); return true }
+        '▌' => { rect(0, 0, w / 2, h); return true }
+        '▐' => { rect(w / 2, 0, w, h); return true }
         '░' | '▒' | '▓' => {
-            for y in 0..CH {
-                for x in 0..CW {
+            for y in 0..h {
+                for x in 0..w {
                     let on = match ch {
                         '░' => x % 2 == 0 && y % 2 == 0,
                         '▒' => (x + y) % 2 == 0,
@@ -416,26 +427,26 @@ fn draw_box(ch: char, alpha: &mut [u8]) -> bool {
         }
         _ => return false,
     };
-    // lines are 2 px, centred on (cx, cy)..(cx+2, cy+2); double lines sit `gap` px either side
-    let (cx, cy) = (CW / 2 - 1, CH / 2 - 1);
-    let gap = 2;
+    // how thick a line is, and its corner; the two strokes of a double line sit `t` to either side of the middle
+    let t = (h / 10).max(1);
+    let (cx, cy) = ((w - t) / 2, (h - t) / 2);
     let [up, right, down, left] = arms.map(|a| a == 1);
     if !double {
-        if up { rect(cx, 0, cx + 2, cy + 2) }
-        if down { rect(cx, cy, cx + 2, CH) }
-        if left { rect(0, cy, cx + 2, cy + 2) }
-        if right { rect(cx, cy, CW, cy + 2) }
+        if up { rect(cx, 0, cx + t, cy + t) }
+        if down { rect(cx, cy, cx + t, h) }
+        if left { rect(0, cy, cx + t, cy + t) }
+        if right { rect(cx, cy, w, cy + t) }
         return true;
     }
     // each of the two strokes stops at the far stroke when nothing leaves on its side, at the near one otherwise
     for side in [-1, 1] {
-        let (x, y) = (cx + side * gap, cy + side * gap);
+        let (x, y) = (cx + side * t, cy + side * t);
         let vertical_leaves = if side < 0 { up } else { down };
         let horizontal_leaves = if side < 0 { left } else { right };
-        if right { rect(if vertical_leaves { cx + gap } else { cx - gap }, y, CW, y + 2) }
-        if left { rect(0, y, if vertical_leaves { cx - gap + 2 } else { cx + gap + 2 }, y + 2) }
-        if down { rect(x, if horizontal_leaves { cy + gap } else { cy - gap }, x + 2, CH) }
-        if up { rect(x, 0, x + 2, if horizontal_leaves { cy - gap + 2 } else { cy + gap + 2 }) }
+        if right { rect(if vertical_leaves { cx + t } else { cx - t }, y, w, y + t) }
+        if left { rect(0, y, if vertical_leaves { cx } else { cx + 2 * t }, y + t) }
+        if down { rect(x, if horizontal_leaves { cy + t } else { cy - t }, x + t, h) }
+        if up { rect(x, 0, x + t, if horizontal_leaves { cy } else { cy + 2 * t }) }
     }
     true
 }
@@ -507,14 +518,14 @@ fn paint(mem: &mut [u8], width: i32, x: i32, y: i32, cell: &Cell, fonts: &mut Fo
         return;
     }
     let mask = fonts.mask(cell.ch, cell.bold);
-    let w = (mask.cols * CW).min(width - x * CW);
+    let w = mask.w.min(width - x * CW);
     let mix = |shift: u32, a: u32| {
         let (f, b) = ((cell.fg >> shift) & 255, (cell.bg >> shift) & 255);
         ((f * a + b * (255 - a) + 127) / 255) as u8
     };
     for py in 0..CH {
         for px in 0..w {
-            let a = mask.alpha[(py * mask.cols * CW + px) as usize] as u32;
+            let a = mask.alpha[(py * mask.w + px) as usize] as u32;
             let at = (((y * CH + py) * width + x * CW + px) * 4) as usize;
             mem[at..at + 4].copy_from_slice(&[mix(0, a), mix(8, a), mix(16, a), 255]);
         }
@@ -529,7 +540,7 @@ mod tests {
 
     fn mask_of(ch: char) -> Vec<u8> {
         let mut a = vec![0; (CW * CH) as usize];
-        assert!(draw_box(ch, &mut a), "{ch} isn't drawn by hand");
+        assert!(draw_box(ch, CW, CH, &mut a), "{ch} isn't drawn by hand");
         a
     }
 
@@ -592,9 +603,9 @@ mod tests {
             let mask = fonts.mask(ch, false);
             let ink = mask.alpha.iter().filter(|a| **a > 100).count();
             assert!(ink > 5, "{ch} came out empty");
-            assert_eq!(mask.alpha.len() as i32, mask.cols * CW * CH);
+            assert_eq!(mask.alpha.len() as i32, mask.w * CH);
         }
-        assert_eq!(fonts.mask('雪', false).cols, 2);
+        assert_eq!(fonts.mask('雪', false).w, 2 * CW);
         for ch in ['\u{f0425}', 'ᚠ'] {
             assert_eq!(fonts.icon(ch, 24).alpha.len(), 24 * 24);
         }

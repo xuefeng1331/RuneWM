@@ -31,13 +31,14 @@ use smithay::{
 use crate::{
     apps::installed,
     canvas::px,
-    config::{Bar, Config},
+    config::Config,
+    display::RISKY,
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
     motion::Run,
     notes::NotePart,
-    shell::WORKSPACES,
+    shell::{WORKSPACES, fixed_size},
     state::Rune,
     text::{CH, CW},
     ui::{BarPart, bar_strip, cell_at},
@@ -86,6 +87,8 @@ pub enum Action {
     Float,
     Flip,
     Centre,
+    /// to a part of the screen, as a place in `EDGES`
+    Snap(usize),
     Minimize,
     RestoreAll,
     Desktop,
@@ -102,6 +105,8 @@ pub enum Action {
     Settings,
     /// a command of the user's own
     Run(String),
+    /// a setting, and what becomes of it
+    Set(String, String),
     Lock,
     /// change by percent
     Volume(i32),
@@ -166,6 +171,7 @@ impl Rune {
             (Action::Power, _) => self.open_menu(Kind::Power),
             (Action::Settings, _) => self.open_menu(Kind::Settings),
             (Action::Run(command), _) => self.spawn(&command),
+            (Action::Set(key, value), _) => self.change(&key, &value),
             (Action::Screenshot(area), _) => self.take_picture(area),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
@@ -188,6 +194,7 @@ impl Rune {
             (Action::Maximize, Some(id)) => self.set_maximized(id, !self.wm.get(id).unwrap().maximized),
             (Action::Float, Some(id)) => self.toggle_float(id),
             (Action::Centre, Some(id)) => self.centre(id),
+            (Action::Snap(edge), Some(id)) => self.snap_to(id, edge),
             (Action::Minimize, Some(id)) => self.minimize(id),
             (Action::Send { ws, follow }, Some(id)) => self.send_to(id, ws, follow),
             (Action::Step(by), Some(id)) => {
@@ -299,13 +306,24 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// Gives a setting a new value: `8`, `+2`, `-2`, or `toggle`.
+    fn change(&mut self, key: &str, value: &str) {
+        // through the file, so what is in it and what is on screen can't be two things
+        let saved = self.config.changed(key, value).and_then(|value| {
+            Config::save(key, &value).map_err(|err| format!("{}: {err}", Config::path().display()))
+        });
+        match saved {
+            Ok(()) => self.reload(),
+            Err(err) => self.say("The settings stay as they are", &err),
+        }
+    }
+
     fn choose(&mut self, choice: Choice) {
         if let Choice::Set(key, value) = choice {
-            // through the file, so what is in it and what is on screen can't be two things
-            match Config::save(key, value) {
-                Ok(()) => self.reload(),
-                Err(err) => self.say("The settings can't be saved", &format!("{}: {err}", Config::path().display())),
+            if RISKY.contains(&key) && self.config.value(key) != value {
+                self.try_out(key);
             }
+            self.change(key, value);
             return;
         }
         let ask = self.take_ask();
@@ -353,6 +371,7 @@ impl Rune {
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let at = event.position_transformed(self.output_size());
+                self.touched();
                 self.on_motion_to(at, event.time_msec())
             }
             InputEvent::PointerButton { event } => self.on_button(event.button_code(), event.state(), event.time_msec()),
@@ -430,7 +449,7 @@ impl Rune {
     }
 
     pub fn on_key(&mut self, code: Keycode, state: KeyState, time: u32) {
-        self.proto.idle.notify_activity(&self.seat);
+        self.touched();
         let keyboard = self.keyboard.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if self.repeat.as_ref().is_some_and(|(held, _)| *held == code || state == KeyState::Pressed) {
@@ -577,7 +596,7 @@ impl Rune {
     }
 
     pub fn on_motion(&mut self, delta: Point<f64, Logical>, delta_unaccel: Point<f64, Logical>, utime: u64) {
-        self.proto.idle.notify_activity(&self.seat);
+        self.touched();
         let pointer = self.pointer.clone();
         let at = pointer.current_location();
         let under = if self.drag.is_some() { None } else { self.app_under(at) };
@@ -620,7 +639,6 @@ impl Rune {
     }
 
     pub fn on_motion_to(&mut self, at: Point<f64, Logical>, time: u32) {
-        self.proto.idle.notify_activity(&self.seat);
         let at = self.clamp_to_output(at);
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
@@ -691,7 +709,7 @@ impl Rune {
     }
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
-        self.proto.idle.notify_activity(&self.seat);
+        self.touched();
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Released {
@@ -768,7 +786,18 @@ impl Rune {
                 Part::Close => self.close(*id),
                 Part::Minimize => self.minimize(*id),
                 Part::Maximize => self.set_maximized(*id, !self.wm.get(*id).unwrap().maximized),
-                Part::Title => self.start_move(*id),
+                Part::Title => {
+                    let (now, last) = (self.time(), self.title_click);
+                    self.title_click = Some((*id, now));
+                    let twice = last.is_some_and(|(before, then)| before == *id && now.saturating_sub(then) < Duration::from_millis(400));
+                    let win = self.wm.get(*id).unwrap();
+                    if twice && fixed_size(&win.window).is_none() {
+                        self.title_click = None;
+                        self.set_maximized(*id, !win.maximized);
+                    } else {
+                        self.start_move(*id);
+                    }
+                }
                 Part::Edge { left, right, bottom } => {
                     self.start_resize(*id, Edges { left: *left, right: *right, top: false, bottom: *bottom })
                 }
@@ -780,7 +809,7 @@ impl Rune {
     }
 
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
-        self.proto.idle.notify_activity(&self.seat);
+        self.touched();
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
         if let Some(menu) = &mut self.ui.menu {
@@ -839,14 +868,18 @@ impl Rune {
         match &mut self.drag {
             None => {}
             Some(Drag::Move { id, cell, grab, from, tiled, moved }) => {
-                let (dx, dy) = (x - cell.0, y - cell.1);
-                if dx == 0 && dy == 0 && !*moved {
+                if (x, y) == *cell && !*moved {
                     return;
                 }
-                let (id, tiled) = (*id, *tiled);
+                let (id, tiled, grab) = (*id, *tiled, *grab);
                 let first = !std::mem::replace(moved, true);
+                self.title_click = None;
                 let Some(win) = self.wm.get_mut(id) else { return };
-                if first && (tiled || win.maximized) {
+                let snapped = win.unsnapped.take();
+                if let Some((before, slack)) = snapped {
+                    (win.float_rect, win.slack) = (Some(before), slack);
+                }
+                if first && (tiled || win.maximized || snapped.is_some()) {
                     // it lifts off smaller, still under the pointer
                     win.maximized = false;
                     win.floating = true;
@@ -859,20 +892,24 @@ impl Rune {
                     }
                     self.wm.trees[ws].remove(id);
                 }
-                let r = Rect::new(from.x + dx, from.y + dy, from.w, from.h);
+                let from = *from;
+                let to = Point::from((from.x * CW, from.y * CH)) + at - grab;
+                let to = if tiled { to } else { self.magnets(id, to, (from.w * CW, from.h * CH)) };
                 // the title bar always stays reachable
-                let r = Rect { x: r.x.clamp(area.x + 4 - r.w, area.x + area.w - 4), y: r.y.clamp(area.y, area.y + area.h - 1), ..r };
+                let (left, right) = ((area.x + 4 - from.w) * CW, (area.x + area.w - 4) * CW);
+                let to = Point::from((to.x.clamp(left, right), to.y.clamp(area.y * CH, (area.y + area.h - 1) * CH)));
+                let r = Rect::new((to.x + CW / 2).div_euclid(CW), (to.y + CH / 2).div_euclid(CH), from.w, from.h);
                 let win = self.wm.get_mut(id).unwrap();
                 if carried {
                     // on screen it follows the mouse exactly, and the cells only count when it is let go
-                    let to = Point::from((from.x * CW, from.y * CH)) + at - *grab;
-                    let (left, right) = ((area.x + 4 - from.w) * CW, (area.x + area.w - 4) * CW);
-                    win.moves.carry((to.x.clamp(left, right), to.y.clamp(area.y * CH, (area.y + area.h - 1) * CH)).into());
+                    win.moves.carry(to);
                 }
                 if win.float_rect != Some(r) || first {
                     win.float_rect = Some(r);
                     self.arrange();
                 }
+                // where it would land may have changed
+                self.queue_redraw();
             }
             Some(Drag::Resize { id, cell, from, edges }) => {
                 let (id, edges, from) = (*id, *edges, *from);
@@ -893,7 +930,7 @@ impl Rune {
                     if win.float_rect == Some(r) {
                         return;
                     }
-                    (win.float_rect, win.slack) = (Some(r), (0, 0));
+                    (win.float_rect, win.slack, win.unsnapped) = (Some(r), (0, 0), None);
                 } else {
                     let tree = &mut self.wm.trees[ws];
                     if edges.right { tree.set_edge(id, Dir::Right, from.x + from.w + dx, area) }
@@ -916,39 +953,22 @@ impl Rune {
     }
 
     pub fn end_drag(&mut self) {
+        let (to, landing) = (self.over_workspace(), self.landing());
         let Some(drag) = self.drop_drag() else { return };
-        if let Drag::Move { id, tiled: true, moved: true, .. } = drag {
-            self.drop_tile(id);
+        if let Drag::Move { id, tiled, moved: true, from, .. } = drag {
+            if let Some(to) = to {
+                // dropped on a workspace number: it goes there
+                if let Some(win) = self.wm.get_mut(id) {
+                    win.floating = !tiled;
+                    win.float_rect = Some(from);
+                }
+                self.send_to(id, to, false);
+            } else if let Some(landing) = landing {
+                self.land(id, landing);
+            }
         }
         self.arrange();
         self.pointer_moved();
-    }
-
-    /// A tile that was carried off goes back into the layout where it was let go.
-    fn drop_tile(&mut self, id: u64) {
-        let at = self.pointer.current_location();
-        let (x, y) = cell_at(at);
-        let (area, ws) = (self.usable(), self.wm.ws);
-        // dropped on a workspace number: it goes there
-        let on_bar = self.config.look.bar != Bar::Off && !self.wm.has_fullscreen();
-        if on_bar && let Some(BarPart::Workspace(to)) = self.ui.bar_part((at.x as i32, at.y as i32)) && to != ws {
-            if let Some(win) = self.wm.get_mut(id) {
-                win.floating = false;
-            }
-            self.send_to(id, to, false);
-            return;
-        }
-        let target = self.wm.trees[ws].arrange(area).into_iter().find(|(_, r)| r.contains(x, y));
-        let side = target.map(|(_, r)| {
-            // which side of the middle, counted in halves of the tile
-            let (fx, fy) = ((x - r.x) as f32 / r.w as f32 - 0.5, (y - r.y) as f32 / r.h as f32 - 0.5);
-            if fx.abs() > fy.abs() {
-                if fx < 0.0 { Dir::Left } else { Dir::Right }
-            } else if fy < 0.0 { Dir::Up } else { Dir::Down }
-        });
-        if self.wm.trees[ws].insert(id, target.map(|t| t.0), side, area) && let Some(win) = self.wm.get_mut(id) {
-            win.floating = false;
-        }
     }
 }
 

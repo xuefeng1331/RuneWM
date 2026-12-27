@@ -26,6 +26,10 @@ impl Rect {
         let (w, h) = (self.w.min(area.w), self.h.min(area.h));
         Rect::new(self.x.clamp(area.x, area.x + area.w - w), self.y.clamp(area.y, area.y + area.h - h), w, h)
     }
+    /// It may hang over the edge, as long as its title can be grabbed.
+    pub fn within_reach(&self, area: Rect) -> Rect {
+        Rect { x: self.x.clamp(area.x + 4 - self.w, area.x + area.w - 4), y: self.y.clamp(area.y, area.y + area.h - 1), ..*self }
+    }
     pub fn centred_in(w: i32, h: i32, area: Rect) -> Rect {
         Rect::new(area.x + (area.w - w) / 2, area.y + (area.h - h) / 2, w, h).clamp_to(area)
     }
@@ -189,6 +193,27 @@ impl Tree {
         false
     }
 
+    /// Puts `id` on one side of everything else. Returns false, changing nothing, when there is no room.
+    pub fn insert_beside(&mut self, id: u64, side: Dir, area: Rect) -> bool {
+        let across = matches!(side, Dir::Left | Dir::Right);
+        if self.root.is_some() && if across { area.w < 2 * MIN_W } else { area.h < 2 * MIN_H } {
+            return false;
+        }
+        let new = Node::Leaf(id);
+        self.root = Some(match self.root.take() {
+            None => new,
+            Some(old) => {
+                let (a, b) = if matches!(side, Dir::Left | Dir::Up) { (new, old) } else { (old, new) };
+                Node::Split { across, ratio: 0.5, a: a.into(), b: b.into() }
+            }
+        });
+        true
+    }
+
+    pub fn place(&self, id: u64, area: Rect) -> Option<Rect> {
+        self.arrange(area).into_iter().find(|(leaf, _)| *leaf == id).map(|(_, r)| r)
+    }
+
     pub fn remove(&mut self, id: u64) {
         self.root = self.root.take().and_then(|r| r.without(id));
     }
@@ -313,6 +338,20 @@ mod tests {
             let at = |id| t.arrange(AREA).into_iter().find(|(i, _)| *i == id).map(|(_, r)| (r.x, r.y)).unwrap();
             assert_eq!((at(2), at(1)), (new, old), "{side:?}");
         }
+    }
+
+    #[test]
+    fn beside_everything() {
+        let mut t = filled(3);
+        assert!(t.insert_beside(9, Dir::Left, AREA));
+        check(&t, AREA, 4);
+        assert_eq!(t.place(9, AREA), Some(Rect::new(0, 1, 96, 53)));
+        assert!(t.insert_beside(10, Dir::Down, AREA));
+        assert_eq!(t.place(10, AREA), Some(Rect::new(0, 28, 192, 26)));
+        assert!(!t.clone().insert_beside(11, Dir::Left, Rect::new(0, 0, 20, 50)));
+        let mut empty = Tree::default();
+        assert!(empty.insert_beside(1, Dir::Up, AREA) && empty.place(1, AREA) == Some(AREA));
+        assert_eq!(empty.place(2, AREA), None);
     }
 
     #[test]

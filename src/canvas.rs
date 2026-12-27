@@ -1,13 +1,13 @@
 //! Pictures of letters and simple shapes, placed to the pixel. The bar, frames, menus and cards are made of these.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::{cell::Cell, hash::{DefaultHasher, Hash, Hasher}};
 
 use smithay::{
     backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
-    utils::{Logical, Rectangle, Transform},
+    utils::{Logical, Rectangle, Size, Transform},
 };
 
-use crate::text::{CW, Fonts, Rgb, char_cols};
+use crate::text::{CH, CW, Fonts, Mask, Rgb, char_cols};
 
 /// Pixels on screen, or inside a picture.
 pub type Px = Rectangle<i32, Logical>;
@@ -16,9 +16,33 @@ pub fn px(x: i32, y: i32, w: i32, h: i32) -> Px {
     Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into())
 }
 
+thread_local! {
+    /// Pixels on the monitor for each of ours, so letters stay sharp when everything is made bigger.
+    static ZOOM: Cell<f32> = const { Cell::new(1.0) };
+}
+
+pub fn set_zoom(zoom: f32) {
+    ZOOM.set(zoom);
+}
+
+/// The size of something that was painted this big in our own pixels, and the part of the painting that this is.
+pub fn unzoomed(wide: i32, high: i32) -> (Size<i32, Logical>, Size<f64, Logical>) {
+    let zoom = ZOOM.get();
+    let own = |n: i32| (n as f32 / zoom).floor() as i32;
+    let (w, h) = (own(wide), own(high));
+    ((w, h).into(), ((w as f32 * zoom) as f64, (h as f32 * zoom) as f64).into())
+}
+
+/// Everything is given in our own pixels; how many real ones that is, is its own business.
 pub struct Canvas {
     pub w: i32,
     pub h: i32,
+    zoom: f32,
+    /// how much of what is painted now covers what is there
+    pub strength: f32,
+    /// real pixels
+    wide: i32,
+    high: i32,
     /// blue, green, red, alpha, the colours already multiplied by the alpha
     data: Vec<u8>,
 }
@@ -35,46 +59,65 @@ fn cover(r: Px, radius: f32, x: i32, y: i32) -> f32 {
 
 impl Canvas {
     pub fn new(w: i32, h: i32) -> Self {
+        Self::zoomed(w, h, ZOOM.get())
+    }
+
+    pub fn zoomed(w: i32, h: i32, zoom: f32) -> Self {
         let (w, h) = (w.max(1), h.max(1));
-        Self { w, h, data: vec![0; (w * h * 4) as usize] }
+        let (wide, high) = ((w as f32 * zoom).ceil() as i32, (h as f32 * zoom).ceil() as i32);
+        Self { w, h, zoom, strength: 1.0, wide, high, data: vec![0; (wide * high * 4) as usize] }
+    }
+
+    fn real(&self, n: i32) -> i32 {
+        (n as f32 * self.zoom).round() as i32
+    }
+
+    fn real_rect(&self, r: Px) -> Px {
+        let (x, y) = (self.real(r.loc.x), self.real(r.loc.y));
+        px(x, y, self.real(r.loc.x + r.size.w) - x, self.real(r.loc.y + r.size.h) - y)
     }
 
     /// The same with more, empty, rows below.
     pub fn grown(mut self, h: i32) -> Self {
         if h > self.h {
-            self.h = h;
-            self.data.resize((self.w * h * 4) as usize, 0);
+            (self.h, self.high) = (h, (h as f32 * self.zoom).ceil() as i32);
+            self.data.resize((self.wide * self.high * 4) as usize, 0);
         }
         self
     }
 
     fn dot(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
-        if a <= 0.0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
+        if a <= 0.0 || x < 0 || y < 0 || x >= self.wide || y >= self.high {
             return;
         }
-        let a = (a.min(1.0) * 255.0 + 0.5) as u32;
-        let at = ((y * self.w + x) * 4) as usize;
+        let a = (a.min(1.0) * self.strength * 255.0 + 0.5) as u32;
+        let at = ((y * self.wide + x) * 4) as usize;
         for (i, part) in [c & 255, (c >> 8) & 255, (c >> 16) & 255, 255].into_iter().enumerate() {
             let old = self.data[at + i] as u32;
             self.data[at + i] = ((part * a + old * (255 - a) + 127) / 255) as u8;
         }
     }
 
-    pub fn rect(&mut self, r: Px, c: Rgb) {
-        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h) {
-            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.w) {
+    fn block(&mut self, r: Px, c: Rgb) {
+        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high) {
+            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide) {
                 self.dot(x, y, c, 1.0);
             }
         }
     }
 
+    pub fn rect(&mut self, r: Px, c: Rgb) {
+        self.block(self.real_rect(r), c);
+    }
+
     /// A filled rectangle with round corners.
     pub fn round(&mut self, r: Px, radius: i32, c: Rgb) {
+        let (r, radius) = (self.real_rect(r), self.real(radius));
         let flat = px(r.loc.x, r.loc.y + radius, r.size.w, r.size.h - 2 * radius);
-        self.rect(flat, c);
+        self.block(flat, c);
         let solid = flat.loc.y..flat.loc.y + flat.size.h;
-        for y in (r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h)).filter(|y| !solid.contains(y)) {
-            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.w) {
+        for y in (r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high)).filter(|y| !solid.contains(y)) {
+            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide) {
                 self.dot(x, y, c, cover(r, radius as f32, x, y));
             }
         }
@@ -82,13 +125,15 @@ impl Canvas {
 
     /// Just the edge of one, `width` pixels thick. It may be bigger than the picture, which then shows a part of it.
     pub fn ring(&mut self, r: Px, radius: i32, width: i32, colour: impl Fn(i32, i32) -> Rgb) {
+        let zoom = self.zoom;
+        let (r, radius, width) = (self.real_rect(r), self.real(radius), self.real(width).max(1));
         let inner = px(r.loc.x + width, r.loc.y + width, r.size.w - 2 * width, r.size.h - 2 * width);
         let (hole, corner) = ((radius - width).max(0), radius.max(width));
         let (left, right) = (r.loc.x + corner, r.loc.x + r.size.w - corner);
         let (top, bottom) = (r.loc.y + corner, r.loc.y + r.size.h - corner);
-        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.h) {
+        for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high) {
             let mut x = r.loc.x.max(0);
-            while x < (r.loc.x + r.size.w).min(self.w) {
+            while x < (r.loc.x + r.size.w).min(self.wide) {
                 // nothing to see in the middle
                 if (top..bottom).contains(&y) && (left..right).contains(&x) {
                     x = right;
@@ -96,7 +141,7 @@ impl Canvas {
                 }
                 let a = cover(r, radius as f32, x, y) - if inner.size.w > 0 && inner.size.h > 0 { cover(inner, hole as f32, x, y) } else { 0.0 };
                 if a > 0.0 {
-                    self.dot(x, y, colour(x, y), a);
+                    self.dot(x, y, colour((x as f32 / zoom) as i32, (y as f32 / zoom) as i32), a);
                 }
                 x += 1;
             }
@@ -105,6 +150,8 @@ impl Canvas {
 
     /// A straight line with round ends.
     pub fn stroke(&mut self, a: (f32, f32), b: (f32, f32), width: f32, c: Rgb) {
+        let z = self.zoom;
+        let (a, b, width) = ((a.0 * z, a.1 * z), (b.0 * z, b.1 * z), width * z);
         let (from_x, to_x) = (a.0.min(b.0) - width, a.0.max(b.0) + width);
         let (from_y, to_y) = (a.1.min(b.1) - width, a.1.max(b.1) + width);
         for y in from_y as i32..=to_y as i32 {
@@ -116,11 +163,13 @@ impl Canvas {
 
     /// Writes one line of text into a row `CH` pixels high and returns where it ends.
     pub fn text(&mut self, fonts: &mut Fonts, mut x: i32, y: i32, s: &str, c: Rgb, bold: bool) -> i32 {
+        // rounded up: neighbours may share a pixel, but there is never a hole in a line
+        let cell = ((CW as f32 * self.zoom).ceil() as i32, (CH as f32 * self.zoom).ceil() as i32);
         for ch in s.chars() {
             let cols = char_cols(ch);
             if cols > 0 {
-                let mask = fonts.mask(ch, bold);
-                self.stamp(&mask.alpha, mask.cols * CW, x, y, c);
+                let mask = fonts.sized(ch, bold, cell.0, cell.1);
+                self.stamp(&mask, self.real(x), self.real(y), c);
             }
             x += cols * CW;
         }
@@ -129,13 +178,14 @@ impl Canvas {
 
     /// A single character as big as you like, its middle at (x, y).
     pub fn icon(&mut self, fonts: &mut Fonts, ch: char, (x, y): (i32, i32), size: i32, c: Rgb) {
+        let size = self.real(size).max(2);
         let mask = fonts.icon(ch, size);
-        self.stamp(&mask.alpha, size, x - size / 2, y - size / 2, c);
+        self.stamp(&mask, self.real(x) - size / 2, self.real(y) - size / 2, c);
     }
 
-    fn stamp(&mut self, alpha: &[u8], w: i32, x: i32, y: i32, c: Rgb) {
-        for (i, a) in alpha.iter().enumerate().filter(|(_, a)| **a > 0) {
-            self.dot(x + i as i32 % w, y + i as i32 / w, c, *a as f32 / 255.0);
+    fn stamp(&mut self, mask: &Mask, x: i32, y: i32, c: Rgb) {
+        for (i, a) in mask.alpha.iter().enumerate().filter(|(_, a)| **a > 0) {
+            self.dot(x + i as i32 % mask.w, y + i as i32 / mask.w, c, *a as f32 / 255.0);
         }
     }
 }
@@ -168,14 +218,14 @@ impl Picture {
 
     pub fn show(&mut self, what: impl Hash, paint: impl FnOnce() -> Canvas) {
         let mut hasher = DefaultHasher::new();
-        what.hash(&mut hasher);
+        (what, ZOOM.get().to_bits()).hash(&mut hasher);
         let key = Some(hasher.finish());
         if key == self.key {
             return;
         }
         let canvas = paint();
-        let size = (canvas.w, canvas.h);
-        if size != self.size {
+        let size = (canvas.wide, canvas.high);
+        if Size::from(size) != self.buffer.size() {
             self.buffer = MemoryRenderBuffer::from_slice(&canvas.data, Fourcc::Argb8888, size, 1, Transform::Normal, None);
         } else {
             let _ = self.buffer.render().draw(|mem| {
@@ -183,7 +233,7 @@ impl Picture {
                 Ok::<_, std::convert::Infallible>(vec![Rectangle::from_size(size.into())])
             });
         }
-        (self.key, self.size) = (key, size);
+        (self.key, self.size) = (key, (canvas.w, canvas.h));
     }
 }
 

@@ -402,6 +402,12 @@ impl MemoryRenderBuffer {
         }
     }
 
+    /// How big the picture is, in pixels
+    // runewm: added
+    pub fn size(&self) -> Size<i32, Buffer> {
+        self.inner.lock().unwrap().mem.size()
+    }
+
     /// Render to the memory buffer
     pub fn render(&mut self) -> RenderContext<'_> {
         let guard = self.inner.lock().unwrap();

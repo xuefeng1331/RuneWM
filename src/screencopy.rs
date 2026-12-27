@@ -13,7 +13,7 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_shm},
         },
     },
-    utils::{Physical, Rectangle, Size},
+    utils::{Logical, Physical, Rectangle, Size},
     wayland::shm::with_buffer_contents_mut,
 };
 
@@ -50,11 +50,12 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Rune {
         state: &mut Self, _: &Client, _: &ZwlrScreencopyManagerV1, request: manager::Request, _: &(), _: &DisplayHandle,
         init: &mut DataInit<'_, Self>,
     ) {
-        let screen = state.output.is_some().then(|| Rectangle::from_size(state.output_size().to_physical(1)));
+        let screen = state.output.is_some().then(|| Rectangle::from_size(state.pixels()));
         let (new, region, cursor) = match request {
             manager::Request::CaptureOutput { frame, overlay_cursor, .. } => (frame, screen, overlay_cursor),
             manager::Request::CaptureOutputRegion { frame, overlay_cursor, x, y, width, height, .. } => {
-                let asked = Rectangle::new((x, y).into(), Size::from((width.max(0), height.max(0))));
+                let asked = Rectangle::<i32, Logical>::new((x, y).into(), Size::from((width.max(0), height.max(0))));
+                let asked = asked.to_f64().to_physical(state.zoom()).to_i32_round();
                 (frame, screen.and_then(|s| s.intersection(asked)).filter(|r| !r.is_empty()), overlay_cursor)
             }
             _ => return,

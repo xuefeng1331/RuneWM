@@ -27,7 +27,7 @@ use zbus::{ObjectServer, OwnedObjectPath, OwnedVariant, Variant, object_server::
 use crate::{
     cast::{self, Cast, Gpu, PipeWire},
     menu::Kind,
-    render::{Elem, tree},
+    render::{Elem, Final, tree, zoomed},
     state::Rune,
 };
 
@@ -425,7 +425,7 @@ impl Rune {
         let app = ask.app.rsplit('.').find(|part| !part.is_empty()).unwrap_or("An app");
         let mut out = Vec::new();
         if ask.wish.kinds & SCREEN != 0 {
-            let size = self.output_size();
+            let size = self.pixels();
             out.push(("The whole screen".into(), format!("{}x{}", size.w, size.h), Some(What::Screen)));
         }
         if ask.wish.kinds & WINDOW != 0 {
@@ -463,10 +463,10 @@ impl Rune {
 
     fn shared_size(&self, what: What) -> Option<Size<i32, Physical>> {
         let size = match what {
-            What::Screen => self.output_size(),
-            What::Window(id) => self.wm.get(id)?.window.geometry().size,
+            What::Screen => self.pixels(),
+            What::Window(id) => self.wm.get(id)?.window.geometry().size.to_f64().to_physical(self.zoom()).to_i32_round(),
         };
-        (size.w > 0 && size.h > 0).then(|| size.to_physical(1))
+        (size.w > 0 && size.h > 0).then_some(size)
     }
 
     fn begin_cast(&mut self, what: What, ask: Ask) {
@@ -561,7 +561,7 @@ impl Rune {
     }
 
     /// Gives everyone who looks a new picture. `screen` is what the screen shows, after `pointer` pieces of the pointer.
-    pub fn send_casts(&mut self, renderer: &mut GlesRenderer, screen: &[Elem], pointer: usize) {
+    pub fn send_casts(&mut self, renderer: &mut GlesRenderer, screen: &[Final], pointer: usize) {
         if !self.share.casts.iter().any(|c| c.cast.watched()) {
             return;
         }
@@ -577,7 +577,7 @@ impl Rune {
                 // its picture stays as it was while the screen is locked
                 What::Window(_) if self.lock.on => None,
                 What::Window(id) => {
-                    let elements = self.window_elements(renderer, id, c.cursor);
+                    let elements = zoomed(self.window_elements(renderer, id, c.cursor), self.zoom());
                     c.cast.send(renderer, &self.handle, &elements, now)
                 }
             };

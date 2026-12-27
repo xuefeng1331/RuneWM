@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/vm/run.py [part of a name...]: runs the tests below, each in its own virtual PC, two at a time."""
-import concurrent.futures as cf, traceback
+import concurrent.futures as cf, re, traceback
 from vm import *
 
 PORT = "/sys/class/drm/card0-Virtual-1/status"
@@ -115,7 +115,7 @@ def test_leaving(v):
     for n, leave in enumerate([lambda: v.key("ctrl", "alt", "backspace"), lambda: v.run("pkill -x runewm"), lambda: v.run("pkill -KILL -x runewm")]):
         v.run("rm -f /run/asked")
         up(v)
-        assert "dbus-update-activation-environment --systemd" in until("telling systemd", lambda: v.run("cat /run/asked"))
+        until("telling systemd", lambda: "dbus-update-activation-environment --systemd" in v.run("cat /run/asked"))
         leave()
         until("the end", lambda: not v.run("pgrep -x runewm"))
         assert n == 2 or until("untelling systemd", lambda: "unset-environment" in v.run("cat /run/asked")), n
@@ -135,6 +135,49 @@ def test_two_desktops(v):
     up(v)
     time.sleep(.5)
     assert "dbus-update" not in v.run("cat /run/asked"), v.run("cat /run/asked")
+
+
+def test_screen_settings(v):
+    """Another size, another way up, warm light, and a monitor that goes to sleep."""
+    up(v)
+    until("a picture", lambda: ours(v))
+    settings = lambda text: v.run(f"printf '{text}' > /run/config/runewm/config")
+    size = lambda: tuple(map(int, ppm(v)[0].split()))
+    says = lambda what: re.search(rf"^{what} (.*)$", v.msg("state"), re.M)[1].strip()
+
+    def dot(x, y):
+        (w, _), body = size(), ppm(v)[1]
+        return tuple(body[(y * w + x) * 3:(y * w + x) * 3 + 3])
+
+    first = size()
+    assert first == (1280, 800), first
+    plain = "wallpaper = plain\\nanimations = off\\nbackground = #c0c0c0\\n"
+    settings(plain)
+    until("the plain desktop", lambda: dot(640, 700) == (0xc0,) * 3)
+    settings(plain + "resolution = 1024x768\\n")
+    until("the other size", lambda: size() == (1024, 768) and says("screen") == "1024 768")
+    settings(plain + "rotate = 90\\n")
+    until("the other way up", lambda: size() == (1280, 800) and says("screen") == "800 1280")
+    # the bar is at the side of the monitor now
+    until("the bar at the side", lambda: sum(dot(1260, 60)) < 200 or sum(dot(20, 740)) < 200)
+    settings(plain + "rotate = 180\\n")
+    until("upside down", lambda: says("screen") == "1280 800" and sum(dot(1240, 780)) < 300)
+    settings(plain + "scale = 2\\n")
+    until("twice as big", lambda: says("screen") == "640 400")
+    settings(plain + "brightness = 50\\n")
+    until("half the light", lambda: all(abs(c - 0x60) <= 2 for c in dot(640, 700)))
+    settings(plain + "night = on\\nwarmth = 3000\\n")
+    until("warm light", lambda: dot(640, 700)[0] >= 0xbd and dot(640, 700)[2] < 0x90)
+    settings(plain + "screen_off = 0.03\\n")
+    until("the monitor to go off", lambda: v.run("cat /sys/class/drm/card0-Virtual-1/dpms") == "Off" or v.run("cat /sys/class/drm/card0-Virtual-1/enabled") == "disabled")
+    v.key("a")
+    until("the monitor to come back", lambda: v.run("cat /sys/class/drm/card0-Virtual-1/enabled") == "enabled" and dot(640, 700) == (0xc0,) * 3, 2)
+    # away on another console while it is off
+    until("the monitor to go off again", lambda: says("dark") == "true")
+    v.run("chvt 1")
+    until("console 1", lambda: v.run("fgconsole") == "1")
+    v.run("chvt 3")
+    until("the desktop again", lambda: dot(640, 700) == (0xc0,) * 3, 2)
 
 
 def one(test):

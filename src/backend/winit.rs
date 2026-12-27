@@ -12,7 +12,7 @@ use smithay::{
 };
 use tracing::error;
 
-use crate::{render::{BACKGROUND, Elem}, state::Rune, text::color};
+use crate::{render::{BACKGROUND, Final}, state::Rune, text::color};
 
 pub struct Winit {
     pub graphics: WinitGraphicsBackend<GlesRenderer>,
@@ -54,7 +54,7 @@ impl Winit {
         Ok((Self { graphics, damage: tracker(size), size, changed: Vec::new() }, size))
     }
 
-    pub fn draw(&mut self, elements: &[Elem]) -> Option<(bool, RenderElementStates)> {
+    pub fn draw(&mut self, elements: &[Final]) -> Option<(bool, RenderElementStates)> {
         let size = self.graphics.window_size();
         if size.w <= 0 || size.h <= 0 {
             return None;

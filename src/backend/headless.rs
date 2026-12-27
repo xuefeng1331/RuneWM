@@ -18,7 +18,7 @@ use smithay::{
 };
 use tracing::error;
 
-use crate::{render::{BACKGROUND, Elem}, text::color};
+use crate::{display::Mode, render::{BACKGROUND, Final}, text::color};
 
 pub struct Headless {
     pub renderer: GlesRenderer,
@@ -43,7 +43,19 @@ impl Headless {
         Ok(Self { renderer, fd, target, damage: OutputDamageTracker::new(size, 1.0, Transform::Normal) })
     }
 
-    pub fn draw(&mut self, elements: &[Elem]) -> Option<(bool, RenderElementStates)> {
+    /// Made up, so there is something to choose from.
+    pub fn modes(&self) -> Vec<Mode> {
+        [(1920, 1080, 100_000), (1920, 1080, 60_000), (1280, 720, 60_000)].into_iter()
+            .map(|(w, h, refresh)| Mode { size: (w, h), refresh, wanted: w == 1920 }).collect()
+    }
+
+    pub fn resize(&mut self, size: Size<i32, Physical>) -> Result<(), Box<dyn Error>> {
+        self.target = self.renderer.create_buffer(Fourcc::Xrgb8888, size.to_logical(1).to_buffer(1, Transform::Normal))?;
+        self.damage = OutputDamageTracker::new(size, 1.0, Transform::Normal);
+        Ok(())
+    }
+
+    pub fn draw(&mut self, elements: &[Final]) -> Option<(bool, RenderElementStates)> {
         let mut target = self.renderer.bind(&mut self.target).ok()?;
         match self.damage.render_output(&mut self.renderer, &mut target, 1, elements, color(BACKGROUND)) {
             Ok(result) => Some((result.damage.is_some(), result.states)),

@@ -32,14 +32,15 @@ use smithay::{
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     },
     output::OutputModeSource,
-    utils::{Clock, DeviceFd, Monotonic, Physical, Size, Transform},
+    utils::{Clock, DeviceFd, Monotonic, Physical, Size},
     wayland::presentation::Refresh,
 };
 use tracing::{error, info, warn};
 
 use crate::{
     backend::Backend,
-    render::{BACKGROUND, Elem},
+    display::{Mode, Screen, choose, transform, turned},
+    render::{BACKGROUND, Final},
     state::Rune,
     text::color,
 };
@@ -52,7 +53,9 @@ const FORMATS: [Fourcc; 4] = [Fourcc::Xrgb8888, Fourcc::Xbgr8888, Fourcc::Argb88
 
 pub struct Drm {
     // dropped top to bottom: the screen before the card it is on
-    screen: Option<Screen>,
+    screen: Option<Lit>,
+    /// what the monitor can do
+    pub modes: Vec<Mode>,
     manager: DrmOutputManager<Allocator, Exporter, Feedback, DrmDeviceFd>,
     pub renderer: GlesRenderer,
     pub node: DrmNode,
@@ -65,9 +68,11 @@ pub struct Drm {
     last_error: String,
 }
 
-struct Screen {
+/// The monitor that is on.
+struct Lit {
     connector: connector::Handle,
     mode: DrmMode,
+    rotate: i32,
     output: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
 }
 
@@ -79,15 +84,17 @@ pub struct Monitor {
     pub millimetres: (i32, i32),
 }
 
-/// The size the monitor asks for, as fast as it goes. Monitors often ask for 60 Hz and can do more.
-fn best_mode(modes: &[DrmMode]) -> Option<DrmMode> {
-    let wanted = modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or(modes.first())?;
-    modes
-        .iter()
-        .filter(|m| m.size() == wanted.size() && !m.flags().contains(ModeFlags::INTERLACE))
-        .max_by_key(|m| refresh(m))
-        .or(Some(wanted))
-        .copied()
+/// The one the user wants, or the best there is.
+fn pick_mode(modes: &[DrmMode], screen: &Screen) -> Option<DrmMode> {
+    let whole = modes.iter().any(|m| !m.flags().contains(ModeFlags::INTERLACE));
+    // half pictures only if there is nothing else
+    let usable: Vec<_> = modes.iter().filter(|m| !whole || !m.flags().contains(ModeFlags::INTERLACE)).collect();
+    choose(&usable.iter().map(|m| as_mode(m)).collect::<Vec<_>>(), screen).map(|i| *usable[i])
+}
+
+fn as_mode(mode: &DrmMode) -> Mode {
+    let (w, h) = mode.size();
+    Mode { size: (w as i32, h as i32), refresh: refresh(mode), wanted: mode.mode_type().contains(ModeTypeFlags::PREFERRED) }
 }
 
 /// In thousandths of a hertz.
@@ -196,6 +203,7 @@ impl Drm {
                     drm.forget_frames();
                 }
                 state.find_monitor();
+                state.touched();
             }
         }).map_err(|err| err.error)?;
 
@@ -211,6 +219,7 @@ impl Drm {
 
         Ok(Self {
             screen: None,
+            modes: Vec::new(),
             manager,
             renderer,
             node,
@@ -231,7 +240,7 @@ impl Drm {
     }
 
     /// Finds a plugged in monitor and turns it on. The one in use stays while it is there.
-    pub fn find_monitor(&mut self) -> Option<Monitor> {
+    pub fn find_monitor(&mut self, wish: &Screen) -> Option<Monitor> {
         if !self.manager.device().is_active() {
             return None;
         }
@@ -252,13 +261,14 @@ impl Drm {
         plugged.sort_by_key(|c| Some(c.handle()) != current);
 
         for monitor in plugged {
-            let Some(mode) = best_mode(monitor.modes()) else { continue };
+            let Some(mode) = pick_mode(monitor.modes(), wish) else { continue };
             let name = format!("{}-{}", monitor.interface().as_str(), monitor.interface_id());
-            let known = self.screen.as_ref().is_some_and(|s| s.connector == monitor.handle() && s.mode == mode);
-            if !known && let Err(err) = self.turn_on(&monitor, mode) {
+            let known = self.screen.as_ref().is_some_and(|s| s.connector == monitor.handle() && s.mode == mode && s.rotate == wish.rotate);
+            if !known && let Err(err) = self.turn_on(&monitor, mode, wish.rotate) {
                 self.complain(&format!("can't use the monitor on {name}"), err);
                 continue;
             }
+            self.modes = monitor.modes().iter().map(as_mode).collect();
             let (w, h) = mode.size();
             let (mm_w, mm_h) = monitor.size().unwrap_or_default();
             if !known {
@@ -266,9 +276,9 @@ impl Drm {
             }
             return Some(Monitor {
                 name,
-                size: (w as i32, h as i32).into(),
+                size: turned((w as i32, h as i32), wish.rotate).into(),
                 refresh: refresh(&mode),
-                millimetres: (mm_w as i32, mm_h as i32),
+                millimetres: turned((mm_w as i32, mm_h as i32), wish.rotate),
             });
         }
         if self.screen.take().is_some() {
@@ -278,7 +288,7 @@ impl Drm {
         None
     }
 
-    fn turn_on(&mut self, monitor: &connector::Info, mode: DrmMode) -> Result<(), Box<dyn Error>> {
+    fn turn_on(&mut self, monitor: &connector::Info, mode: DrmMode, rotate: i32) -> Result<(), Box<dyn Error>> {
         self.screen = None;
         let device = self.manager.device();
         let resources = device.resource_handles()?;
@@ -293,16 +303,16 @@ impl Drm {
         // overlay planes are trouble on NVIDIA, and there is nothing here to put on them
         planes.overlay.clear();
         let size = (mode.size().0 as i32, mode.size().1 as i32).into();
-        let output = self.manager.initialize_output::<_, Elem>(
+        let output = self.manager.initialize_output::<_, Final>(
             crtc,
             mode,
             &[monitor.handle()],
-            OutputModeSource::Static { size, scale: 1.0.into(), transform: Transform::Normal },
+            OutputModeSource::Static { size, scale: 1.0.into(), transform: transform(rotate) },
             Some(planes),
             &mut self.renderer,
             &DrmOutputRenderElements::default(),
         )?;
-        self.screen = Some(Screen { connector: monitor.handle(), mode, output });
+        self.screen = Some(Lit { connector: monitor.handle(), mode, rotate, output });
         self.failed = true;
         Ok(())
     }
@@ -315,7 +325,7 @@ impl Drm {
         })
     }
 
-    pub fn draw(&mut self, elements: &[Elem]) -> Option<(bool, RenderElementStates)> {
+    pub fn draw(&mut self, elements: &[Final]) -> Option<(bool, RenderElementStates)> {
         if !self.manager.device().is_active() {
             return None;
         }
@@ -360,7 +370,7 @@ impl Drm {
     }
 
     /// Start over with a whole new picture.
-    fn forget_frames(&mut self) {
+    pub fn forget_frames(&mut self) {
         self.failed = true;
         if let Some(screen) = &self.screen {
             screen.output.with_compositor(|c| {
@@ -369,6 +379,15 @@ impl Drm {
                     warn!("could not reset the screen: {err}");
                 }
             });
+        }
+    }
+
+    /// The next frame turns it on again.
+    pub fn blank(&mut self) {
+        if let Some(screen) = &self.screen
+            && let Err(err) = screen.output.with_compositor(|c| c.clear())
+        {
+            warn!("the monitor stays on: {err}");
         }
     }
 

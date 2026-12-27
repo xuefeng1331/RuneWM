@@ -15,6 +15,8 @@ use smithay::reexports::calloop::{
 };
 
 use crate::{
+    display::{Night, Screen},
+    snap::{EDGES, Snap, Zone},
     keys::{Binds, DEFAULT_BINDS},
     state::Rune,
     theme::{self, Theme},
@@ -101,6 +103,8 @@ pub struct Config {
     /// commands run once at login
     pub start: Vec<String>,
     pub binds: Binds,
+    pub screen: Screen,
+    pub snap: Snap,
     pub look: Look,
 }
 
@@ -157,6 +161,8 @@ impl Default for Config {
             // the second one asks for the password when a program needs to be root
             start: vec!["fcitx5 -d".into(), "/usr/lib/polkit-kde-authentication-agent-1".into()],
             binds: Binds::default(),
+            screen: Screen::default(),
+            snap: Snap::default(),
             look: Look::default(),
         }
     }
@@ -185,6 +191,12 @@ const ON: &[&str] = &["on", "off"];
 
 fn on(value: &str) -> Option<bool> {
     match value { "on" | "true" | "yes" => Some(true), "off" | "false" | "no" => Some(false), _ => None }
+}
+
+/// `snap_left` and its like
+fn zone_of(key: &str) -> Option<usize> {
+    let edge = key.strip_prefix("snap_")?;
+    EDGES.iter().position(|e| *e == edge)
 }
 
 fn number(value: &str, from: i32, to: i32) -> Option<i32> {
@@ -327,6 +339,8 @@ impl Config {
             format!("the bar can show {}, not {m:?}", Module::NAMES.join(", "))
         })).collect::<Result<Vec<_>, _>>();
         let numbers = |from: i32, to: i32| number(value, from, to).ok_or(format!("{key} must be {from} to {to}, got {value:?}"));
+        let real = |from: f32, to: f32| value.parse::<f32>().ok().filter(|n| (from..=to).contains(n))
+            .ok_or(format!("{key} must be {from} to {to}, got {value:?}"));
         match key {
             "terminal" => self.terminal = value.into(),
             "files" => self.files = value.into(),
@@ -356,13 +370,36 @@ impl Config {
             "signature" => look.signature = value.into(),
             "snow" => look.snow = on(value).ok_or_else(|| one_of(ON))?,
             "animations" => look.animations = on(value).ok_or_else(|| one_of(ON))?,
-            "speed" => look.speed = value.parse().ok().filter(|s| (0.1..=10.0).contains(s)).ok_or(format!("speed must be 0.1 to 10, got {value:?}"))?,
+            "speed" => look.speed = real(0.1, 10.0)?,
             "open" => pick!(look.open, Effect),
             "close" => pick!(look.close, Effect),
             "switch" => pick!(look.switch, Switch),
+            "resolution" => self.screen.resolution = match value {
+                "best" => None,
+                _ => Some(value.split_once('x').and_then(|(w, h)| Some((number(w, 1, 20_000)?, number(h, 1, 20_000)?)))
+                    .ok_or(format!("resolution is best, or a size such as 1920x1080, not {value:?}"))?),
+            },
+            "refresh" => self.screen.refresh = if value == "best" { None } else { Some(real(1.0, 1000.0)?) },
+            "scale" => self.screen.scale = real(0.5, 4.0)?,
+            "rotate" => self.screen.rotate = number(value, 0, 270).filter(|n| n % 90 == 0).ok_or("rotate is 0, 90, 180 or 270")?,
+            "brightness" => self.screen.brightness = numbers(10, 100)?,
+            "night" => self.screen.night = Night::parse(value).ok_or(format!("night is on, off, or a time such as 20:00-07:00, not {value:?}"))?,
+            "warmth" => self.screen.warmth = numbers(1000, 6500)?,
+            "screen_off" => self.screen.screen_off = real(0.0, 1440.0)?,
+            "lock_after" => self.screen.lock_after = real(0.0, 1440.0)?,
+            "snap" => self.snap.on = on(value).ok_or_else(|| one_of(ON))?,
+            "snap_distance" => self.snap.reach = numbers(0, 200)?,
+            _ if let Some(i) = zone_of(key) => self.snap.zones[i] = Zone::parse(value).ok_or(format!(
+                "{key} is maximize, off, or left, top, width and height in percent such as 0 0 50 100, not {value:?}"
+            ))?,
             _ => return Err(format!("unknown key {key:?}")),
         }
         Ok(())
+    }
+
+    /// How big the cursor is on the monitor.
+    pub fn cursor_pixels(&self) -> u32 {
+        (self.cursor_size as f32 * self.screen.scale).round() as u32
     }
 
     /// A setting as it would stand in the file.
@@ -400,7 +437,39 @@ impl Config {
             "open" => look.open.name().into(),
             "close" => look.close.name().into(),
             "switch" => look.switch.name().into(),
+            "resolution" => self.screen.resolution.map_or("best".into(), |(w, h)| format!("{w}x{h}")),
+            "refresh" => self.screen.refresh.map_or("best".into(), |hz| hz.to_string()),
+            "scale" => self.screen.scale.to_string(),
+            "rotate" => self.screen.rotate.to_string(),
+            "brightness" => self.screen.brightness.to_string(),
+            "night" => self.screen.night.text(),
+            "warmth" => self.screen.warmth.to_string(),
+            "screen_off" => self.screen.screen_off.to_string(),
+            "lock_after" => self.screen.lock_after.to_string(),
+            "snap" => yes(self.snap.on),
+            "snap_distance" => self.snap.reach.to_string(),
+            _ if let Some(i) = zone_of(key) => self.snap.zones[i].text(),
             _ => String::new(),
+        }
+    }
+
+    /// What a setting would become with `+2`, `-2`, `toggle` or a new value, if it can be that.
+    pub fn changed(&self, key: &str, value: &str) -> Result<String, String> {
+        if ["bind", "env", "start"].contains(&key) {
+            return Err(format!("{key} can be there many times, so it is changed in the file"));
+        }
+        let old = self.value(key);
+        let new = match (value, on(&old)) {
+            ("toggle", Some(was)) => if was { "off" } else { "on" }.into(),
+            _ if value.starts_with(['+', '-']) && let (Ok(old), Ok(by)) = (old.parse::<f32>(), value.parse::<f32>()) => {
+                (((old + by) * 1000.0).round() / 1000.0).to_string()
+            }
+            _ => value.to_string(),
+        };
+        // read it as if it stood in the file
+        match Self::parse(&format!("{key} = {new}")).1.pop() {
+            Some(why) => Err(why.trim_start_matches("line 1: ").into()),
+            None => Ok(new),
         }
     }
 
@@ -496,6 +565,24 @@ fn template() -> String {
         ("open", &names(Effect::NAMES)),
         ("close", &names(Effect::NAMES)),
         ("switch", &names(Switch::NAMES)),
+    ]);
+    part("Screen", &[
+        ("resolution", "best, or a size such as 1920x1080"),
+        ("refresh", "best, or a number of hertz"),
+        ("scale", "2 makes everything twice as big"),
+        ("rotate", "0, 90, 180, 270"),
+        ("brightness", "10 to 100"),
+        ("night", "warm light: on, off, or a time such as 20:00-07:00"),
+        ("warmth", "1000 to 6500, less is warmer"),
+        ("screen_off", "minutes without a key or the mouse until the screen goes off; 0 is never"),
+        ("lock_after", "the same for the lock"),
+    ]);
+    part("Dragging windows", &[
+        ("snap", "windows stick to edges, and take a part of the screen when they are thrown at one"),
+        ("snap_distance", "from how many pixels; 0 is not at all"),
+        ("snap_left", "left, top, width and height in percent; or maximize, or off"),
+        ("snap_right", ""), ("snap_top", ""), ("snap_bottom", ""),
+        ("snap_topleft", ""), ("snap_topright", ""), ("snap_bottomleft", ""), ("snap_bottomright", ""),
     ]);
     part("Keyboard", &[("keyboard", "")]);
     out += "# bind = keys = what to do. `run` starts any command, nothing after the = takes a shortcut away.\n# bind = super+g = run steam\n";

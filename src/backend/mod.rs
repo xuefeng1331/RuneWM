@@ -18,7 +18,7 @@ use smithay::{
     },
     desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
-    output::{Mode, Output, PhysicalProperties, Subpixel},
+    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::wayland_protocols::wp::{
         linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
         presentation_time::server::wp_presentation_feedback::Kind,
@@ -32,7 +32,7 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::{render::Elem, state::Rune};
+use crate::{render::Final, state::Rune};
 
 pub enum Backend {
     /// taken out of the state while it draws
@@ -62,7 +62,7 @@ impl Backend {
     }
 
     /// Draws a frame. Tells whether anything changed; nothing at all when there is no screen to draw on.
-    pub fn draw(&mut self, elements: &[Elem]) -> Option<(bool, RenderElementStates)> {
+    pub fn draw(&mut self, elements: &[Final]) -> Option<(bool, RenderElementStates)> {
         match self {
             Self::Busy => None,
             Self::Headless(b) => b.draw(elements),
@@ -86,6 +86,19 @@ impl Backend {
     /// Whether the last frame got lost, so it has to be drawn again.
     pub fn take_failed(&mut self) -> bool {
         if let Self::Drm(b) = self { b.take_failed() } else { false }
+    }
+
+    /// Turns the monitor off until `wake`.
+    pub fn blank(&mut self) {
+        if let Self::Drm(b) = self {
+            b.blank();
+        }
+    }
+
+    pub fn wake(&mut self) {
+        if let Self::Drm(b) = self {
+            b.forget_frames();
+        }
     }
 
     pub fn set_leds(&mut self, leds: LedState) {
@@ -115,7 +128,8 @@ impl Rune {
     pub fn set_screen(&mut self, name: &str, size: Size<i32, Physical>, refresh: i32, millimetres: (i32, i32)) {
         let mode = Mode { size, refresh };
         if self.output.is_none() {
-            self.pointer.set_location((size.w as f64 / 2.0, size.h as f64 / 2.0).into());
+            let zoom = self.zoom();
+            self.pointer.set_location((size.w as f64 / 2.0 / zoom, size.h as f64 / 2.0 / zoom).into());
         }
         let output = self.output.get_or_insert_with(|| {
             let physical = PhysicalProperties {
@@ -125,7 +139,9 @@ impl Rune {
             output.create_global::<Rune>(&self.dh);
             output
         });
-        output.change_current_state(Some(mode), None, None, Some((0, 0).into()));
+        let scale = self.config.screen.scale as f64;
+        let scale = if scale == 1.0 { Scale::Integer(1) } else { Scale::Fractional(scale) };
+        output.change_current_state(Some(mode), None, Some(scale), Some((0, 0).into()));
         output.set_preferred(mode);
         self.space.map_output(output, (0, 0));
         smithay::desktop::layer_map_for_output(output).arrange();
@@ -134,13 +150,14 @@ impl Rune {
         self.dress_x11();
         self.wm.jump = true;
         self.load_paper();
+        self.refit();
         self.arrange();
     }
 
     /// Looks which monitor is plugged in. Without one everything stays as it was, just unseen.
     pub fn find_monitor(&mut self) {
         let Backend::Drm(drm) = &mut self.backend else { return };
-        let found = drm.find_monitor();
+        let found = drm.find_monitor(&self.config.screen);
         if drm.take_failed() {
             // the frame on its way to the old one won't arrive
             self.frame_done();

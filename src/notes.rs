@@ -188,6 +188,9 @@ fn wrap(text: &str, cols: i32) -> Vec<String> {
     lines
 }
 
+/// The card that asks about a new screen setting.
+const TRIAL: u32 = u32::MAX - 1;
+
 pub struct Note {
     message: Message,
     /// told apart from the message it replaced, whose timer may still be running
@@ -364,8 +367,20 @@ impl Rune {
         self.add_note(Message { id: u32::MAX, app: "RuneWM".into(), summary: summary.into(), body: body.into(), timeout: 12_000, ..Default::default() });
     }
 
+    /// Asks whether the new look of the screen is any good. No answer is a no.
+    pub fn ask_to_keep(&mut self) {
+        let button = |key: &str, label: &str| (key.to_string(), label.to_string());
+        self.add_note(Message {
+            id: TRIAL, app: "RuneWM".into(), summary: "Keep the screen like this?".into(), timeout: 12_000,
+            actions: vec![button("keep", "Keep"), button("back", "Go back")], ..Default::default()
+        });
+    }
+
     pub fn drop_note(&mut self, id: u32, why: Gone) {
         let Some(i) = self.ui.notes.iter().position(|n| n.id() == id) else { return };
+        if id == TRIAL {
+            self.end_trial(false);
+        }
         let (note, now) = (self.ui.notes.remove(i), self.time());
         if self.config.look.leaves() && note.rect.size.w > 0 {
             let run = Run::new(now, 260, &self.config.look);
@@ -383,7 +398,9 @@ impl Rune {
             NotePart::Body => note.message.actions.iter().find(|(key, _)| key == "default").map(|(key, _)| key.clone()),
             NotePart::Action(i) => note.actions().nth(i).map(|(key, _)| key.clone()),
         };
-        if let Some(key) = key {
+        if id == TRIAL {
+            self.end_trial(key.as_deref() == Some("keep"));
+        } else if let Some(key) = key {
             // lets the app come to the front
             let token = self.proto.activation.create_external_token(None).0.to_string();
             self.tell("ActivationToken", (id, token));

@@ -49,6 +49,8 @@ pub struct Win {
     pub rect: Rect,
     /// Where it was, or would be, when floating.
     pub float_rect: Option<Rect>,
+    /// what that was, and its slack, before the window was snapped to a part of the screen
+    pub unsnapped: Option<(Rect, (i32, i32))>,
     /// The last size the app drew, to notice when it changes its own size.
     pub drawn: Size<i32, Logical>,
     /// pixels of a floating window's cells it doesn't need, right and bottom
@@ -175,6 +177,8 @@ pub struct Wm {
     last_id: u64,
     /// the next arrangement is just there, nothing glides to it
     pub jump: bool,
+    /// the size of the screen the floating windows were placed on
+    screen: Size<i32, Logical>,
     /// sliding to another workspace: where the view was
     camera: Option<(f32, Run)>,
     /// the workspace that is going, when they don't slide
@@ -327,7 +331,7 @@ fn app_id(window: &Window) -> String {
 }
 
 /// The one size a window can have, if it can't change it.
-fn fixed_size(window: &Window) -> Option<Size<i32, Logical>> {
+pub fn fixed_size(window: &Window) -> Option<Size<i32, Logical>> {
     let (min, max) = match window.underlying_surface() {
         WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
             let mut state = states.cached_state.get::<SurfaceCachedState>();
@@ -468,7 +472,7 @@ impl Rune {
         let (now, look) = (self.time(), &self.config.look);
         let mut win = Win {
             above: is_dialog(&window), id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
-            rect: area, float_rect: None, drawn, slack: (0, 0), geo: Geo::of(look),
+            rect: area, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo: Geo::of(look),
             frame: Default::default(), places: Default::default(), back: Id::new(), moves: Moves::default(), stretch: false,
             open: (look.open != Effect::Off).then(|| Run::new(now, 420, look)),
             had_focus: false, lit: None, old: None, live: None, last: None,
@@ -538,11 +542,16 @@ impl Rune {
 
     /// The settings that say how big frames are have changed: floating windows keep the size of the app.
     pub fn refit(&mut self) {
-        let area = self.usable();
+        let (area, screen) = (self.usable(), self.output_size());
+        // on another screen everything comes back into view; otherwise a window may go on hanging over the edge
+        let moved = std::mem::replace(&mut self.wm.screen, screen) != screen;
         for win in &mut self.wm.wins {
             win.geo = Geo::of(&self.config.look);
             if win.floating && let Some(at) = win.float_rect {
                 win.fit(&self.config.look, win.window.geometry().size, (at.x, at.y), area);
+                if !moved {
+                    win.float_rect = win.float_rect.map(|r| Rect { x: at.x, y: at.y, ..r }.within_reach(area));
+                }
             }
         }
     }

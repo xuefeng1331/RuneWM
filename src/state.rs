@@ -60,7 +60,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     xwayland::X11,
-    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock,
+    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock,
     motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
     session::Session,
     share::Share,
@@ -166,6 +166,16 @@ pub struct Rune {
     pub share: Share,
     /// how many of the last frame's pieces are the pointer
     pub pointer_parts: usize,
+    /// the last click on a title, to notice the second one
+    pub title_click: Option<(u64, Duration)>,
+    pub light: Light,
+    /// nobody is there, and the monitor is off
+    pub dark: bool,
+    pub last_touch: Duration,
+    /// the lock was already called because of that
+    pub left_alone: bool,
+    /// settings that are being tried out, and what they were
+    pub trial: Option<Vec<(&'static str, String)>>,
 }
 
 /// How many files a program may have open, as it was when we started.
@@ -194,6 +204,7 @@ impl Rune {
         // an app that hangs for a while mustn't be thrown out because the mouse moved over it: its messages wait here
         dh.set_default_max_buffer_size(8 << 20);
         let clock = Clock::new();
+        let last_touch = clock.now().into();
         let (config, config_wrong) = Config::first();
         let fonts = Fonts::load(&config.look.font)?;
 
@@ -268,7 +279,7 @@ impl Rune {
         };
 
         Ok(Self {
-            cursor: Cursor::load(&config.cursor, config.cursor_size),
+            cursor: Cursor::load(&config.cursor, config.cursor_pixels()),
             handle,
             running: true,
             dh,
@@ -314,6 +325,12 @@ impl Rune {
             portals: None,
             share: Share::default(),
             pointer_parts: 0,
+            title_click: None,
+            light: Light::default(),
+            dark: false,
+            last_touch,
+            left_alone: false,
+            trial: None,
         })
     }
 
@@ -333,6 +350,7 @@ impl Rune {
             return;
         }
         info!("new settings");
+        let monitor = |c: &Config| (c.screen.resolution, c.screen.refresh, c.screen.scale, c.screen.rotate);
         let old = std::mem::replace(&mut self.config, config);
         let new = &mut self.config;
         if new.look != old.look {
@@ -345,8 +363,8 @@ impl Rune {
                 Err(err) => warn!("font: {err}"),
             }
         }
-        if (&new.cursor, new.cursor_size) != (&old.cursor, old.cursor_size) {
-            self.cursor = Cursor::load(&new.cursor, new.cursor_size);
+        if (&new.cursor, new.cursor_pixels()) != (&old.cursor, old.cursor_pixels()) {
+            self.cursor = Cursor::load(&new.cursor, new.cursor_pixels());
             self.dress_x11();
         }
         if self.config.keyboard != old.keyboard {
@@ -354,6 +372,10 @@ impl Rune {
             if let Err(err) = keyboard.set_xkb_config(self, XkbConfig { layout: &layout, ..Default::default() }) {
                 self.say("Settings", &format!("keyboard = {layout} doesn't work: {err}"));
             }
+        }
+        if monitor(&self.config) != monitor(&old) {
+            self.apply_screen();
+            self.tell_scale();
         }
         if let Some(menu) = &mut self.ui.menu {
             menu.refresh(&self.config);

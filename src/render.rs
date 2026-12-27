@@ -9,13 +9,13 @@ use smithay::{
             Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
             element::{
-                Id, Kind, RenderElementStates, default_primary_scanout_output_compare,
+                Element, Id, Kind, RenderElement, RenderElementStates, UnderlyingStorage, default_primary_scanout_output_compare,
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::SolidColorRenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::CropRenderElement,
+                utils::{CropRenderElement, RescaleRenderElement},
             },
-            gles::{GlesRenderer, GlesTexture},
+            gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture},
             utils::CommitCounter,
         },
     },
@@ -34,7 +34,7 @@ use smithay::{
         wayland_server::protocol::wl_surface::WlSurface,
     },
     render_elements,
-    utils::{IsAlive, Logical, Physical, Point, Rectangle, Size, Transform},
+    utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{compositor::with_states, seat::WaylandFocus, shell::wlr_layer::Layer},
 };
 use tracing::warn;
@@ -42,13 +42,14 @@ use tracing::warn;
 use crate::{
     art,
     backend::Backend,
-    canvas::{Px, px},
+    canvas::{Picture, Px, px},
     config::{Effect, Look, Switch},
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
-    motion::{Fx, Ghost, Glass, Run, ease, pose},
+    motion::{Fx, Ghost, Glass, Moves, Run, ease, pose},
     shell::Win,
+    snap::{self, Preview},
     state::Rune,
     text::{CH, CW, Fonts, Grid, Rgb, Style, color},
     theme,
@@ -62,6 +63,61 @@ render_elements! {
     Text=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
     Glass=Glass,
+}
+
+render_elements! {
+    /// What goes to the monitor: everything as big as the user wants it, under a tinted glass.
+    pub Final<=GlesRenderer>;
+    Elem=RescaleRenderElement<Elem>,
+    Tint=Tint,
+}
+
+/// Colours the light of the whole screen, as real glass would: each part of it is multiplied.
+pub struct Tint {
+    id: Id,
+    area: Rectangle<i32, Physical>,
+    light: [f32; 3],
+}
+
+impl Element for Tint {
+    fn id(&self) -> &Id {
+        &self.id
+    }
+    fn current_commit(&self) -> CommitCounter {
+        // the same light, the same number
+        CommitCounter::from(self.light.iter().fold(0, |n, part| n * 1001 + (part * 1000.0) as usize))
+    }
+    fn src(&self) -> Rectangle<f64, smithay::utils::Buffer> {
+        Rectangle::from_size((1.0, 1.0).into())
+    }
+    fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
+        self.area
+    }
+}
+
+impl RenderElement<GlesRenderer> for Tint {
+    fn draw(
+        &self, frame: &mut GlesFrame<'_, '_>, _: Rectangle<f64, smithay::utils::Buffer>, dst: Rectangle<i32, Physical>,
+        damage: &[Rectangle<i32, Physical>], _: &[Rectangle<i32, Physical>],
+    ) -> Result<(), GlesError> {
+        use smithay::backend::renderer::gles::ffi;
+        // SAFETY: only how colours are mixed, and it is put back
+        frame.with_context(|gl| unsafe { gl.BlendFunc(ffi::ZERO, ffi::SRC_COLOR) })?;
+        let [r, g, b] = self.light;
+        // not quite solid, or nothing would be mixed at all
+        let drawn = frame.draw_solid(dst, damage, [r, g, b, 0.999].into());
+        // SAFETY: as above
+        frame.with_context(|gl| unsafe { gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA) })?;
+        drawn
+    }
+    fn underlying_storage(&self, _: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
+        None
+    }
+}
+
+/// Elements given in our own pixels, for a picture in real ones.
+pub fn zoomed(elements: Vec<Elem>, zoom: f64) -> Vec<Final> {
+    elements.into_iter().map(|e| RescaleRenderElement::from_element(e, (0, 0).into(), zoom).into()).collect()
 }
 
 /// Only to be seen when there is nothing at all, such as a lock that shows nothing.
@@ -85,13 +141,15 @@ pub enum Outcome {
     Paused,
 }
 
-/// Puts a picture of ours on screen, stretched if a size is given.
+/// Puts a picture of ours on screen, stretched if a size is given. Without one it is as big as it was painted.
 pub fn picture(
     renderer: &mut GlesRenderer, buffer: &MemoryRenderBuffer, at: Point<i32, Logical>, size: Option<Size<i32, Logical>>,
     alpha: f32, out: &mut Vec<Elem>,
 ) {
-    let at = at.to_physical(1).to_f64();
-    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, Some(alpha), None, size, Kind::Unspecified) {
+    let (at, real) = (at.to_physical(1).to_f64(), buffer.size());
+    let (own, painted) = crate::canvas::unzoomed(real.w, real.h);
+    let (whole, size) = (Rectangle::from_size(painted), size.unwrap_or(own));
+    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, Some(alpha), Some(whole), Some(size), Kind::Unspecified) {
         Ok(elem) => out.push(elem.into()),
         Err(err) => warn!("could not upload a picture: {err}"),
     }
@@ -286,14 +344,28 @@ impl Rune {
 
     fn render(&mut self) -> Outcome {
         let Some(output) = self.output.clone() else { return Outcome::Paused };
+        if self.dark {
+            self.confirm_lock();
+            return Outcome::Paused;
+        }
+        let (now, zoom) = (self.time(), self.zoom());
+        let turning = self.turn_light(now);
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
-        let elements = backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default();
+        let mut elements = zoomed(backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default(), zoom);
+        // only the eyes in front of the monitor get to see this one
+        let light = self.light();
+        if light != [1.0; 3] {
+            elements.insert(0, Tint { id: self.ui.tint.clone(), area: Rectangle::from_size(self.pixels()), light }.into());
+        }
         let result = backend.draw(&elements);
+        if light != [1.0; 3] {
+            elements.remove(0);
+        }
         if result.is_some() && let Some(renderer) = backend.renderer() {
             self.send_casts(renderer, &elements, self.pointer_parts);
         }
         drop(elements);
-        if self.moving {
+        if self.moving || turning {
             self.queue_redraw();
         }
         let drew = matches!(result, Some((true, _)));
@@ -346,8 +418,9 @@ impl Rune {
     /// Everything on screen, front to back.
     pub fn elements(&mut self, renderer: &mut GlesRenderer, with_cursor: bool) -> Vec<Elem> {
         let Some(output) = self.output.clone() else { return Vec::new() };
-        let (now, screen) = (self.time(), self.output_size());
+        let (now, screen, pixels, zoom) = (self.time(), self.output_size(), self.pixels(), self.zoom());
         let size = (screen.w, screen.h);
+        crate::canvas::set_zoom(zoom as f32);
         self.moving = false;
         if self.fx.is_none() {
             self.fx = Some(Fx::new(renderer, &mut self.fonts));
@@ -385,7 +458,9 @@ impl Rune {
         let hot = self.hot_part();
         let hot_bar = if let Hit::Bar(part) = self.hover { part } else { None };
         let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
-        let carrying = matches!(self.drag, Some(Drag::Move { moved: true, .. }));
+        let carried = self.drag.as_ref().filter(|d| matches!(d, Drag::Move { moved: true, .. })).map(|d| d.id());
+        let carrying = carried.is_some();
+        let landing = self.landing().map(|l| l.rect()).map(|r| px(r.x * CW, r.y * CH, r.w * CW, r.h * CH));
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
         let Self { ui, wm, fonts, fx, config, ghosts, moving, share, .. } = self;
@@ -399,7 +474,34 @@ impl Rune {
         if let Some(menu) = &mut ui.menu {
             *moving |= menu.draw(look, fonts, now);
         }
+        match (landing, &mut ui.preview) {
+            (Some(place), preview) => {
+                let new = || Preview { picture: Picture::default(), moves: Moves::default(), came: Run::new(now, 300, look), going: None };
+                let p = preview.take_if(|p| p.going.is_none()).unwrap_or_else(new);
+                let p = preview.insert(p);
+                p.moves.go(place, now, 200, look);
+                let size = (place.size.w, place.size.h);
+                p.picture.show((look.stamp, size), || snap::preview(size, look, fonts));
+            }
+            (None, Some(p)) if p.going.is_none() => p.going = Some(Run::new(now, 220, look)),
+            _ => {}
+        }
+        ui.preview.take_if(|p| p.going.is_some_and(|run| run.over(now)));
         let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen };
+        let mut pane = Vec::new();
+        if let Some(p) = &ui.preview {
+            let (t, shown) = (p.came.at(now), p.moves.shown(now));
+            *moving |= t < 1.0 || p.going.is_some() || p.moves.moving(now);
+            let there = p.going.map_or(ease(t), |run| 1.0 - run.at(now));
+            if t < 1.0 && look.open == Effect::Runes {
+                pen.appear(Effect::Runes, &p.picture.buffer, shown, t, &mut pane);
+            } else {
+                picture(pen.renderer, &p.picture.buffer, shown.loc, Some(shown.size), there, &mut pane);
+            }
+            let inset = look.gaps / 2 + 3;
+            let glass = px(shown.loc.x + inset, shown.loc.y + inset, (shown.size.w - 2 * inset).max(1), (shown.size.h - 2 * inset).max(1));
+            pane.push(solid(&ui.pane, glass, look.theme.accent, 0.16 * there, look.stamp as usize * 1001 + (there * 1000.0) as usize));
+        }
 
         // the menu, the one that just went, and the shade under them
         let mut shade = 0.0f32;
@@ -443,6 +545,10 @@ impl Rune {
             for ghost in ghosts.iter().filter(|g| g.ws == *ws) {
                 pen.ghost(ghost, offset, &mut here);
             }
+            // it goes out over the window that has landed there
+            if carried.is_none() && *ws == wm.ws {
+                here.append(&mut pane);
+            }
             let ids: Vec<u64> = wm.stack(*ws, !covered).iter().map(|w| w.id).collect();
             for id in ids {
                 let Some(win) = wm.get_mut(id) else { continue };
@@ -462,6 +568,9 @@ impl Rune {
                 }
                 let hot = hot.and_then(|(at, part)| (at == id).then_some(part));
                 *moving |= pen.window(win, offset, hot, &mut here);
+                if carried == Some(id) {
+                    here.append(&mut pane);
+                }
             }
             if *amount >= 1.0 {
                 windows.extend(here);
@@ -500,7 +609,9 @@ impl Rune {
                 picture(pen.renderer, &flake, at, None, 1.0, &mut out);
             }
         }
-        let cells = ((screen.w + CW - 1) / CW, (screen.h + CH - 1) / CH);
+        let cells = paper_cells(pixels);
+        let tall = |cells: (i32, i32)| ((cells.0 * CW) as f64 / zoom, (cells.1 * CH) as f64 / zoom);
+        let paper_size = Size::from(tall(cells)).to_i32_round();
         let tick = if raining { ui.snow.ticks() } else { 0 };
         let key = (look.stamp, cells, ui.paper.is_some());
         if ui.paper_key != Some((key, tick)) {
@@ -514,7 +625,7 @@ impl Rune {
             let mut old = None;
             if new && look.animations && ui.paper_key.is_some() {
                 let mut before = Vec::new();
-                picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), None, 1.0, &mut before);
+                picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut before);
                 old = pen.fx.shoot(pen.renderer, screen, before, None, None);
             }
             ui.wallpaper.update(grid, pen.fonts);
@@ -525,7 +636,7 @@ impl Rune {
         }
         ui.intro.take_if(|intro| intro.run.over(now));
         let mut paper = Vec::new();
-        picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), None, 1.0, &mut paper);
+        picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut paper);
         match &mut ui.intro {
             // it writes itself over the one before
             Some(intro) => {
@@ -589,7 +700,7 @@ impl Rune {
 
     /// Turns the user's picture into a wallpaper, aside, because it can take a while.
     pub fn load_paper(&mut self) {
-        let (look, screen) = (self.config.look.clone(), self.output_size());
+        let (look, cells) = (self.config.look.clone(), paper_cells(self.pixels()));
         if art::ours(&look.wallpaper) {
             self.ui.paper = None;
             return;
@@ -615,7 +726,7 @@ impl Rune {
             state.queue_redraw();
         });
         if added.is_ok() {
-            std::thread::spawn(move || out.send(art::picture(&look, (screen.w + CW - 1) / CW, (screen.h + CH - 1) / CH)));
+            std::thread::spawn(move || out.send(art::picture(&look, cells.0, cells.1)));
         }
     }
 
@@ -624,6 +735,9 @@ impl Rune {
         if matches!(&self.cursor_status, CursorImageStatus::Surface(s) if !s.alive()) {
             self.cursor_status = CursorImageStatus::default_named();
         }
+        // the monitor puts a cursor on top by itself, and that one wouldn't be tinted
+        let kind = if self.light() == [1.0; 3] { Kind::Cursor } else { Kind::Unspecified };
+        let zoom = self.zoom();
         match &self.cursor_status {
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Surface(surface) => {
@@ -631,13 +745,16 @@ impl Rune {
                     states.data_map.get::<CursorImageSurfaceData>().map(|d| d.lock().unwrap().hotspot).unwrap_or_default()
                 });
                 let at = (at - hot.to_f64()).to_physical(1.0).to_i32_round();
-                out.extend(tree(renderer, surface, at, Kind::Cursor));
+                out.extend(tree(renderer, surface, at, kind));
             }
             CursorImageStatus::Named(icon) => {
                 let now = self.clock.now().into();
                 let (frame, next) = self.cursor.frame(*icon, now);
-                let at = at.to_physical(1.0).to_i32_round::<i32>() - Point::from(frame.hot);
-                match MemoryRenderBufferRenderElement::from_buffer(renderer, at.to_f64(), &frame.buffer, None, None, None, Kind::Cursor) {
+                let (real, own) = (frame.buffer.size(), |n: i32| (n as f64 / zoom).round() as i32);
+                let at = at.to_physical(1.0).to_i32_round::<i32>() - Point::from((own(frame.hot.0), own(frame.hot.1)));
+                let whole = Rectangle::from_size((real.w as f64, real.h as f64).into());
+                let size = Size::from((own(real.w), own(real.h)));
+                match MemoryRenderBufferRenderElement::from_buffer(renderer, at.to_f64(), &frame.buffer, None, Some(whole), Some(size), kind) {
                     Ok(elem) => out.push(elem.into()),
                     Err(err) => warn!("could not upload the cursor: {err}"),
                 }
@@ -732,17 +849,17 @@ impl Rune {
     /// The screen as tightly packed B, G, R, x rows.
     pub fn screenshot(&mut self, with_cursor: bool) -> Result<(Size<i32, Physical>, Vec<u8>), String> {
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
-        let size = self.output_size().to_physical(1);
+        let (size, zoom) = (self.pixels(), self.zoom());
         let result = backend.renderer().ok_or("no renderer".to_string()).and_then(|renderer| {
             let elements = self.elements(renderer, with_cursor);
-            paint(renderer, size, &elements).map_err(|err| err.to_string())
+            paint(renderer, size, &zoomed(elements, zoom)).map_err(|err| err.to_string())
         });
         self.backend = backend;
         result.map(|pixels| (size, pixels))
     }
 }
 
-pub fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &[Elem]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &[Final]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let buffer = size.to_logical(1).to_buffer(1, Transform::Normal);
     let mut texture: GlesTexture = renderer.create_buffer(Fourcc::Xrgb8888, buffer)?;
     let mut target = renderer.bind(&mut texture)?;
@@ -751,6 +868,11 @@ pub fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &
         .map_err(|err| err.to_string())?;
     let mapping = renderer.copy_framebuffer(&target, Rectangle::from_size(buffer), Fourcc::Xrgb8888)?;
     Ok(renderer.map_texture(&mapping)?.to_vec())
+}
+
+/// The wallpaper is letters too, and always as many as fit.
+fn paper_cells(pixels: Size<i32, Physical>) -> (i32, i32) {
+    ((pixels.w + CW - 1) / CW, (pixels.h + CH - 1) / CH)
 }
 
 /// Under the text, or above it where there is no room, and never off the screen.

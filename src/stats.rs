@@ -111,6 +111,13 @@ pub fn clock(format: &std::ffi::CStr) -> String {
     String::from_utf8_lossy(&buffer[..len]).into_owned()
 }
 
+/// Minutes since midnight, here.
+pub fn minute_of_day() -> i32 {
+    let text = clock(c"%H %M");
+    let mut parts = text.split(' ').map(|n| n.parse().unwrap_or(0));
+    parts.next().unwrap_or(0) * 60 + parts.next().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

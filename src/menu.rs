@@ -128,7 +128,10 @@ impl Menu {
     fn new(kind: Kind, items: Vec<Item>, width: i32, screen: Px, open: Run) -> Self {
         let wanted = if kind == Kind::Apps { 12 } else { items.len().max(1) };
         let (w, h, rows) = if kind == Kind::Power {
-            (items.len() as i32 * CARD + 2 * PAD, CARD + 2 * PAD, items.len())
+            let n = items.len().max(1) as i32;
+            // narrower where they wouldn't fit side by side
+            let wide = CARD.min((screen.size.w - 4 * PAD) / n);
+            (n * wide + 2 * PAD, CARD + 2 * PAD, items.len())
         } else {
             let rows = (wanted as i32).min((screen.size.h - HEAD - 6 * PAD) / ROW).max(1);
             (width.min(screen.size.w - 2 * PAD), HEAD + rows * ROW + PAD, rows as usize)
@@ -254,7 +257,8 @@ impl Menu {
     /// Where a line is in the picture; `row` counts from the top of what is shown.
     fn spot(&self, row: f32) -> Px {
         if self.kind == Kind::Power {
-            px(PAD + (row * CARD as f32) as i32, PAD, CARD, CARD)
+            let wide = (self.rect.size.w - 2 * PAD) / self.rows as i32;
+            px(PAD + (row * wide as f32) as i32, PAD, wide, CARD)
         } else {
             px(PAD, HEAD + (row * ROW as f32) as i32, self.rect.size.w - 2 * PAD, ROW)
         }

@@ -125,7 +125,10 @@ impl Rune {
                 let state = if number(1)? != 0.0 { KeyState::Pressed } else { KeyState::Released };
                 self.on_key((number(0)? as u32 + 8).into(), state, time);
             }
-            "motion" => self.on_motion_to((number(0)?, number(1)?).into(), time),
+            "motion" => {
+                self.touched();
+                self.on_motion_to((number(0)?, number(1)?).into(), time)
+            }
             "move" => {
                 let delta = (number(0)?, number(1)?).into();
                 self.on_motion(delta, delta, self.time().as_micros() as u64);
@@ -154,7 +157,12 @@ impl Rune {
         let focus = self.wm.focused().unwrap_or(0);
         let _ = writeln!(out, "screen {} {}\nworkspace {}\nfocus {focus}", size.w, size.h, self.wm.ws + 1);
         let _ = writeln!(out, "pointer {:.1} {:.1}", at.x, at.y);
+        let [r, g, b] = self.light();
+        let _ = writeln!(out, "light {r:.2} {g:.2} {b:.2}\ndark {}\nscale {}", self.dark, self.zoom());
         let rect = |r: crate::canvas::Px| format!("{} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
+        if let Some(r) = self.landing().map(|l| l.rect()) {
+            let _ = writeln!(out, "landing {} {} {} {}", r.x, r.y, r.w, r.h);
+        }
         for (r, part) in &self.ui.parts {
             let name = format!("{part:?}").to_lowercase().replace(['(', ')'], "");
             let _ = writeln!(out, "bar-{name} {}", rect(*r));

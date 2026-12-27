@@ -45,7 +45,7 @@ use smithay::{
 };
 use tracing::{debug, warn};
 
-use crate::{render::{BACKGROUND, Elem, paint}, state::Rune, text::color};
+use crate::{render::{BACKGROUND, Final, paint}, state::Rune, text::color};
 
 pub enum Event {
     /// Programs can find the stream under this number.
@@ -289,7 +289,7 @@ impl Cast {
     }
 
     /// Sends a picture if it is different from the last. Tells how long to wait if it was too early for that.
-    pub fn send(&mut self, renderer: &mut GlesRenderer, handle: &LoopHandle<'static, Rune>, elements: &[Elem], now: Duration) -> Option<Duration> {
+    pub fn send(&mut self, renderer: &mut GlesRenderer, handle: &LoopHandle<'static, Rune>, elements: &[Final], now: Duration) -> Option<Duration> {
         let (size, apart) = {
             let shared = self.shared.borrow();
             let (size, _) = shared.agreed.filter(|(size, _)| shared.watched && *size == shared.size)?;

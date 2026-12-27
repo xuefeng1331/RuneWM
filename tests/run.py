@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every test_* function in tests/t_*.py, four at a time, each in its own hidden WM.
 
-    tests/run.py [words in the test's name]
+    tests/run.py [words in the test's name, or a whole file such as t_snap]
 """
 
 import importlib
@@ -35,7 +35,7 @@ if __name__ == "__main__":
     tests = [(p.stem, name) for p in sorted(Path(__file__).parent.glob("t_*.py"))
              for name in dir(importlib.import_module(p.stem)) if name.startswith("test_")]
     if sys.argv[1:]:
-        tests = [t for t in tests if any(w in t[1] for w in sys.argv[1:])]
+        tests = [t for t in tests if any(w in t[1] or w == t[0] for w in sys.argv[1:])]
     failed = 0
     with ProcessPoolExecutor(4, max_tasks_per_child=1) as pool:
         for job in as_completed([pool.submit(run, *t) for t in tests]):

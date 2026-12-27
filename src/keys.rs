@@ -8,6 +8,7 @@ use crate::{
     input::{Action, Area},
     layout::Dir,
     shell::WORKSPACES,
+    snap::EDGES,
 };
 
 /// In the words of the config file.
@@ -28,6 +29,10 @@ super+shift+f = maximize
 super+alt+space = float
 super+j = flip
 super+c = center
+super+ctrl+alt+left = snap left
+super+ctrl+alt+right = snap right
+super+ctrl+alt+up = snap top
+super+ctrl+alt+down = snap bottom
 super+m = minimize
 super+shift+m = restore
 super+d = desktop
@@ -81,6 +86,8 @@ ctrl+print = screenshot window
 super+shift+s = screenshot
 volumeup = volume +5
 volumedown = volume -5
+brightnessup = set brightness +5
+brightnessdown = set brightness -5
 mute = mute
 micmute = mic
 play = player play-pause
@@ -159,6 +166,8 @@ fn sym(name: &str) -> Option<Keysym> {
         "pagedown" => "Next",
         "volumeup" => "XF86AudioRaiseVolume",
         "volumedown" => "XF86AudioLowerVolume",
+        "brightnessup" => "XF86MonBrightnessUp",
+        "brightnessdown" => "XF86MonBrightnessDown",
         "mute" => "XF86AudioMute",
         "micmute" => "XF86AudioMicMute",
         "play" => "XF86AudioPlay",
@@ -189,9 +198,13 @@ pub fn action(text: &str) -> Result<Action, String> {
     let ws = || rest.parse().ok().filter(|n| (1..=WORKSPACES).contains(n)).map(|n| n - 1)
         .ok_or(format!("{word} needs a workspace from 1 to {WORKSPACES}, got {rest:?}"));
     let found = match word {
+        "set" => return rest.split_once(' ').map(|(key, value)| A::Set(key.into(), value.trim().into()))
+            .ok_or(format!("set needs a setting and a value, got {rest:?}")),
         "run" if !rest.is_empty() => return Ok(A::Run(rest.into())),
         "focus" => return dir().map(A::Focus),
         "push" => return dir().map(A::Push),
+        "snap" => return EDGES.iter().position(|e| *e == rest).map(A::Snap)
+            .ok_or(format!("snap needs one of {}, got {rest:?}", EDGES.join(", "))),
         "workspace" if rest == "back" => return Ok(A::Back),
         "workspace" => return ws().map(A::Go),
         "take" if rest == "next" => return Ok(A::Step(1)),
@@ -270,7 +283,7 @@ mod tests {
         assert_eq!(binds.find(logo, Keysym::q), None);
         binds.add("super+f5 = workspace 3").unwrap();
         assert_eq!(binds.find(logo, Keysym::F5), Some(Action::Go(2)));
-        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "= close"] {
+        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set gaps", "= close"] {
             assert!(binds.add(bad).is_err(), "{bad}");
         }
     }

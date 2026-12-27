@@ -156,7 +156,8 @@ impl Fx {
         let mut letters = Picture::default();
         let row: String = SHADES.chars().chain(runes()).collect();
         letters.show((), || {
-            let mut canvas = Canvas::new(row.chars().count() as i32 * CW, CH);
+            // the shader knows how big they are
+            let mut canvas = Canvas::zoomed(row.chars().count() as i32 * CW, CH, 1.0);
             canvas.text(fonts, 0, 0, &row, 0xffffff, true);
             canvas
         });

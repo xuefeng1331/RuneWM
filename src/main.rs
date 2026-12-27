@@ -5,6 +5,7 @@ mod canvas;
 mod cast;
 mod config;
 mod cursor;
+mod display;
 mod frame;
 mod handlers;
 mod input;
@@ -20,6 +21,7 @@ mod screencopy;
 mod session;
 mod share;
 mod shell;
+mod snap;
 mod snow;
 mod state;
 mod stats;
@@ -152,7 +154,8 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     };
     let mut state = Rune::new(handle.clone(), Display::new()?, backend)?;
     match screen {
-        Some((name, size, refresh)) => state.set_screen(name, size, refresh, (0, 0)),
+        // the settings may want another size
+        Some((name, size, refresh)) => { state.set_screen(name, size, refresh, (0, 0)); state.apply_screen() }
         None => state.find_monitor(),
     }
     state.offer_formats();
@@ -175,6 +178,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         state.queue_redraw();
         TimeoutAction::ToDuration(to_next())
     }).map_err(|err| err.error)?;
+    state.watch_idle();
     stop_on_signals(&handle)?;
     let _socket = ipc::listen(&handle, &state.socket)?;
 
