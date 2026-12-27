@@ -260,6 +260,18 @@ pub fn shrink(data: &[u8], w: i32, h: i32, size: i32) -> Vec<u8> {
 
 /// The file of an icon with this name.
 pub fn find(name: &str, own: Option<PathBuf>) -> Option<PathBuf> {
+    find_in(name, own, &["48x48", "48", "64x64", "scalable", "symbolic", "32x32", "32", "24x24", "24", "22x22", "22", "128x128", "256x256", "16x16", "16"])
+}
+
+/// The same for a picture that will be shown this big.
+pub fn find_for(name: &str, size: i32) -> Option<PathBuf> {
+    if size <= 48 {
+        return find(name, None);
+    }
+    find_in(name, None, &["scalable", "128x128", "256x256", "96x96", "512x512", "64x64", "64", "48x48", "48", "32x32", "32", "symbolic"])
+}
+
+fn find_in(name: &str, own: Option<PathBuf>, sizes: &[&str]) -> Option<PathBuf> {
     if name.starts_with('/') {
         return Some(PathBuf::from(name)).filter(|p| p.is_file());
     }
@@ -275,7 +287,7 @@ pub fn find(name: &str, own: Option<PathBuf>) -> Option<PathBuf> {
     let roots = own.into_iter().chain([home.join(".local/share/icons")]).chain(std::env::split_paths(&shared).map(|d| d.join("icons")));
     for root in roots {
         for theme in ["hicolor", "breeze", "Papirus", "Adwaita", "breeze-dark"] {
-            for size in ["48x48", "48", "64x64", "scalable", "symbolic", "32x32", "32", "24x24", "24", "22x22", "22", "128x128", "256x256", "16x16", "16"] {
+            for size in sizes {
                 for kind in ["apps", "status", "panel", "devices", "actions", "places", "mimetypes"] {
                     if let Some(found) = file(&root.join(theme).join(size).join(kind)).or_else(|| file(&root.join(theme).join(kind).join(size))) {
                         return Some(found);

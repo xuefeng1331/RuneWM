@@ -97,6 +97,16 @@ named!(/// What makes a press on a touchpad a right click.
     PadClick { Usual = "usual", Areas = "areas", Fingers = "fingers" });
 named!(PadScroll { Fingers = "fingers", Edge = "edge" });
 named!(HoldScroll { Off = "off", Middle = "middle", Back = "back", Forward = "forward" });
+named!(/// What shows which line of a menu is meant.
+    MenuMark { Panel = "panel", Line = "line", Letter = "letter", Invert = "invert" });
+named!(/// Where a menu opens. Button is at what opened it in the bar.
+    MenuAt { Middle = "middle", Top = "top", Bottom = "bottom", Left = "left", Right = "right", Button = "button" });
+named!(AppsView { List = "list", Grid = "grid" });
+named!(AppIcons { Off = "off", Runes = "runes", Signs = "signs", Pictures = "pictures" });
+named!(AppOrder { Name = "name", Often = "often", Last = "last" });
+named!(PowerView { Row = "row", List = "list" });
+named!(WindowsView { List = "list", Pictures = "pictures" });
+named!(WindowsOf { All = "all", Workspace = "workspace" });
 named!(OverviewShows { Windows = "windows", Names = "names" });
 named!(/// What is behind the last window when a key goes on.
     Beyond { Stop = "stop", Around = "around", Workspace = "workspace" });
@@ -379,6 +389,7 @@ pub struct Look {
     pub bars: BarLook,
     /// a letter for each of the ten
     pub workspace_letters: String,
+    pub lists: Lists,
     /// left, centre, right
     pub modules: [Vec<Module>; 3],
     pub own: Vec<OwnPart>,
@@ -640,6 +651,59 @@ impl Default for Widgets {
     }
 }
 
+/// The app menu, the power menu and the list of windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lists {
+    /// how high a line is
+    pub row: i32,
+    pub mark: MenuMark,
+    pub letter: String,
+    /// how dark the screen gets behind a menu, percent
+    pub dim: i32,
+    pub apps_view: AppsView,
+    pub apps_rows: i32,
+    pub apps_columns: i32,
+    pub apps_width: i32,
+    pub apps_at: MenuAt,
+    pub apps_icons: AppIcons,
+    pub apps_icon_size: i32,
+    pub apps_notes: bool,
+    pub apps_order: AppOrder,
+    pub apps_first: String,
+    pub apps_hidden: String,
+    /// what else an app can do, such as a new private window
+    pub apps_more: bool,
+    pub apps_sums: bool,
+    pub apps_commands: bool,
+    /// nothing, or the address of a search
+    pub apps_web: String,
+    pub power_items: String,
+    pub power_view: PowerView,
+    pub power_names: bool,
+    pub power_ask: bool,
+    pub power_size: i32,
+    pub power_at: MenuAt,
+    pub windows_view: WindowsView,
+    pub windows_of: WindowsOf,
+    pub windows_width: i32,
+    pub windows_size: i32,
+    pub windows_at: MenuAt,
+}
+
+impl Default for Lists {
+    fn default() -> Self {
+        Self {
+            row: 34, mark: MenuMark::Panel, letter: "›".into(), dim: 45,
+            apps_view: AppsView::List, apps_rows: 12, apps_columns: 5, apps_width: 600, apps_at: MenuAt::Middle, apps_icons: AppIcons::Off,
+            apps_icon_size: 48, apps_notes: false, apps_order: AppOrder::Name, apps_first: String::new(), apps_hidden: String::new(),
+            apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(),
+            power_items: "lock suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
+            power_size: 38, power_at: MenuAt::Middle,
+            windows_view: WindowsView::List, windows_of: WindowsOf::All, windows_width: 760, windows_size: 300, windows_at: MenuAt::Middle,
+        }
+    }
+}
+
 /// All workspaces at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
@@ -837,6 +901,7 @@ impl Default for Look {
             bar_workspaces: 5,
             bars: BarLook::default(),
             workspace_letters: "1234567890".into(),
+            lists: Lists::default(),
             modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![
                 M::Media, M::Cpu, M::Ram, M::Tray, M::Ime, M::Language, M::Volume, M::Mic, M::Network, M::Bluetooth, M::Brightness, M::Battery, M::Notifications,
                 M::Settings, M::Power,
@@ -1151,6 +1216,15 @@ fields! {
     "title_shows" => look.bars.title, "title_length" => look.bars.title_length,
     "workspace_marker" => look.bars.marker, "workspace_empty" => look.bars.empty, "workspace_size" => look.bars.slot,
     "workspace_letters" => look.workspace_letters,
+    "menu_row" => look.lists.row, "menu_mark" => look.lists.mark, "menu_letter" => look.lists.letter, "menu_dim" => look.lists.dim,
+    "apps_view" => look.lists.apps_view, "apps_rows" => look.lists.apps_rows, "apps_columns" => look.lists.apps_columns, "apps_width" => look.lists.apps_width,
+    "apps_at" => look.lists.apps_at, "apps_icons" => look.lists.apps_icons, "apps_icon_size" => look.lists.apps_icon_size, "apps_notes" => look.lists.apps_notes,
+    "apps_order" => look.lists.apps_order, "apps_first" => look.lists.apps_first, "apps_hidden" => look.lists.apps_hidden, "apps_more" => look.lists.apps_more,
+    "apps_sums" => look.lists.apps_sums, "apps_commands" => look.lists.apps_commands, "apps_web" => look.lists.apps_web,
+    "power_items" => look.lists.power_items, "power_view" => look.lists.power_view, "power_names" => look.lists.power_names, "power_ask" => look.lists.power_ask,
+    "power_size" => look.lists.power_size, "power_at" => look.lists.power_at,
+    "windows_view" => look.lists.windows_view, "windows_of" => look.lists.windows_of, "windows_width" => look.lists.windows_width,
+    "windows_size" => look.lists.windows_size, "windows_at" => look.lists.windows_at,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
@@ -1242,6 +1316,10 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
     let narrow = value.chars().all(|c| char_cols(c) == 1);
     let words: Vec<&str> = value.split_whitespace().collect();
     match key {
+        "menu_letter" if value.chars().count() != 1 || text_cols(value) > 2 => Some("needs one letter"),
+        "apps_web" if !value.is_empty() && !["https://", "http://"].iter().any(|s| value.starts_with(s)) => Some("needs an address that ends where the words go, such as https://duckduckgo.com/?q="),
+        "power_items" if value.split_whitespace().next().is_none() || value.split_whitespace().any(|w| crate::menu::Power::named(w).is_none()) =>
+            Some("needs some of the words lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
         "frame_text" if !narrow || value.chars().count() != 8 => Some("needs eight narrow letters, from the top left corner around"),
         "button_text" if words.len() != 3 || words.iter().any(|w| !(1..=5).contains(&text_cols(w))) => {
             Some("needs three short words: minimize, maximize and close")

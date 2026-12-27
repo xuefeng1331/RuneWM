@@ -1,6 +1,6 @@
 //! Turns the state into a picture, and decides when to draw the next one.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use smithay::{
     backend::{
@@ -47,9 +47,9 @@ use crate::{
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
-    motion::{Fx, Ghost, Moves, Run, Shown, ease, lerp, pose},
+    motion::{Fx, Ghost, Moves, Run, Shot, Shown, ease, lerp, pose},
     shapes::{self, Blend, Clip, Paint, Rounded, Shape, Trim, inset},
-    shell::Win,
+    shell::{Win, Wm},
     ways::{Course, Place, Way},
     snap::{self, Preview},
     state::Rune,
@@ -243,6 +243,27 @@ impl Pen<'_> {
     }
 
     /// Everything of a window, front to back; the shadow of a tile goes into `under`. Returns whether it is on the move.
+    /// A small picture of a window, in the middle of a place.
+    fn portrait(&mut self, shots: &mut HashMap<u64, (Shot, bool)>, wm: &mut Wm, id: u64, at: Px, alpha: f32) -> Option<Elem> {
+        let win = wm.get_mut(id)?;
+        let place = if win.fullscreen { Rectangle::from_size(self.screen) } else { win.moves.shown(self.now) };
+        if !shots.get(&id).is_some_and(|(_, fresh)| *fresh) {
+            let (mut here, mut below) = (Vec::new(), Vec::new());
+            // as it is, not as it comes
+            let open = win.open.take();
+            self.window(win, Point::default() - place.loc, None, &mut here, &mut below);
+            win.open = open;
+            here.append(&mut below);
+            let whole = self.fx.shoot(self.renderer, place.size, here, None, None)?;
+            shots.insert(id, (crate::overview::shrink(self.fx, self.renderer, whole, at.size)?, true));
+        }
+        let shot = &shots.get(&id)?.0;
+        let much = (at.size.w as f32 / place.size.w as f32).min(at.size.h as f32 / place.size.h as f32).min(1.0);
+        let size = ((place.size.w as f32 * much) as i32, (place.size.h as f32 * much) as i32);
+        let at = px(at.loc.x + (at.size.w - size.0) / 2, at.loc.y + (at.size.h - size.1) / 2, size.0.max(1), size.1.max(1));
+        Some(self.fx.plain(shot, at, alpha, None))
+    }
+
     pub fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
         let own = win.look.clone();
         let look = own.as_deref().unwrap_or(self.look);
@@ -737,6 +758,9 @@ impl Rune {
             let course = pen.course(look.notes_from, note.rect, Some(edge), Some(note.run));
             pen.appear(look.cards().1, course, &note.picture.buffer, note.rect, 1.0 - note.run.at(now), &mut out);
         }
+        if ui.menu.is_none() && ui.menu_gone.is_none() {
+            ui.shots.clear();
+        }
         // the menu, the one that just went, and the shade under them
         let mut shade = 0.0f32;
         let menus = ui.menu.iter().map(|m| match m.demo.filter(|(.., run)| !run.over(now)) {
@@ -746,6 +770,11 @@ impl Rune {
         }).chain(ui.menu_gone.iter().map(|(m, run)| (m, 1.0 - run.at(now), look.menus().1, look.menu_from)));
         for (menu, t, effect, way) in menus {
             *moving |= t < 1.0;
+            // small windows, once the menu is there
+            let there = ((t - 0.5) * 2.0).clamp(0.0, 1.0);
+            for (id, r) in menu.pictures() {
+                out.extend(pen.portrait(&mut ui.shots, wm, id, r, there));
+            }
             // it goes back to where it came from
             let course = pen.course(way, menu.rect, menu.button, Some(menu.demo.map_or(menu.open, |d| d.3)));
             pen.appear(effect, course, &menu.picture.buffer, menu.rect, t, &mut out);
@@ -758,7 +787,7 @@ impl Rune {
             picture(pen.renderer, &tip.picture.buffer, tip.rect.loc, None, 1.0, &mut out);
         }
         if shade > 0.0 {
-            out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, 0.45 * shade, (shade * 1000.0) as usize));
+            out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, look.lists.dim as f32 / 100.0 * shade, (shade * 1000.0) as usize));
         }
         layers(pen.renderer, Layer::Overlay, &mut out);
         let snow_at = out.len();

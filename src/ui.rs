@@ -51,6 +51,8 @@ pub struct Ui {
     pub tint: Id,
     /// where a dragged window would land
     pub preview: Option<Preview>,
+    /// small pictures of windows for their list, and whether they are as the windows are
+    pub shots: std::collections::HashMap<u64, (crate::motion::Shot, bool)>,
     /// all workspaces at once
     pub map: Option<crate::overview::Map>,
     pub pane: Id,
@@ -82,7 +84,7 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
-            paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, map: None, pane: Id::new(),
+            paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
         }

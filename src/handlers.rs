@@ -238,6 +238,9 @@ impl CompositorHandler for Rune {
             if root == *surface {
                 self.window_commit(surface);
             }
+            if !self.ui.shots.is_empty() && let Some(shot) = self.wm.id_of(&root).and_then(|id| self.ui.shots.get_mut(&id)) {
+                shot.1 = false;
+            }
             if let Some(map) = &mut self.ui.map && let Some(id) = self.wm.id_of(&root) {
                 map.changed(self.wm.get(id).map(|w| w.ws));
             }

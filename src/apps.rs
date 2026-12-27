@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     /// com.example.App, the name of its entry
     pub id: String,
@@ -16,6 +16,12 @@ pub struct App {
     pub command: String,
     /// other words it can be found by, lower case
     words: String,
+    /// what it is, in a few words
+    pub note: String,
+    pub icon: String,
+    pub categories: String,
+    /// what else it can do: a name and a command
+    pub more: Vec<(String, String)>,
 }
 
 /// Every app that wants to be in a menu, by name.
@@ -70,15 +76,28 @@ pub fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Optio
         return None;
     }
     let name = unescape(get("Name")?);
-    let mut command = without_codes(&unescape(get("Exec")?));
-    if on("Terminal") {
-        command = format!("{terminal} -e {command}");
-    }
-    if let Some(dir) = get("Path").filter(|d| !d.is_empty()) {
-        command = format!("cd '{}' && {command}", unescape(dir).replace('\'', r"'\''"));
-    }
+    let ready = |exec: &str| {
+        let mut command = without_codes(&unescape(exec));
+        if on("Terminal") {
+            command = format!("{terminal} -e {command}");
+        }
+        if let Some(dir) = get("Path").filter(|d| !d.is_empty()) {
+            command = format!("cd '{}' && {command}", unescape(dir).replace('\'', r"'\''"));
+        }
+        command
+    };
+    let command = ready(get("Exec")?);
+    let more = get("Actions").unwrap_or_default().split(';').filter(|a| !a.is_empty()).filter_map(|action| {
+        let title = format!("[Desktop Action {action}]");
+        let lines = || text.lines().map(str::trim).skip_while(|l| *l != title).skip(1).take_while(|l| !l.starts_with('['));
+        let get = |key: &str| lines().filter_map(|l| l.split_once('=')).find(|(k, _)| k.trim() == key).map(|(_, v)| v.trim());
+        Some((unescape(get("Name")?), ready(get("Exec")?)))
+    }).collect();
     let words = ["GenericName", "Keywords", "Exec"].iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ").to_lowercase();
-    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { id: String::new(), file: PathBuf::new(), name, command, words })
+    let note = unescape(get("GenericName").filter(|n| !n.is_empty()).or(get("Comment")).unwrap_or_default());
+    (!name.trim().is_empty() && !command.trim().is_empty()).then(|| App {
+        name, command, words, note, more, icon: unescape(get("Icon").unwrap_or_default()), categories: get("Categories").unwrap_or_default().into(), ..App::default()
+    })
 }
 
 /// The escapes every value in a .desktop file may have.

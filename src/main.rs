@@ -19,6 +19,7 @@ mod ime;
 mod input;
 mod ipc;
 mod keys;
+mod launch;
 mod layout;
 mod lists;
 mod lock;
@@ -120,7 +121,7 @@ enum Place {
     Nowhere,
 }
 
-fn log_path() -> PathBuf {
+pub fn log_path() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
     }).join("runewm/log")

@@ -214,7 +214,7 @@ fn names(wm: &Wm, ws: usize, picked: Option<u64>, area: Px, screen: Size<i32, Lo
 }
 
 /// Half as big again and again, until it is near the size it is shown in. Shrunk in one go it would flicker.
-fn shrink(fx: &Fx, renderer: &mut GlesRenderer, mut shot: Shot, to: Size<i32, Logical>) -> Option<Shot> {
+pub fn shrink(fx: &Fx, renderer: &mut GlesRenderer, mut shot: Shot, to: Size<i32, Logical>) -> Option<Shot> {
     while shot.size().w >= 2 * to.w {
         let half: Size<i32, Logical> = (shot.size().w / 2, shot.size().h / 2).into();
         shot = fx.paint(renderer, half, (half.w, half.h).into(), &[fx.plain(&shot, Rectangle::from_size(half), 1.0, None)], None)?;

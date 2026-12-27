@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, HoldScroll, OverviewShows, Pad, PadClick, PadScroll},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -578,6 +578,50 @@ pub const PAGES: &[Page] = &[
             s("module_click", "A click on your own parts", Lines, "The name of a part, and a command").expert().note("module_click = disk dolphin /"),
         ]),
     ]},
+    Page { name: "Menus", icon: '\u{f035c}', groups: &[
+        g("All menus", &[
+            s("menu_row", "Height of a line", n(22.0, 80.0, 2.0, "px"), "More room makes lines easier to hit"),
+            s("menu_mark", "Marked line", Names(MenuMark::NAMES), "What shows the line that Enter would take"),
+            s("menu_letter", "Letter in front of it", Ideas(&["›", "»", ">", "▶", "ᛏ", "ᚱ", "❄", "→", "•"]), "One letter").when("menu_mark=letter"),
+            s("menu_dim", "Darken the screen behind", n(0.0, 95.0, 5.0, "%|no"), "So that the menu stands out"),
+        ]),
+        g("App menu", &[
+            s("apps_view", "Shown as", Names(AppsView::NAMES), "Super+Space, or the first button of the bar"),
+            s("apps_icons", "Icons", Names(AppIcons::NAMES), "Rune tiles have the first letter of the app as a rune"),
+            s("apps_icon_size", "Size of the icons", n(24.0, 160.0, 4.0, "px"), "In a list they are as big as the line").when("apps_view=grid"),
+            s("apps_columns", "Beside each other", n(2.0, 12.0, 1.0, ""), "How many apps are in a row").when("apps_view=grid"),
+            s("apps_rows", "Height", n(3.0, 40.0, 1.0, "lines"), "As long as it fits on the screen"),
+            s("apps_width", "Width", n(300.0, 3000.0, 20.0, "px"), "More room for long names, or for bigger icons"),
+            s("apps_at", "Place", Names(MenuAt::NAMES), "Where on the screen it opens"),
+            s("apps_notes", "What an app is", ON, "A few words next to the name").when("apps_view=list"),
+            s("apps_order", "Order", Names(AppOrder::NAMES), "By name, or the ones you need the most first"),
+            s("apps_first", "Always at the top", Text, "Names of apps, with commas").empty("none"),
+            s("apps_hidden", "Never shown", Text, "Names of apps, with commas").empty("none"),
+            s("apps_more", "What apps can do", ON, "Lines of their own, such as a new private window"),
+        ]),
+        g("Typing in the app menu", &[
+            s("apps_sums", "Sums", ON, "Type 12*7 and press Enter to copy the result"),
+            s("apps_commands", "Commands", ON, "Begin with > to run anything, such as >htop"),
+            s("apps_web", "Search the web", Ideas(&["", "https://duckduckgo.com/?q=", "https://www.google.com/search?q=", "https://www.startpage.com/do/search?q=", "https://en.wikipedia.org/w/index.php?search=", "https://wiki.archlinux.org/index.php?search=", "https://www.youtube.com/results?search_query="]),
+                "When no app has that name, or after a ?").empty("off").note("the address of a search, up to where the words go"),
+        ]),
+        g("Power menu", &[
+            s("power_items", "What is in it", Ideas(&["lock suspend logout restart shutdown", "restart shutdown", "lock screen suspend hibernate logout restart shutdown", "lock logout restart firmware shutdown"]),
+                "In this order").note("some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
+            s("power_view", "Side by side or a list", Names(PowerView::NAMES), "How the choices are shown"),
+            s("power_size", "Size of the icons", n(16.0, 160.0, 2.0, "px"), "Of the big ones, side by side").when("power_view=row"),
+            s("power_names", "Names below the icons", ON, "Or only the icons").when("power_view=row"),
+            s("power_ask", "Ask before it is too late", ON, "Log out, restart and shut down need a second press"),
+            s("power_at", "Place of the power menu", Names(MenuAt::NAMES), "Where on the screen it opens"),
+        ]),
+        g("List of windows", &[
+            s("windows_view", "Windows are shown as", Names(WindowsView::NAMES), "Alt+Tab goes through them"),
+            s("windows_size", "Width of a picture", n(120.0, 800.0, 20.0, "px"), "Each one is a small live window").when("windows_view=pictures"),
+            s("windows_width", "Width of the list", n(300.0, 3000.0, 20.0, "px"), "More room for long titles").when("windows_view=list"),
+            s("windows_of", "Which windows", Names(WindowsOf::NAMES), "All there are, or those you see"),
+            s("windows_at", "Place of the windows", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens"),
+        ]),
+    ]},
     Page { name: "Screen", icon: '\u{f0379}', groups: &[
         g("Screen", &[
             s("resolution", "Resolution", Resolution, "How many pixels the screen shows").note("best, or a size such as 1920x1080"),
@@ -801,6 +845,17 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("new_place", "after") => "after the active one",
         ("new_place", "first") => "to the front",
         ("new_place", "last") => "to the end",
+        ("menu_mark", "panel") => "on a panel",
+        ("menu_mark", "line") => "a line beside it",
+        ("menu_mark", "letter") => "a letter in front",
+        ("menu_mark", "invert") => "bright",
+        ("apps_at" | "power_at", "button") => "at its button",
+        ("apps_icons", "runes") => "rune tiles",
+        ("apps_order", "often") => "most used first",
+        ("apps_order", "last") => "last used first",
+        ("power_view", "row") => "side by side",
+        ("windows_view", "pictures") => "small windows",
+        ("windows_of", "workspace") => "this workspace",
         ("touchpad", "alone") => "only without a mouse",
         ("touchpad_click", "usual") => "what is usual for it",
         ("touchpad_click", "areas") => "the lower right corner",

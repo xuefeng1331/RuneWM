@@ -100,6 +100,17 @@ pub fn from_hsl((h, s, l): (f32, f32, f32)) -> Rgb {
     part(0.0) << 16 | part(8.0) << 8 | part(4.0)
 }
 
+/// Lightness and strength from 0 to 1, hue 0 to 360. Colours that are as light here look as light, whatever their hue.
+pub fn from_oklch(light: f32, strength: f32, hue: f32) -> Rgb {
+    let (a, b) = (strength * hue.to_radians().cos(), strength * hue.to_radians().sin());
+    let [l, m, s] = [(0.396_337_78, 0.215_803_76), (-0.105_561_346, -0.063_854_17), (-0.089_484_18, -1.291_485_5)].map(|(x, y)| (light + x * a + y * b).powi(3));
+    let part = |x: f32, y: f32, z: f32| {
+        let c = (x * l + y * m + z * s).clamp(0.0, 1.0);
+        ((if c <= 0.003_130_8 { 12.92 * c } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }) * 255.0).round() as u32
+    };
+    part(4.076_741_7, -3.307_711_6, 0.230_969_94) << 16 | part(-1.268_438, 2.609_757_4, -0.341_319_4) << 8 | part(-0.004_196_086_3, -0.703_418_6, 1.707_614_7)
+}
+
 pub fn to_hsl(c: Rgb) -> (f32, f32, f32) {
     let [r, g, b] = [16, 8, 0].map(|shift| ((c >> shift) & 255) as f32 / 255.0);
     let (most, least) = (r.max(g).max(b), r.min(g).min(b));
@@ -138,6 +149,14 @@ pub fn parse(text: &str) -> Option<Rgb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_as_light_as_each_other() {
+        assert_eq!((from_oklch(1.0, 0.0, 0.0), from_oklch(0.0, 0.0, 0.0)), (0xffffff, 0x000000));
+        // the red of a screen
+        let red = from_oklch(0.627_955, 0.257_683, 29.234);
+        assert!([16, 8, 0].iter().all(|n| ((red >> n) & 255).abs_diff((0xff0000 >> n) & 255) < 3), "{red:06x}");
+    }
 
     #[test]
     fn colours() {

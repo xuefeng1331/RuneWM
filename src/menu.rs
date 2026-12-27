@@ -1,16 +1,16 @@
 //! What opens over everything: apps, windows, settings, power, and the small menus of the bar.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use smithay::input::keyboard::{Keysym, ModifiersState};
 
 use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
-    config::{Config, Effect, Look},
+    config::{AppIcons, AppsView, Config, Effect, Lists, Look, MenuAt, MenuMark, PowerView, WindowsOf, WindowsView},
     drops::Act,
-    frame,
-    motion::{Run, lerp},
+    frame, launch,
+    motion::Run,
     panel::Panel,
     share::What,
     shell::Wm,
@@ -20,14 +20,14 @@ use crate::{
     ways::Way,
 };
 
-const ROW: i32 = 34;
 const HEAD: i32 = 50;
 const PAD: i32 = 12;
-const CARD: i32 = 124;
 /// the names in front of something to pull, in letters
 const NAME: i32 = 18;
 /// from the bar to a menu of it
 const APART: i32 = 6;
+/// how wide a power menu is that is a list
+const POWER: i32 = 300;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -44,15 +44,58 @@ pub enum Kind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
     Lock,
+    Screen,
     Suspend,
+    Hibernate,
     LogOut,
     Restart,
+    Firmware,
     ShutDown,
+}
+
+impl Power {
+    pub fn named(word: &str) -> Option<Self> {
+        Some(match word {
+            "lock" => Self::Lock,
+            "screen" => Self::Screen,
+            "suspend" => Self::Suspend,
+            "hibernate" => Self::Hibernate,
+            "logout" => Self::LogOut,
+            "restart" => Self::Restart,
+            "firmware" => Self::Firmware,
+            "shutdown" => Self::ShutDown,
+            _ => return None,
+        })
+    }
+
+    fn says(self) -> (&'static str, char) {
+        match self {
+            Self::Lock => ("Lock", '\u{f033e}'),
+            Self::Screen => ("Screen off", '\u{f0d90}'),
+            Self::Suspend => ("Suspend", '\u{f0904}'),
+            Self::Hibernate => ("Hibernate", '\u{f0717}'),
+            Self::LogOut => ("Log out", '\u{f0343}'),
+            Self::Restart => ("Restart", '\u{f0709}'),
+            Self::Firmware => ("Firmware", '\u{f061a}'),
+            Self::ShutDown => ("Shut down", '\u{f0425}'),
+        }
+    }
+
+    /// What is open would be gone.
+    fn risky(self) -> bool {
+        matches!(self, Self::LogOut | Self::Restart | Self::Firmware | Self::ShutDown)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Choice {
     Run(String),
+    /// an app from the list, and how it starts
+    App(String, String),
+    /// into the clipboard
+    Copy(String),
+    /// an address
+    Web(String),
     Window(u64),
     Power(Power),
     /// a setting and its new value
@@ -95,12 +138,21 @@ pub struct Item {
     pub note: String,
     words: String,
     pub icon: char,
+    /// an app has a tile: its name, its icon and what it is good for
+    tile: Option<Tile>,
     pub choice: Choice,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Tile {
+    name: String,
+    icon: String,
+    sign: char,
 }
 
 impl Item {
     pub fn new(label: impl Into<String>, note: impl Into<String>, choice: Choice) -> Self {
-        Self { form: Form::Line, label: label.into(), note: note.into(), words: String::new(), icon: ' ', choice }
+        Self { form: Form::Line, label: label.into(), note: note.into(), words: String::new(), icon: ' ', tile: None, choice }
     }
 
     pub fn act(form: Form, icon: char, label: impl Into<String>, note: impl Into<String>, act: Act) -> Self {
@@ -176,7 +228,18 @@ pub struct Menu {
     /// the marked line, as a place in `shown`
     at: usize,
     top: usize,
+    /// how many of them can be seen at once
     rows: usize,
+    /// how many are beside each other, and how big each is
+    cells: (i32, i32, i32),
+    /// how it was set up when it opened
+    set: Lists,
+    /// the line of the power menu that needs another press
+    sure: Option<usize>,
+    /// what was not made from what is typed
+    base: usize,
+    /// pictures of apps, as they come
+    pub icons: launch::Icons,
     /// on screen, in pixels, with its frame
     pub rect: Px,
     /// what the frame takes of that on each side, and above and below
@@ -193,8 +256,10 @@ pub struct Menu {
     pub open: Run,
     /// shows how things come or go (true) while it is being chosen
     pub demo: Option<(Effect, Way, bool, Run)>,
-    /// the mark on its way to `at`: from where, to where
-    glide: (f32, usize, Option<Run>),
+    /// the mark on its way to `at`: from where in the whole list, to where
+    glide: (Px, usize, Option<Run>),
+    /// Alt, Ctrl and Super, as they were when it opened
+    pub held: (bool, bool, bool),
     /// the settings are more than a list
     pub panel: Option<Box<Panel>>,
 }
@@ -202,64 +267,174 @@ pub struct Menu {
 impl Menu {
     fn new(kind: Kind, title: &str, items: Vec<Item>, width: i32, look: &Look, screen: Px, open: Run) -> Self {
         let rim = frame::rim(look);
+        let base = items.len();
         let mut menu = Self {
-            kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1,
+            kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), set: look.lists.clone(),
+            sure: None, base, icons: HashMap::new(),
             rect: px(0, 0, width, 0), rim, head: if kind == Kind::Apps || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None,
-            picture: Picture::default(), open, demo: None, glide: (0.0, 0, None), panel: None,
+            picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
         menu.lay(width, screen);
+        menu.still();
         menu
+    }
+
+    /// The mark is where it belongs, without a way there.
+    fn still(&mut self) {
+        self.glide = (self.cell(self.at), self.at, None);
+    }
+
+    fn cards(&self) -> bool {
+        match self.kind {
+            Kind::Power => self.set.power_view == PowerView::Row,
+            Kind::Apps => self.set.apps_view == AppsView::Grid,
+            Kind::Windows => self.set.windows_view == WindowsView::Pictures,
+            _ => false,
+        }
     }
 
     /// Finds its size, and its place on the screen.
     fn lay(&mut self, width: i32, screen: Px) {
         let room = (screen.size.w - 2 * PAD - 2 * self.rim.0, screen.size.h - 2 * PAD - 2 * self.rim.1);
-        let wanted = if self.kind == Kind::Apps { 12 } else { self.items.len().max(1) };
+        let (set, count) = (&self.set, self.items.len().max(1) as i32);
+        let row = set.row;
         let (w, h) = if let Some(panel) = &self.panel {
             panel.size
-        } else if self.kind == Kind::Power {
-            let n = self.items.len().max(1) as i32;
-            self.rows = self.items.len().max(1);
-            // narrower where they wouldn't fit side by side
-            (n * CARD.min((room.0 - 2 * PAD) / n) + 2 * PAD, CARD + 2 * PAD)
+        } else if self.cards() {
+            let inner = room.0 - 2 * PAD;
+            self.head = match self.kind {
+                Kind::Power => PAD,
+                Kind::Windows if self.rim.1 > 0 => PAD / 2,
+                _ => HEAD,
+            };
+            // one of them fits in any case
+            let tall = (room.1 - self.head - PAD).max(1);
+            let (cols, wide, high) = match self.kind {
+                Kind::Power => {
+                    let least = if set.power_names { 124 } else { 0 };
+                    let below = if set.power_names { 86 } else { 48 };
+                    let size = set.power_size.min(tall - below).max(8);
+                    // narrower where they wouldn't fit side by side
+                    (count, (size + 44).max(least).min(inner / count).max(1), size + below)
+                }
+                Kind::Windows => {
+                    let wide = set.windows_size.min(inner).min((tall - CH - 3 * PAD) * 16 / 9 + 2 * PAD).max(40);
+                    let fit = (inner / wide).max(1);
+                    // a few are in one row, more of them as a block
+                    let cols = if count <= fit.min(5) { count } else { (count as f32).sqrt().ceil() as i32 + 1 };
+                    (cols.min(fit), wide, (wide - 2 * PAD) * 9 / 16 + CH + 3 * PAD)
+                }
+                _ => {
+                    let wide = (width.min(room.0) - 2 * PAD) / set.apps_columns;
+                    (set.apps_columns, wide.max(1), set.apps_icon_size.min(wide).min(tall - CH - 34).max(8) + CH + 34)
+                }
+            };
+            let most = (tall / high).max(1);
+            let lines = if self.kind == Kind::Apps { (set.apps_rows * row / high).max(1) } else { (count + cols - 1) / cols }.min(most);
+            self.cells = (cols, wide, high);
+            self.rows = (cols * lines) as usize;
+            (cols * wide + 2 * PAD, self.head + lines * high + if self.kind == Kind::Power { PAD } else { PAD / 2 })
         } else {
-            let rows = (wanted as i32).min((room.1 - self.head - PAD) / ROW).max(1);
+            let wanted = if self.kind == Kind::Apps { set.apps_rows } else { count };
+            let rows = wanted.min((room.1 - self.head - PAD) / row).max(1);
             self.rows = rows as usize;
-            (width.min(room.0), self.head + rows * ROW + PAD / 2)
+            let w = width.min(room.0);
+            self.cells = (1, w, row);
+            (w, self.head + rows * row + PAD / 2)
         };
         // whole letters, for the frames that are made of them
         let whole = |n: i32, one: i32| (n.max(1) + one - 1) / one * one;
-        let (w, h) = (whole(w, CW) + 2 * self.rim.0, whole(h, CH) + 2 * self.rim.1);
+        let (wide, high) = (whole(w, CW), whole(h, CH));
+        if self.cells.0 == 1 && !self.cards() {
+            self.cells.1 = wide - 2 * PAD;
+        }
+        if self.cards() && self.kind != Kind::Apps {
+            // in the middle of what the whole letters left
+            self.head += (high - h) / 2;
+        }
+        let (w, h) = (wide + 2 * self.rim.0, high + 2 * self.rim.1);
+        let end = (screen.loc.x + screen.size.w, screen.loc.y + screen.size.h);
         let middle = (screen.loc.x + (screen.size.w - w) / 2, screen.loc.y + (screen.size.h - h) / 2);
-        let (x, y) = self.anchor.map_or(middle, |a| {
-            let end = (screen.loc.x + screen.size.w, screen.loc.y + screen.size.h);
-            let (along_x, along_y) = (a.loc.x + (a.size.w - w) / 2, a.loc.y + (a.size.h - h) / 2);
-            let (x, y) = if a.size.w == 0 { (a.loc.x, a.loc.y) }
-                else if a.loc.y >= end.1 { (along_x, end.1 - h - APART) }
-                else if a.loc.x >= end.0 { (end.0 - w - APART, along_y) }
-                else if a.loc.x + a.size.w <= screen.loc.x { (screen.loc.x + APART, along_y) }
-                else { (along_x, screen.loc.y + APART) };
-            (x.min(end.0 - w - APART).max(screen.loc.x + APART), y.min(end.1 - h - APART).max(screen.loc.y + APART))
-        });
+        let (x, y) = match (self.anchor, self.place()) {
+            (Some(a), _) => {
+                let (along_x, along_y) = (a.loc.x + (a.size.w - w) / 2, a.loc.y + (a.size.h - h) / 2);
+                let (x, y) = if a.size.w == 0 { (a.loc.x, a.loc.y) }
+                    else if a.loc.y >= end.1 { (along_x, end.1 - h - APART) }
+                    else if a.loc.x >= end.0 { (end.0 - w - APART, along_y) }
+                    else if a.loc.x + a.size.w <= screen.loc.x { (screen.loc.x + APART, along_y) }
+                    else { (along_x, screen.loc.y + APART) };
+                (x.min(end.0 - w - APART).max(screen.loc.x + APART), y.min(end.1 - h - APART).max(screen.loc.y + APART))
+            }
+            (None, MenuAt::Top) => (middle.0, screen.loc.y + PAD),
+            (None, MenuAt::Bottom) => (middle.0, end.1 - h - PAD),
+            (None, MenuAt::Left) => (screen.loc.x + PAD, middle.1),
+            (None, MenuAt::Right) => (end.0 - w - PAD, middle.1),
+            // without a button there is nothing to hang on
+            (None, MenuAt::Middle | MenuAt::Button) => middle,
+        };
         self.rect = px(x, y, w, h);
     }
 
+    fn place(&self) -> MenuAt {
+        match self.kind {
+            Kind::Apps => self.set.apps_at,
+            Kind::Power => self.set.power_at,
+            Kind::Windows => self.set.windows_at,
+            _ => MenuAt::Middle,
+        }
+    }
+
+    /// The power menu and the app menu can hang on their button, if there is one.
+    pub fn hang_on(&mut self, button: Option<Px>, screen: Px) {
+        if self.place() == MenuAt::Button && button.is_some() {
+            (self.anchor, self.button) = (button, button);
+            self.lay(if self.kind == Kind::Apps { self.set.apps_width } else { POWER }, screen);
+            self.still();
+        }
+    }
+
     pub fn apps(all: Vec<App>, look: &Look, screen: Px, open: Run) -> Self {
-        let item = |a: App| Item { words: a.words().into(), ..Item::new(a.name, "", Choice::Run(a.command)) };
-        Self::new(Kind::Apps, "Apps", all.into_iter().map(item).collect(), 600, look, screen, open)
+        let set = &look.lists;
+        let mut items = Vec::new();
+        for a in launch::listed(all, look) {
+            let tiles = set.apps_icons != AppIcons::Off || set.apps_view == AppsView::Grid;
+            let tile = tiles.then(|| Tile { name: a.name.clone(), icon: a.icon.clone(), sign: launch::sign_of(&a.categories) });
+            let note = if set.apps_notes && a.note != a.name { a.note.clone() } else { String::new() };
+            let words: String = a.words().into();
+            for (name, command) in a.more.iter().filter(|_| set.apps_more) {
+                items.push(Item { words: words.clone(), tile: tile.clone(), ..Item::new(format!("{}: {name}", a.name), "", Choice::App(a.id.clone(), command.clone())) });
+            }
+            let at = items.len() - if set.apps_more { a.more.len() } else { 0 };
+            items.insert(at, Item { words, tile, ..Item::new(a.name, note, Choice::App(a.id, a.command)) });
+        }
+        Self::new(Kind::Apps, "Apps", items, set.apps_width, look, screen, open)
+    }
+
+    /// The icons that are needed, and how big.
+    pub fn wanted_icons(&self) -> Option<(Vec<String>, i32)> {
+        if self.kind != Kind::Apps || self.set.apps_icons != AppIcons::Pictures {
+            return None;
+        }
+        let mut names: Vec<String> = self.items.iter().filter_map(|i| i.tile.as_ref()).map(|t| t.icon.clone()).filter(|n| !n.is_empty()).collect();
+        names.dedup();
+        Some((names, self.tile_size()))
+    }
+
+    fn tile_size(&self) -> i32 {
+        if self.cards() { self.set.apps_icon_size.min(self.cells.1 - 8).min(self.cells.2 - CH - 34).max(8) } else { self.set.row - 12 }
     }
 
     /// All windows, the last used first, with the one before the current one marked.
     pub fn windows(wm: &Wm, look: &Look, screen: Px, open: Run) -> Self {
         let note = |w: &crate::shell::Win| if w.minimized { "hidden".into() } else { ((w.ws + 1) % 10).to_string() };
-        let items = wm.by_last_use().map(|w| Item::new(w.title(), note(w), Choice::Window(w.id)));
-        let mut menu = Self::new(Kind::Windows, "Windows", items.collect(), 760, look, screen, open);
+        let here = |w: &&crate::shell::Win| look.lists.windows_of == WindowsOf::All || w.ws == wm.ws;
+        let items = wm.by_last_use().filter(here).map(|w| Item::new(w.title(), note(w), Choice::Window(w.id)));
+        let mut menu = Self::new(Kind::Windows, "Windows", items.collect(), look.lists.windows_width, look, screen, open);
         if wm.focused().is_some() {
             menu.step(1);
         }
-        menu.glide.0 = menu.at as f32;
-        menu.glide.1 = menu.at;
+        menu.still();
         menu
     }
 
@@ -269,12 +444,9 @@ impl Menu {
     }
 
     pub fn power(look: &Look, screen: Px, open: Run) -> Self {
-        let all = [
-            ("Lock", '\u{f033e}', Power::Lock), ("Suspend", '\u{f0904}', Power::Suspend), ("Log out", '\u{f0343}', Power::LogOut),
-            ("Restart", '\u{f0709}', Power::Restart), ("Shut down", '\u{f0425}', Power::ShutDown),
-        ];
-        let item = |(label, icon, power)| Item { icon, ..Item::new(label, "", Choice::Power(power)) };
-        Self::new(Kind::Power, "Power", all.into_iter().map(item).collect(), 0, look, screen, open)
+        let item = |power: Power| Item { icon: power.says().1, ..Item::new(power.says().0, "", Choice::Power(power)) };
+        let items = look.lists.power_items.split_whitespace().filter_map(Power::named).map(item).collect();
+        Self::new(Kind::Power, "Power", items, POWER, look, screen, open)
     }
 
     pub fn settings(panel: Panel, look: &Look, screen: Px, open: Run) -> Self {
@@ -292,7 +464,7 @@ impl Menu {
         // what can only be read is above the first line that can be marked
         menu.top = 0;
         menu.mark(menu.at);
-        menu.glide = (menu.at as f32, menu.at, None);
+        menu.still();
         menu
     }
 
@@ -338,7 +510,34 @@ impl Menu {
         px(room.loc.x + rim.0, room.loc.y + rim.1, room.size.w - 2 * rim.0, room.size.h - 2 * rim.1)
     }
 
+    /// What was typed may be more than a name.
+    fn made_of_query(&self) -> Vec<Item> {
+        let (query, set) = (self.query.trim(), &self.set);
+        let line = |icon, label: String, note: &str, choice| Item { icon, ..Item::new(label, note, choice) };
+        if let Some(command) = query.strip_prefix('>').map(str::trim).filter(|_| set.apps_commands) {
+            return if command.is_empty() { Vec::new() } else { vec![line('\u{f018d}', command.into(), "run", Choice::Run(command.into()))] };
+        }
+        let mut out: Vec<Item> = launch::sum(query).filter(|_| set.apps_sums).map(|is| line('\u{f00ec}', format!("= {is}"), "copy", Choice::Copy(is))).into_iter().collect();
+        let asked = query.strip_prefix('?').map(str::trim);
+        let words = asked.unwrap_or(query);
+        if !set.apps_web.is_empty() && !words.is_empty() && (asked.is_some() || out.is_empty() && self.items.iter().all(|i| apps::rank(&i.label, &i.words, query).is_none())) {
+            out.push(line('\u{f059f}', words.into(), "search the web", Choice::Web(launch::web(&set.apps_web, words))));
+        }
+        out
+    }
+
     fn search(&mut self) {
+        self.sure = None;
+        if self.kind == Kind::Apps {
+            self.items.truncate(self.base);
+            let made = self.made_of_query();
+            if !made.is_empty() || self.query.starts_with('>') && self.set.apps_commands {
+                self.shown = (self.base..self.base + made.len()).collect();
+                self.items.extend(made);
+                (self.at, self.top) = (0, 0);
+                return self.mark(0);
+            }
+        }
         let mut hits: Vec<(u8, usize)> = self.items.iter().enumerate()
             .filter_map(|(i, item)| Some((apps::rank(&item.label, &item.words, &self.query)?, i)))
             .collect();
@@ -355,9 +554,6 @@ impl Menu {
 
     /// Goes around at the ends.
     pub fn step(&mut self, by: i32) {
-        if let Some(panel) = &mut self.panel {
-            return panel.wheel(by);
-        }
         let all = self.shown.len() as i32;
         let next = (1..=all).map(|n| (self.at as i32 + by + (n - 1) * by.signum()).rem_euclid(all) as usize);
         if let Some(line) = next.into_iter().find(|line| by != 0 && self.item(*line).is_some_and(Item::can_be_marked)) {
@@ -365,12 +561,38 @@ impl Menu {
         }
     }
 
+    /// A line up or down, where there may be many beside each other.
+    fn step_down(&mut self, by: i32) {
+        let (cols, all) = (self.cells.0, self.shown.len() as i32);
+        if cols == 1 || all <= cols {
+            return self.step(by);
+        }
+        let (at, last) = (self.at as i32, (all - 1) / cols);
+        let to = at + by * cols;
+        self.mark(if to < 0 {
+            // the last one in the same column
+            (last * cols + at % cols - if last * cols + at % cols >= all { cols } else { 0 }) as usize
+        } else if to < all { to as usize } else if at / cols < last { all as usize - 1 } else { (at % cols) as usize });
+    }
+
+    pub fn wheel(&mut self, by: i32) {
+        match &mut self.panel {
+            Some(panel) => panel.wheel(by),
+            None => self.step_down(by),
+        }
+    }
+
     /// Marks this line, or the nearest one that can be.
     fn mark(&mut self, at: usize) {
         let at = at.min(self.shown.len().saturating_sub(1));
         let nearest = (0..self.shown.len()).filter(|i| self.item(*i).is_some_and(Item::can_be_marked)).min_by_key(|i| i.abs_diff(at));
-        self.at = nearest.unwrap_or(at);
-        self.top = self.top.clamp((self.at + 1).saturating_sub(self.rows), self.at);
+        let was = std::mem::replace(&mut self.at, nearest.unwrap_or(at));
+        if was != self.at {
+            self.sure = None;
+        }
+        let cols = self.cells.0 as usize;
+        let line = self.at / cols;
+        self.top = (self.top / cols).clamp((line + 1).saturating_sub(self.rows / cols), line) * cols;
         // a title that is only one line away should be seen, too
         if self.at == self.top && self.top > 0 && self.item(self.top - 1).is_some_and(|i| i.form == Form::Head) {
             self.top -= 1;
@@ -388,6 +610,14 @@ impl Menu {
                 self.search();
             }
             Key::Type(c) if self.asks_for_text() => self.query.push(c),
+            // the first letter of a choice, and again for the next one with it
+            Key::Type(c) if self.kind == Kind::Power => {
+                let begins = |line: &usize| self.item(*line).is_some_and(|i| i.label.to_lowercase().starts_with(c.to_ascii_lowercase()));
+                let next = (self.at + 1..self.shown.len()).chain(0..=self.at).find(begins);
+                if let Some(line) = next {
+                    self.mark(line);
+                }
+            }
             Key::Erase if self.kind != Kind::Apps => { self.query.pop(); }
             Key::Clear if self.kind != Kind::Apps => self.query.clear(),
             Key::Erase if self.query.pop().is_some() => self.search(),
@@ -395,8 +625,9 @@ impl Menu {
                 self.query.clear();
                 self.search();
             }
-            Key::Move(by) | Key::Tab(by) => self.step(by),
-            Key::Side(by) if self.kind == Kind::Power => self.step(by),
+            Key::Move(by) => self.step_down(by),
+            Key::Tab(by) => self.step(by),
+            Key::Side(by) if self.cards() => self.step(by),
             Key::Side(by) => if let Some(Item { form: Form::Slide(now), choice, .. }) = self.item(self.at) {
                 return Self::slid(choice, now + 5 * by);
             },
@@ -406,7 +637,7 @@ impl Menu {
                 if let Some(at) = self.written().filter(|_| !self.query.is_empty()) {
                     self.mark(at);
                 }
-                return self.chosen();
+                return self.take();
             }
             _ => {}
         }
@@ -432,6 +663,16 @@ impl Menu {
         Some(Choice::Act(act.at(to.clamp(0, 100))))
     }
 
+    /// A press on the marked line. Some things want a second one.
+    fn take(&mut self) -> Option<Choice> {
+        let choice = self.chosen();
+        if let Some(Choice::Power(power)) = &choice && power.risky() && self.set.power_ask && self.sure != Some(self.at) {
+            self.sure = Some(self.at);
+            return None;
+        }
+        choice
+    }
+
     /// What a press on the marked line means. On something to pull it is what its icon does.
     pub fn chosen(&self) -> Option<Choice> {
         let item = self.item(self.at).filter(|i| i.can_be_marked())?;
@@ -442,21 +683,28 @@ impl Menu {
         }
     }
 
+    /// Where one of them is in the whole list, as if all of it could be seen.
+    fn cell(&self, line: usize) -> Px {
+        let ((cols, w, h), line) = (self.cells, line as i32);
+        px(PAD + line % cols * w, self.head + line / cols * h, w, h)
+    }
+
+    /// How far down the list has gone.
+    fn down(&self) -> i32 {
+        self.top as i32 / self.cells.0 * self.cells.2
+    }
+
     /// Where a line is in the picture; `row` counts from the top of what is shown.
-    fn spot(&self, row: f32) -> Px {
-        if self.kind == Kind::Power {
-            let wide = (self.wide() - 2 * PAD) / self.rows.max(1) as i32;
-            px(PAD + (row * wide as f32) as i32, PAD, wide, CARD)
-        } else {
-            px(PAD, self.head + (row * ROW as f32) as i32, self.wide() - 2 * PAD, ROW)
-        }
+    fn spot(&self, row: usize) -> Px {
+        let r = self.cell(self.top + row);
+        px(r.loc.x, r.loc.y - self.down(), r.size.w, r.size.h)
     }
 
     /// What can be pulled in a line, in whole letters.
     fn track(&self) -> Px {
         let from = PAD + 12 + 28 + NAME * CW + CW;
         let to = self.wide() - PAD - 12 - 6 * CW;
-        px(from, 0, ((to - from) / CW).max(1) * CW, ROW)
+        px(from, 0, ((to - from) / CW).max(1) * CW, self.set.row)
     }
 
     /// The line at a pixel of the screen.
@@ -466,7 +714,7 @@ impl Menu {
         if let Some(panel) = &self.panel {
             return panel.at(at);
         }
-        (0..self.rows).find(|row| self.spot(*row as f32).contains(at)).map(|row| self.top + row)
+        (0..self.rows).find(|row| self.spot(*row).contains(at)).map(|row| self.top + row)
             .filter(|line| self.item(*line).is_some_and(Item::can_be_marked))
     }
 
@@ -490,7 +738,7 @@ impl Menu {
             self.pulls = Some(self.at);
             return self.pull(x + self.inside().0);
         }
-        self.chosen()
+        self.take()
     }
 
     /// The mouse went to a pixel of the screen while a button was down.
@@ -524,11 +772,15 @@ impl Menu {
         if self.glide.1 != self.at {
             self.glide = (self.mark_at(now), self.at, Some(Run::new(now, 130, look)));
         }
-        let mark = (self.mark_at(now) - self.top as f32).clamp(0.0, self.rows as f32 - 1.0);
+        let mut mark = self.mark_at(now);
+        // it never leaves what can be seen
+        let (first, last) = (self.cell(self.top), self.cell(self.top + self.rows - 1));
+        mark.loc.y = mark.loc.y.clamp(first.loc.y, last.loc.y.max(first.loc.y)) - self.down();
         let lines: Vec<(usize, &Item)> = self.shown.iter().enumerate().skip(self.top).take(self.rows)
             .map(|(place, i)| (place, &self.items[*i])).collect();
         let texts: Vec<_> = lines.iter().map(|(place, item)| (place, item.form, item.icon, &item.label, &item.note)).collect();
-        let what = (look.stamp, &self.query, &self.title, self.at, (mark * 200.0) as i32, texts, self.shown.len(), self.rows);
+        let place = (mark.loc.x, mark.loc.y, self.rect.size.w, self.rect.size.h);
+        let what = (look.stamp, &self.query, &self.title, self.at, place, texts, self.shown.len(), self.rows, self.icons.len(), self.sure);
         // painted aside, because it needs the rest of the menu to look at
         let mut picture = std::mem::take(&mut self.picture);
         picture.show(what, || {
@@ -539,25 +791,85 @@ impl Menu {
         self.glide.2.is_some_and(|run| !run.over(now))
     }
 
-    fn mark_at(&self, now: Duration) -> f32 {
+    fn mark_at(&self, now: Duration) -> Px {
         let (from, to, run) = self.glide;
-        lerp(from as f64, to as f64, run.map_or(1.0, |run| run.eased(now))) as f32
+        crate::render::between(from, self.cell(to), run.map_or(1.0, |run| run.eased(now)))
     }
 
-    fn paint(&self, lines: &[(usize, &Item)], mark: f32, look: &Look, fonts: &mut Fonts) -> Canvas {
+    /// Where the pictures of the windows go, on the screen.
+    pub fn pictures(&self) -> Vec<(u64, Px)> {
+        if self.kind != Kind::Windows || !self.cards() {
+            return Vec::new();
+        }
+        let (left, top) = self.inside();
+        self.shown.iter().skip(self.top).take(self.rows).enumerate().filter_map(|(row, i)| {
+            let Choice::Window(id) = self.items[*i].choice else { return None };
+            let r = self.spot(row);
+            Some((id, px(left + r.loc.x + PAD, top + r.loc.y + PAD, r.size.w - 2 * PAD, r.size.h - CH - 3 * PAD)))
+        }).collect()
+    }
+
+    /// The sign, the rune or the picture of an app.
+    fn paint_tile(&self, c: &mut Canvas, tile: &Tile, (x, y): (i32, i32), size: i32, look: &Look, fonts: &mut Fonts) {
+        let (back, front) = launch::tile(&tile.name, &look.theme);
+        let middle = (x + size / 2, y + size / 2);
+        match (self.set.apps_icons, self.icons.get(&tile.icon)) {
+            (AppIcons::Pictures, Some(Some(picture))) => c.paste(picture, x, y),
+            (AppIcons::Signs, _) => c.icon(fonts, tile.sign, middle, size * 4 / 5, front),
+            // it is on its way: something is there already, so that nothing moves when it comes
+            (AppIcons::Pictures, None) if !tile.icon.is_empty() => c.round(px(x, y, size, size), self.round(size / 5), back),
+            _ => {
+                c.round(px(x, y, size, size), self.round(size / 5), back);
+                c.icon(fonts, launch::rune_of(&tile.name), middle, size * 3 / 5, front);
+            }
+        }
+    }
+
+    /// Frames of letters have no round corners, and then nothing in them has.
+    fn round(&self, radius: i32) -> i32 {
+        if self.rim.1 > 0 { 0 } else { radius }
+    }
+
+    /// What shows which one is meant.
+    fn paint_mark(&self, c: &mut Canvas, at: Px, look: &Look, fonts: &mut Fonts) {
+        let t = &look.theme;
+        let radius = self.round(if self.cards() { 12 } else { 8 });
+        match self.set.mark {
+            MenuMark::Panel => c.round(at, radius, mix(t.surface, t.accent, 0.2)),
+            MenuMark::Invert => c.round(at, radius, t.accent),
+            MenuMark::Line if self.cards() => c.round(px(at.loc.x + at.size.w / 4, at.loc.y + at.size.h - 5, at.size.w / 2, 3), 1, t.accent),
+            MenuMark::Line => c.round(px(at.loc.x, at.loc.y + 4, 3, at.size.h - 8), 1, t.accent),
+            MenuMark::Letter => {
+                let y = if self.cards() { at.loc.y + 4 } else { at.loc.y + (at.size.h - CH) / 2 };
+                c.text(fonts, at.loc.x + if self.cards() { 6 } else { 0 }, y, &self.set.letter, t.accent, true);
+            }
+        }
+    }
+
+    fn paint(&self, lines: &[(usize, &Item)], mark: Px, look: &Look, fonts: &mut Fonts) -> Canvas {
         let t = &look.theme;
         let w = self.wide();
         let mut c = frame::sheet(look, w, self.rect.size.h - 2 * self.rim.1);
-        let marked = mix(t.surface, t.accent, 0.2);
+        let bright = self.set.mark == MenuMark::Invert;
+        let marked = if bright { t.accent } else { mix(t.surface, t.accent, 0.2) };
         if self.item(self.at).is_some_and(Item::can_be_marked) {
-            c.round(self.spot(mark), if self.rim.1 > 0 { 0 } else if self.kind == Kind::Power { 12 } else { 8 }, marked);
+            self.paint_mark(&mut c, mark, look, fonts);
         }
-        if self.kind == Kind::Power {
+        if self.kind == Kind::Power && self.cards() {
             for (row, (place, item)) in lines.iter().enumerate() {
-                let r = self.spot(row as f32);
-                let (on, middle) = (*place == self.at, r.loc.x + r.size.w / 2);
-                c.icon(fonts, item.icon, (middle, r.loc.y + 48), 38, if on { t.accent } else { t.text });
-                c.text(fonts, middle - text_cols(&item.label) * CW / 2, r.loc.y + 84, &item.label, if on { t.text } else { t.dim }, on);
+                let r = self.spot(row);
+                let below = if self.set.power_names { 86 } else { 48 };
+                let (on, middle, size) = (*place == self.at, r.loc.x + r.size.w / 2, (r.size.h - below).min(r.size.w - 8).max(8));
+                let (label, front) = if self.sure == Some(*place) { ("Sure?", t.alert) } else { (item.label.as_str(), if on && bright { ink(t.accent) } else if on { t.text } else { t.dim }) };
+                let top = if self.set.power_names { 29 } else { 24 };
+                let icon = if self.sure == Some(*place) { t.alert } else if on && bright { ink(t.accent) } else if on { t.accent } else { t.text };
+                c.icon(fonts, item.icon, (middle, r.loc.y + top + size / 2), size, icon);
+                if self.set.power_names {
+                    let label = fit(label, r.size.w / CW);
+                    c.text(fonts, middle - text_cols(&label) * CW / 2, r.loc.y + top + size + 17, &label, front, on);
+                } else if self.sure == Some(*place) {
+                    c.text(fonts, middle - 5 * CW / 2, r.loc.y + r.size.h - CH - 2, "Sure?", t.alert, true);
+                }
             }
             return c;
         }
@@ -585,9 +897,41 @@ impl Menu {
         let query = if self.kind == Kind::Apps { self.query.trim().to_lowercase() } else { String::new() };
         // names begin at the same place, whether they have a picture or not
         let icons = self.items.iter().any(|i| i.icon != ' ');
+        let icons = icons || !self.cards() && self.items.iter().any(|i| i.tile.is_some());
+        if self.shown.is_empty() && !self.query.starts_with('>') {
+            let says = match self.kind {
+                Kind::Apps => format!("No app is called {}", self.query.trim()),
+                Kind::Windows => "No window is open".into(),
+                _ => String::new(),
+            };
+            let says = fit(&says, (right - left) / CW);
+            let tall = self.rect.size.h - 2 * self.rim.1 - self.head;
+            c.text(fonts, (w - text_cols(&says) * CW) / 2, self.head + (tall - CH) / 2, &says, t.dim, false);
+        }
         for (row, (place, item)) in lines.iter().enumerate() {
-            let r = self.spot(row as f32);
-            let (y, on) = (r.loc.y + (ROW - CH) / 2, *place == self.at && item.can_be_marked());
+            let r = self.spot(row);
+            let (y, on) = (r.loc.y + (r.size.h - CH) / 2, *place == self.at && item.can_be_marked());
+            if self.cards() {
+                let front = if on && bright { ink(t.accent) } else if on { t.text } else { t.dim };
+                let room = r.size.w / CW - 1;
+                if self.kind == Kind::Windows {
+                    // the picture itself is a window, and drawn over this
+                    let note = &item.note;
+                    let label = fit(&item.label, (r.size.w - 2 * PAD) / CW - text_cols(note) - 1);
+                    let y = r.loc.y + r.size.h - CH - PAD;
+                    c.text(fonts, r.loc.x + PAD, y, &label, front, on);
+                    c.text(fonts, r.loc.x + r.size.w - PAD - text_cols(note) * CW, y, note, if on && bright { front } else { t.accent }, true);
+                } else {
+                    let (size, label) = (self.tile_size(), fit(&item.label, room));
+                    let at = (r.loc.x + (r.size.w - size) / 2, r.loc.y + 12);
+                    match &item.tile {
+                        Some(tile) => self.paint_tile(&mut c, tile, at, size, look, fonts),
+                        None => c.icon(fonts, item.icon, (at.0 + size / 2, at.1 + size / 2), size * 4 / 5, if on && bright { front } else { t.accent }),
+                    }
+                    c.text(fonts, r.loc.x + (r.size.w - text_cols(&label) * CW) / 2, at.1 + size + 8, &label, front, on);
+                }
+                continue;
+            }
             if item.form == Form::Head {
                 let x = c.text(fonts, left, y, &item.label, t.accent, true);
                 c.rect(px(x + CW, y + CH / 2, (right - x - CW).max(0), 1), t.line);
@@ -597,7 +941,7 @@ impl Menu {
                 // in the middle, and the names of the days stand back
                 let x = (w - 26 * CW) / 2;
                 if let Some(column) = today {
-                    c.round(px(x + column as i32 * 4 * CW - 6, r.loc.y + 3, 2 * CW + 12, ROW - 6), if self.rim.1 > 0 { 0 } else { 6 }, t.accent);
+                    c.round(px(x + column as i32 * 4 * CW - 6, r.loc.y + 3, 2 * CW + 12, r.size.h - 6), self.round(6), t.accent);
                 }
                 let names = item.label.starts_with(|c: char| c.is_alphabetic());
                 c.text(fonts, x, y, &item.label, if names { t.dim } else { t.text }, false);
@@ -608,10 +952,15 @@ impl Menu {
                 }
                 continue;
             }
-            let from = if icons { left + 28 } else { left };
-            let front = if item.form == Form::Text { t.dim } else { t.text };
-            if item.icon != ' ' {
-                c.icon(fonts, item.icon, (left + 9, r.loc.y + ROW / 2), 18, if item.form == Form::Text { t.dim } else { t.accent });
+            let tiles = self.items.iter().any(|i| i.tile.is_some());
+            let (from, size) = (left + if tiles { self.tile_size() + 12 } else if icons { 28 } else { 0 }, if tiles { self.tile_size() } else { 18 });
+            let lit = on && bright;
+            let sure = self.sure == Some(*place);
+            let front = if lit { ink(t.accent) } else if sure { t.alert } else if item.form == Form::Text { t.dim } else { t.text };
+            if let Some(tile) = &item.tile {
+                self.paint_tile(&mut c, tile, (left, r.loc.y + (r.size.h - size) / 2), size, look, fonts);
+            } else if item.icon != ' ' {
+                c.icon(fonts, item.icon, (left + size / 2, r.loc.y + r.size.h / 2), 18, if item.form == Form::Text { t.dim } else if lit { front } else { t.accent });
             }
             if let Form::Slide(level) = item.form {
                 c.text(fonts, from, y, &fit(&item.label, NAME), front, on);
@@ -620,33 +969,33 @@ impl Menu {
                 let full = (level * cells + 50) / 100;
                 let bar = |ch: char, n: i32| ch.to_string().repeat(n.max(0) as usize);
                 let quiet = !item.note.is_empty();
-                let x = c.text(fonts, track.loc.x, y, &bar('■', full), if quiet { t.dim } else { t.accent }, false);
-                c.text(fonts, x, y, &bar('·', cells - full), t.dim, false);
+                let x = c.text(fonts, track.loc.x, y, &bar('■', full), if lit { front } else if quiet { t.dim } else { t.accent }, false);
+                c.text(fonts, x, y, &bar('·', cells - full), if lit { front } else { t.dim }, false);
                 let says = if quiet { item.note.clone() } else { format!("{level}%") };
-                c.text(fonts, right - text_cols(&says) * CW, y, &says, if quiet { t.dim } else { t.text }, on);
+                c.text(fonts, right - text_cols(&says) * CW, y, &says, if lit { front } else if quiet { t.dim } else { t.text }, on);
                 continue;
             }
             if matches!(item.form, Form::Secret | Form::Write) {
-                let x = c.text(fonts, from, y, &item.label, t.text, on) + CW;
-                c.rect(px(x, y + CH + 2, right - x, 1), t.accent);
+                let x = c.text(fonts, from, y, &item.label, front, on) + CW;
+                c.rect(px(x, y + CH + 2, right - x, 1), if lit { front } else { t.accent });
                 let room = ((right - x) / CW - 1).max(1) as usize;
                 let mut says = if item.form == Form::Write { self.query.clone() } else { "•".repeat(self.query.chars().count()) };
                 // the end is where the typing is
                 while text_cols(&says) > room as i32 {
                     says.remove(0);
                 }
-                let x = c.text(fonts, x, y, &says, t.text, false);
-                c.rect(px(x + 1, y + 1, 2, CH - 2), t.accent);
+                let x = c.text(fonts, x, y, &says, front, false);
+                c.rect(px(x + 1, y + 1, 2, CH - 2), if lit { front } else { t.accent });
                 continue;
             }
             let switch = match item.form { Form::Switch(true) => "[■]", Form::Switch(false) => "[ ]", _ => "" };
             let end = if switch.is_empty() { right } else {
                 let x = right - text_cols(switch) * CW;
-                c.text(fonts, x, y, switch, if item.form == Form::Switch(true) { t.accent } else { t.dim }, true);
+                c.text(fonts, x, y, switch, if lit { front } else if item.form == Form::Switch(true) { t.accent } else { t.dim }, true);
                 x - CW
             };
             let note = fit(&item.note, (end - from) / CW / 2);
-            let label = fit(&item.label, (end - from - text_cols(&note) * CW - 24) / CW);
+            let label = fit(if sure { "Sure?" } else { &item.label }, (end - from - text_cols(&note) * CW - 24) / CW);
             c.text(fonts, from, y, &label, front, on);
             // the letters that were typed
             if let Some(at) = label.to_lowercase().find(&query).filter(|_| !query.is_empty())
@@ -654,21 +1003,24 @@ impl Menu {
             {
                 let x = from + text_cols(before) * CW;
                 c.rect(px(x, y, text_cols(hit) * CW, CH), if on { marked } else { t.surface });
-                c.text(fonts, x, y, hit, t.accent, true);
+                c.text(fonts, x, y, hit, if lit { front } else { t.accent }, true);
             }
             if !note.is_empty() && item.form == Form::Text {
                 c.text(fonts, end - text_cols(&note) * CW, y, &note, t.text, false);
             } else if !note.is_empty() {
                 let wide = text_cols(&note) * CW + 14;
-                c.round(px(end - wide, y - 1, wide, CH + 2), if self.rim.1 > 0 { 0 } else { 6 }, if on { t.accent } else { t.raised });
-                c.text(fonts, end - wide + 7, y, &note, if on { ink(t.accent) } else { t.text }, on);
+                c.round(px(end - wide, y - 1, wide, CH + 2), self.round(6), if lit { front } else if on { t.accent } else { t.raised });
+                c.text(fonts, end - wide + 7, y, &note, if lit { t.accent } else if on { ink(t.accent) } else { t.text }, on);
             }
         }
         // where this page is in the whole list
         if self.shown.len() > self.rows {
-            let (all, tall) = (self.shown.len() as i32, self.rows as i32 * ROW);
-            let size = (tall * self.rows as i32 / all).max(24);
-            let from = self.top as i32 * (tall - size) / (all - self.rows as i32);
+            // lines, of which each may have many
+            let (cols, _, high) = self.cells;
+            let (all, seen) = ((self.shown.len() as i32 + cols - 1) / cols, self.rows as i32 / cols);
+            let tall = seen * high;
+            let size = (tall * seen / all).max(24).min(tall);
+            let from = self.top as i32 / cols * (tall - size) / (all - seen).max(1);
             c.round(px(w - 8, self.head + from, 4, size), 2, t.dim);
         }
         c
@@ -684,7 +1036,7 @@ impl Menu {
             out.extend(panel.lines().into_iter().map(|(x, y, text)| (left + x, top + y, text)));
         }
         for (row, (place, i)) in self.shown.iter().enumerate().skip(self.top).take(self.rows).enumerate() {
-            let (item, (x, y)) = (&self.items[*i], at(self.spot(row as f32)));
+            let (item, (x, y)) = (&self.items[*i], at(self.spot(row)));
             let sign = match item.form {
                 Form::Head => '#',
                 Form::Text | Form::Week(_) => ' ',
@@ -702,7 +1054,8 @@ impl Menu {
                 }
                 _ => String::new(),
             };
-            let says = [&item.label, &item.note, &state].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
+            let sure = "Sure?".to_string();
+            let says = [if self.sure == Some(place) { &sure } else { &item.label }, &item.note, &state].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" ");
             out.push((x, y, format!("{sign} {says}").trim_end().into()));
         }
         out
@@ -766,7 +1119,7 @@ mod tests {
         assert_eq!(m.line_at(x + 50, y + HEAD - 1), None);
         assert_eq!(m.line_at(x, y + HEAD), None);
         assert_eq!(m.line_at(x + 50, y + m.rect.size.h - 1), None);
-        assert_eq!(menu(1).line_at(x + 50, y + HEAD + ROW), None);
+        assert_eq!(menu(1).line_at(x + 50, y + HEAD + 34), None);
         assert_eq!(menu(0).chosen(), None);
     }
 

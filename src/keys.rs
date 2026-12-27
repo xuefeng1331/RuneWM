@@ -123,6 +123,7 @@ const WORDS: &[(&str, &str)] = &[
     ("restore", "Bring hidden windows back"),
     ("desktop", "Show the desktop"),
     ("overview", "Show all workspaces at once"),
+    ("screen off", "Turn the screen off until you come back"),
     ("float", "Float the window, or tile it again"),
     ("flip", "Tiles beside or below each other"),
     ("tiling next", "Next layout for the tiles"),
@@ -481,6 +482,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "push" => return dir().map(A::Push),
         "snap" => return EDGES.iter().position(|e| *e == rest).map(A::Snap)
             .ok_or(format!("snap needs one of {}, got {rest:?}", EDGES.join(", "))),
+        "screen" if rest == "off" => return Ok(A::ScreenOff),
         "workspace" if rest == "back" => return Ok(A::Back),
         "workspace" if rest == "next" => return Ok(A::Beside(1)),
         "workspace" if rest == "previous" => return Ok(A::Beside(-1)),

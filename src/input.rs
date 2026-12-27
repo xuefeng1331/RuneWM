@@ -98,6 +98,7 @@ pub enum Action {
     Desktop,
     /// all workspaces at once
     Overview,
+    ScreenOff,
     Focus(Dir),
     Push(Dir),
     Go(usize),
@@ -152,7 +153,7 @@ impl Action {
     /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
     fn over_the_map(&self) -> bool {
         use Action::*;
-        matches!(self, Overview | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
+        matches!(self, Overview | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
     }
 }
 
@@ -218,6 +219,7 @@ impl Rune {
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
             (Action::RestoreAll, _) => self.restore_all(),
+            (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
@@ -359,7 +361,14 @@ impl Rune {
                 }
             };
             self.end_drag();
+            let part = match kind { Kind::Apps => Some(BarPart::Apps), Kind::Power => Some(BarPart::Power), _ => None };
+            menu.hang_on(part.and_then(|part| self.ui.place_of(part, (0, 0))), screen);
             menu.button = menu.button.or(button);
+            let mods = self.keyboard.modifier_state();
+            menu.held = (mods.alt, mods.ctrl, mods.logo);
+            if let Some((names, size)) = menu.wanted_icons() {
+                self.fetch_icons(names, size);
+            }
             self.ui.menu = Some(menu);
         }
         self.refocus();
@@ -454,10 +463,20 @@ impl Rune {
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
+            Choice::App(id, command) => {
+                crate::launch::Used::note(&id);
+                self.spawn(&command);
+            }
+            Choice::Copy(text) if crate::apps::in_path("wl-copy") => self.spawn(&format!("printf %s '{text}' | wl-copy")),
+            Choice::Copy(text) => self.say(&text, "Install wl-clipboard to have it copied."),
+            Choice::Web(address) => self.spawn(&format!("xdg-open '{address}'")),
             Choice::Window(id) => self.show(id),
             Choice::Power(Power::Lock) => self.run(Action::Lock),
             Choice::Power(Power::LogOut) => self.running = false,
+            Choice::Power(Power::Screen) => self.sleep_screen(),
             Choice::Power(Power::Suspend) => self.spawn("systemctl suspend"),
+            Choice::Power(Power::Hibernate) => self.spawn("systemctl hibernate"),
+            Choice::Power(Power::Firmware) => self.spawn("systemctl reboot --firmware-setup"),
             Choice::Power(Power::Restart) => self.spawn("systemctl reboot"),
             Choice::Power(Power::ShutDown) => self.spawn("systemctl poweroff"),
         }
@@ -636,8 +655,9 @@ impl Rune {
                     this.held_keys.remove(&code);
                     return FilterResult::Intercept(Some(Held::Release(action)));
                 }
-                // letting go of Alt picks the window
-                if this.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Windows) && !mods.alt {
+                // letting go of Alt picks the window, or of whatever else was held to open the list
+                let holds = |held: (bool, bool, bool)| held.0 && mods.alt || held.1 && mods.ctrl || held.2 && mods.logo;
+                if this.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Windows && m.held != Default::default() && !holds(m.held)) {
                     this.held_keys.remove(&code);
                     return FilterResult::Intercept(Some(Held::Menu(Key::Choose)));
                 }
@@ -1164,7 +1184,7 @@ impl Rune {
             // an app from the list can be put on the desktop
             (Hit::Menu(Some(line)), _) if button == RIGHT && self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Apps) => {
                 let command = self.ui.menu.as_mut().and_then(|m| { m.point_at(Some(*line)); m.chosen() });
-                let app = installed(&self.config.terminal).into_iter().find(|a| command == Some(Choice::Run(a.command.clone())));
+                let app = installed(&self.config.terminal).into_iter().find(|a| command == Some(Choice::App(a.id.clone(), a.command.clone())));
                 if let Some(app) = app.filter(|_| self.config.icons.on) {
                     self.close_menu();
                     self.desk_job(crate::files::Job::Add(app.file));
@@ -1219,7 +1239,7 @@ impl Rune {
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
         if let Some(menu) = &mut self.ui.menu {
-            menu.step(notches.signum() as i32 * (notches != 0.0) as i32);
+            menu.wheel(notches.signum() as i32 * (notches != 0.0) as i32);
             self.queue_redraw();
             return;
         }

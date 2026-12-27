@@ -378,8 +378,22 @@ impl Rune {
         if lock > 0.0 && idle >= lock && !self.lock.on && !std::mem::replace(&mut self.left_alone, true) {
             self.run(Action::Lock);
         }
-        if off > 0.0 && idle >= off && !self.dark && self.output.is_some() {
-            info!("nobody is there, the screen goes off");
+        if off > 0.0 && idle >= off {
+            self.blank();
+        }
+    }
+
+    /// Turns the screen off in a moment: the key or the button that asked for it has to be let go first.
+    pub fn sleep_screen(&mut self) {
+        let _ = self.handle.insert_source(Timer::from_duration(Duration::from_millis(700)), |_, _, state| {
+            state.blank();
+            TimeoutAction::Drop
+        });
+    }
+
+    fn blank(&mut self) {
+        if !self.dark && self.output.is_some() {
+            info!("the screen goes off");
             self.dark = true;
             self.backend.blank();
             // the frame on its way won't arrive
