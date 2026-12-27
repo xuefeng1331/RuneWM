@@ -443,8 +443,11 @@ impl Rune {
         if self.config.look.own != old.look.own {
             self.start_modules();
             self.start_lines();
+        }
+        if self.config.look != old.look {
             self.paint_tray();
         }
+        self.size_notes();
         if self.config.mouse != old.mouse {
             self.backend.set_mouse(&self.config.mouse);
         }

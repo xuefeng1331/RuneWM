@@ -333,7 +333,7 @@ fn empty(files: &Path) -> std::io::Result<()> {
 }
 
 /// The files in a list like `file:///home/me/a%20picture.png`.
-fn listed(text: &str) -> Vec<PathBuf> {
+pub fn listed(text: &str) -> Vec<PathBuf> {
     let plain = |uri: &str| {
         let (mut out, bytes) = (Vec::new(), uri.as_bytes());
         let mut i = 0;

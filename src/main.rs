@@ -216,6 +216,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     state.start_lines();
     // in a window, the desktop around it already does these
     if session != Session::Guest {
+        state.size_notes();
         notes::start(&handle, state.bus_address.clone());
         share::start(&handle, &mut state);
     }

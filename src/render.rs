@@ -666,6 +666,7 @@ impl Rune {
         let carried = self.drag.as_ref().filter(|d| matches!(d, Drag::Move { moved: true, .. })).map(|d| d.id());
         let carrying = carried.is_some();
         let landing = self.landing_place();
+        let quiet = self.quiet_now();
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen, self.config.look.downwards()), self.wm.changing(now));
         let pointer = self.pointer.current_location().to_i32_floor();
@@ -673,13 +674,14 @@ impl Rune {
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
+        ui.signs.quiet = quiet;
         ui.mode.clone_from(mode);
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
         let tip = ui.draw_tip(wm, look, bar, screen, fonts, now);
         let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
-        crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config.notes), config.notes, hot_note, look, fonts, now);
+        crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config), config, hot_note, fonts, now);
         if let Some(menu) = &mut ui.menu {
             *moving |= menu.draw(look, fonts, now);
         }
@@ -717,6 +719,8 @@ impl Rune {
         let edge = match config.notes {
             Corner::TopLeft | Corner::BottomLeft => px(-2, 0, 1, screen.h),
             Corner::TopRight | Corner::BottomRight => px(screen.w + 1, 0, 1, screen.h),
+            Corner::Top => px(0, -2, screen.w, 1),
+            Corner::Bottom => px(0, screen.h + 1, screen.w, 1),
         };
         for note in &ui.notes {
             let t = note.came.at(now);

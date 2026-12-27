@@ -7,8 +7,8 @@ use tracing::warn;
 use crate::state::Rune;
 
 /// What `on` can wait for.
-pub const EVENTS: [&str; 14] = [
-    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "quit",
+pub const EVENTS: [&str; 15] = [
+    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "notification", "quit",
 ];
 
 /// More programs than this in a second are a mistake, such as two of them answering each other.
@@ -130,7 +130,10 @@ impl Rune {
     }
 
     pub fn announce(&mut self, event: &'static str, window: Option<One>) {
-        let about = window.as_ref().map_or(String::new(), |w| format!(",\"window\":{{{}}}", w.json()));
+        let about = window.as_ref().map_or(String::new(), |w| match event {
+            "notification" => format!(",\"app\":{},\"title\":{}", quote(&w.app), quote(&w.title)),
+            _ => format!(",\"window\":{{{}}}", w.json()),
+        });
         let line = format!("{{\"event\":\"{event}\",\"workspace\":{},\"mode\":{}{about}}}\n", self.wm.ws + 1, quote(&self.mode));
         // whoever doesn't keep up is let go, as half a line would be worse
         self.news.readers.retain_mut(|r| matches!(r.write(line.as_bytes()), Ok(n) if n == line.len()));

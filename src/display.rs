@@ -135,7 +135,7 @@ impl Night {
         }
     }
 
-    fn now(self, minute: i32) -> bool {
+    pub fn now(self, minute: i32) -> bool {
         match self {
             Self::Off => false,
             Self::On => true,

@@ -482,6 +482,23 @@ def test_menu_below_its_part(n):
         n.keys("esc"), n.still()
 
 
+def test_tray_gets_dressed(n):
+    """new settings reach the icons of programs at once: how big they are, and their colour"""
+    has(n, "tray"), n.still()
+    def rows():
+        x, y, r, f = parts(n)["tray"]
+        # the first one is red and green
+        dots, w = n.pixels(x, y, 40, f - y), 40
+        lit = [dots[i * w:(i + 1) * w] for i in range(f - y)]
+        return sum(any(abs(p[0] - p[1]) > 100 for p in row) for row in lit)
+    small = rows()
+    assert small > 8, small
+    n.msg("do", "set bar_height 48"), n.msg("do", "set tray_size 30"), n.still()
+    n.until(lambda: rows() > small + 5, "bigger icons")
+    n.msg("do", "set tray_theme on")
+    n.until(lambda: rows() == 0, "no colours but those of the theme")
+
+
 def test_right_click_on_the_bar(n):
     spots = parts(n)
     x = (spots["workspaces"][2] + spots["clock"][0]) // 2
@@ -490,7 +507,7 @@ def test_right_click_on_the_bar(n):
     assert any(t.endswith("Place top") for *_, t in n.menu()), n.menu()
 
 
-for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_looks_of_the_bar, test_tips, test_menu_below_its_part]:
+for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_looks_of_the_bar, test_tips, test_menu_below_its_part, test_tray_gets_dressed]:
     test.nest = dict(config=NEW + FULL, before=ALL)
 test_calendar_and_system.nest = dict(config=NEW)
 test_places_of_parts.nest = dict(config=NEW)

@@ -147,6 +147,11 @@ const WORDS: &[(&str, &str)] = &[
     ("wallpaper", "Next wallpaper of the folder"),
     ("wallpaper previous", "The wallpaper before this one"),
     ("wallpaper random", "Any other wallpaper of the folder"),
+    ("notes dismiss", "Close the newest notification"),
+    ("notes clear", "Close all notifications"),
+    ("notes click", "Do what the newest notification is about"),
+    ("notes list", "Show the notifications you missed"),
+    ("quiet", "Do not disturb, on or off"),
     ("quit", "Quit RuneWM"),
 ];
 
@@ -520,6 +525,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "mic" => A::MuteMic,
         "wallpaper" => return ["", "next", "previous", "random"].into_iter().find(|w| *w == rest).map(A::Wallpaper)
             .ok_or(format!("wallpaper takes next, previous or random, or nothing, got {rest:?}")),
+        "notes" => return ["dismiss", "clear", "click", "list"].into_iter().find(|w| *w == rest).map(A::Notes)
+            .ok_or(format!("notes needs dismiss, clear, click or list, got {rest:?}")),
         "quit" => A::Quit,
         _ => return Err(format!("I don't know how to {text:?}")),
     };

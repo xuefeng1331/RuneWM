@@ -135,6 +135,8 @@ pub enum Action {
     /// the next picture of the folder
     /// next, previous, random, or empty for the order of the settings
     Wallpaper(&'static str),
+    /// what to do with notifications
+    Notes(&'static str),
     Quit,
 }
 
@@ -196,6 +198,7 @@ impl Rune {
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Wallpaper(way), _) => self.next_wallpaper(way),
+            (Action::Notes(what), _) => self.do_notes(what),
             (Action::Quit, _) => self.running = false,
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),
@@ -444,10 +447,10 @@ impl Rune {
             "pop_size" => (Effect::Pop, look.open_from, false, look.open_time),
             "slide_by" => (Effect::Slide, look.open_from, false, look.open_time),
             key if key.starts_with("runes_") => (Effect::Runes, look.open_from, false, look.open_time),
-            "notes_open" | "notes_close" | "notes_from" | "notes" => {
+            "notes_open" | "notes_close" | "notes_from" | "notes" | "notes_style" | "notes_width" | "notes_lines" | "notes_picture" | "notes_countdown" | "notes_margin" => {
                 // the one before goes first, or it would only change its words
                 self.drop_note(u32::MAX, Gone::Dismissed);
-                return self.say("A notification", "This is how it comes and goes.");
+                return self.say("A notification", "This is how it comes and goes. It says what a program has to tell you, and it is only here to show you how it looks.");
             }
             _ => return,
         };
@@ -943,6 +946,7 @@ impl Rune {
         }
         self.feel_corner(at);
         self.rest_on_bar();
+        self.rest_on_notes();
         self.queue_redraw();
     }
 

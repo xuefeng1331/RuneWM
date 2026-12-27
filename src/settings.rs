@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, CpuShows, Empty, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
     ways::{Pattern, Travel, Way},
 };
 
@@ -579,9 +579,29 @@ pub const PAGES: &[Page] = &[
     ] },
     Page { name: "Notifications", icon: '\u{f009a}', groups: &[
         g("Notifications", &[
-            s("notes", "Corner", Names(Corner::NAMES), "Where notifications show up"),
+            s("notes", "Place", Names(Corner::NAMES), "Where notifications show up"),
+            s("notes_style", "Style", Names(NoteStyle::NAMES), "A line has everything side by side, and cuts what is too long"),
+            s("notes_width", "Width", n(240.0, 1000.0, 20.0, "px"), "More fits on a wide one"),
+            s("notes_lines", "Lines of text", n(1.0, 20.0, 1.0, ""), "Longer messages are cut").when("notes_style!=line"),
+            s("notes_picture", "Pictures", Names(NotePicture::NAMES), "The icon or the photo that comes with a message"),
+            s("notes_most", "At most at once", n(1.0, 20.0, 1.0, ""), "The oldest one makes room for a new one"),
+            s("notes_group", "One for each app", ON, "A new message takes the place of the last one of that app"),
+            s("notes_gap", "Space between them", n(0.0, 60.0, 2.0, "px|as windows"), "From one notification to the next"),
+            s("notes_margin", "Distance from the edge", n(0.0, 200.0, 4.0, "px|as windows"), "From the side of the screen, and from the bar"),
+        ]),
+        g("Time", &[
             s("notes_time", "Time on screen", n(1.0, 120.0, 1.0, "s"), "Unless the program wants something else"),
+            s("notes_own_time", "Programs may choose the time", ON, "Off treats all of them the same"),
+            s("notes_warn_time", "Warnings stay for", n(0.0, 600.0, 10.0, "s|until you click"), "Things that can't wait, such as an empty battery"),
+            s("notes_wait", "Wait while you read", ON, "They stay as long as the pointer is on one"),
+            s("notes_countdown", "Time that is left", Names(Countdown::NAMES), "A line that gets shorter, or letters that run out"),
+        ]),
+        g("Do not disturb", &[
             s("quiet", "Do not disturb", ON, "Only warnings come through"),
+            s("quiet_hours", "Every day", Ideas(&["off", "22:00-07:00", "23:00-08:00", "08:00-17:00"]), "Quiet between these times")
+                .note("off, on, or a time such as 22:00-07:00"),
+            s("quiet_fullscreen", "In fullscreen", ON, "Nothing pops up over a game or a film"),
+            s("quiet_apps", "Apps that stay silent", Text, "Their names, with commas; you still find them in the bar").empty("none"),
         ]),
     ]},
     Page { name: "Mouse", icon: '\u{f037d}', groups: &[
@@ -725,6 +745,9 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("notes", "topleft") => "top left",
         ("notes", "bottomright") => "bottom right",
         ("notes", "bottomleft") => "bottom left",
+        ("notes", "top") => "top middle",
+        ("notes", "bottom") => "bottom middle",
+        ("notes_countdown", "off") => "not shown",
         ("curve" | "open_curve" | "close_curve" | "move_curve" | "switch_curve", curve) => match curve {
             "soft" => "soft, slows down at the end",
             "0 0 1 1" => "steady",

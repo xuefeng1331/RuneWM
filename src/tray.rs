@@ -237,7 +237,7 @@ fn pixels(about: &Props, kind: &str, size: i32) -> Option<Pixels> {
 }
 
 /// Alpha, red, green and blue as they are sent, to what a canvas has, every pixel the middle of those it stands for.
-fn shrink(data: &[u8], w: i32, h: i32, size: i32) -> Vec<u8> {
+pub fn shrink(data: &[u8], w: i32, h: i32, size: i32) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size {
         for x in 0..size {

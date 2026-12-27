@@ -116,7 +116,10 @@ named!(/// What the big numbers of the clock are made of.
 named!(/// What the graph on the desktop is about.
     GraphOf { Cpu = "cpu", Memory = "memory", Download = "download", Upload = "upload" });
 named!(/// Where notifications show up.
-    Corner { TopRight = "topright", TopLeft = "topleft", BottomRight = "bottomright", BottomLeft = "bottomleft" });
+    Corner { TopRight = "topright", Top = "top", TopLeft = "topleft", BottomRight = "bottomright", Bottom = "bottom", BottomLeft = "bottomleft" });
+named!(NoteStyle { Card = "card", Small = "small", Line = "line" });
+named!(NotePicture { Off = "off", Picture = "picture", Letters = "letters" });
+named!(Countdown { Off = "off", Line = "line", Letters = "letters" });
 
 impl Frame {
     /// Whether it is written in letters, on the grid.
@@ -133,6 +136,43 @@ impl Effect {
 
     /// The choices of things that may do as windows do.
     pub const OR_SAME: &[&str] = &["same", "runes", "unroll", "glitch", "pop", "slide", "fade", "own", "off"];
+}
+
+/// More about notifications.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cards {
+    pub style: NoteStyle,
+    pub width: i32,
+    /// of the text
+    pub lines: i32,
+    /// this many at once
+    pub most: i32,
+    pub picture: NotePicture,
+    pub countdown: Countdown,
+    /// as long as the pointer is on one
+    pub wait: bool,
+    /// programs may say how long theirs stay
+    pub own_time: bool,
+    /// seconds for warnings; 0 is until they are clicked
+    pub warn_time: i32,
+    /// one for each program
+    pub group: bool,
+    /// 0 is as between windows, for both
+    pub gap: i32,
+    pub margin: i32,
+    pub quiet_full: bool,
+    pub quiet_hours: Night,
+    /// parts of the names of programs, with commas between them
+    pub quiet_apps: String,
+}
+
+impl Default for Cards {
+    fn default() -> Self {
+        Self {
+            style: NoteStyle::Card, width: 400, lines: 5, most: 20, picture: NotePicture::Off, countdown: Countdown::Off, wait: true, own_time: true, warn_time: 0,
+            group: false, gap: 0, margin: 0, quiet_full: false, quiet_hours: Night::Off, quiet_apps: String::new(),
+        }
+    }
 }
 
 /// More about the bar.
@@ -589,6 +629,7 @@ pub struct Config {
     pub notes: Corner,
     /// seconds
     pub notes_time: i32,
+    pub cards: Cards,
     pub quiet: bool,
     /// weeks begin with it
     pub sunday: bool,
@@ -865,6 +906,7 @@ impl Default for Config {
             rules: Vec::new(),
             notes: Corner::TopRight,
             notes_time: 6,
+            cards: Cards::default(),
             quiet: false,
             sunday: false,
             // what an input method needs for apps that don't speak Wayland's own protocol for it
@@ -1042,7 +1084,11 @@ fields! {
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
     "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after,
-    "notes" => notes, "notes_time" => notes_time, "quiet" => quiet,
+    "notes" => notes, "notes_time" => notes_time,
+    "notes_style" => cards.style, "notes_width" => cards.width, "notes_lines" => cards.lines, "notes_most" => cards.most, "notes_picture" => cards.picture,
+    "notes_countdown" => cards.countdown, "notes_wait" => cards.wait, "notes_own_time" => cards.own_time, "notes_warn_time" => cards.warn_time, "notes_group" => cards.group,
+    "notes_gap" => cards.gap, "notes_margin" => cards.margin, "quiet_fullscreen" => cards.quiet_full, "quiet_hours" => cards.quiet_hours, "quiet_apps" => cards.quiet_apps,
+    "quiet" => quiet,
     "mouse_speed" => mouse.speed, "mouse_accel" => mouse.accel, "natural_scroll" => mouse.natural, "scroll_speed" => mouse.scroll,
     "touchpad_tap" => mouse.tap, "touchpad_natural" => mouse.pad_natural, "touchpad_typing" => mouse.rests,
     "left_handed" => mouse.left_handed, "cursor" => cursor, "cursor_size" => cursor_size, "cursor_hide" => cursor_hide,
