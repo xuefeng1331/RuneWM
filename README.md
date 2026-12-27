@@ -11,6 +11,10 @@ menus and the settings are its own, on top of the [Smithay](https://github.com/S
 
 The rune on the rock is Tiwaz, the one of Týr. He stands for courage. You need some to run a window manager this young.
 
+| ![Mountains and a moon made of letters](data/desktop.webp) | ![Pink rain](data/neon-rain.webp) | ![Ink on paper](data/paper.webp) |
+|:---:|:---:|:---:|
+| how it starts | [neon rain](https://github.com/xuefeng1331/RuneWM/wiki/Rices#neon-rain) | [paper](https://github.com/xuefeng1331/RuneWM/wiki/Rices#paper) |
+
 ## Get it
 
 On Arch and its friends:
