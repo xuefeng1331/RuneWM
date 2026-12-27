@@ -14,6 +14,8 @@ The rune on the rock is Tiwaz, the one of Týr. He stands for courage. You need 
 | ![Mountains and a moon made of letters](data/desktop.webp) | ![Pink rain](data/neon-rain.webp) | ![Ink on paper](data/paper.webp) |
 |:---:|:---:|:---:|
 | how it starts | [neon rain](https://github.com/xuefeng1331/RuneWM/wiki/Rices#neon-rain) | [paper](https://github.com/xuefeng1331/RuneWM/wiki/Rices#paper) |
+| ![Icons, a clock made of runes, and other widgets](data/widgets.webp) | ![Sound, network and notifications in the bar](data/bar-menus.webp) | ![Pink stars](data/sakura.webp) |
+| [icons and widgets](https://github.com/xuefeng1331/RuneWM/wiki/Desktop-Icons-and-Widgets) | [the menus of the bar](https://github.com/xuefeng1331/RuneWM/wiki/The-Bar) | [sakura](https://github.com/xuefeng1331/RuneWM/wiki/Rices#sakura) |
 
 ## Get it
 
