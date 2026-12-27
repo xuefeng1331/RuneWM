@@ -802,6 +802,10 @@ impl Rune {
         if current == focus {
             return;
         }
+        // each app can have an input method of its own
+        if let Some(line) = &self.lines.ime {
+            line.look();
+        }
         // an open menu holds the keyboard for its own window; it closes when another window takes over
         if let Some(KeyFocus::Popup(popup)) = &current {
             let root = smithay::desktop::find_popup_root_surface(popup).ok();
@@ -1288,6 +1292,7 @@ impl Rune {
         }
         self.tidy_casts();
         self.renew_drop();
+        self.watch_bar();
         self.ask_next();
         self.space.refresh();
         self.popups.cleanup();

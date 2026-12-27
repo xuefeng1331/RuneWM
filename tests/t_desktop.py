@@ -145,9 +145,10 @@ def test_power_menu(n):
 
 def test_volume(n):
     (n.dir / "bin/wpctl").write_text(
-        f'#!/bin/sh\necho "wpctl $*" >> {n.dir}/stubs\n[ "$1" = get-volume ] && echo "Volume: 0.42 [MUTED]"\nexit 0\n')
+        f'#!/bin/sh\necho "wpctl $*" >> {n.dir}/stubs\n'
+        '[ "$1" = status ] && printf "Audio\\n ├─ Sinks:\\n │  *   53. Box    [vol: 0.42 MUTED]\\n\\n"\nexit 0\n')
     n.until(lambda: n.state() or "bar-volume" in n.raw, "the volume", 5)
-    n.click(*n.bar("volume"))
+    n.click(*n.bar("volume"), 0x111)
     n.until(lambda: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" in stubs(n), "mute")
     n.msg("axis", -1)
     n.until(lambda: "wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+" in stubs(n), "louder")

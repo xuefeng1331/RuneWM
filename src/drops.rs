@@ -1,9 +1,15 @@
-//! What is in the small menus of the bar, and what happens when something in them is chosen.
+//! What is in the menus of the bar, and what happens when something in them is chosen.
 
 use crate::{
+    apps::in_path,
+    bar::rate,
+    blue, ime,
     menu::{Form, Item, Kind},
+    net, players,
     share::What,
+    stats::clock,
     state::Rune,
+    text::fit,
     ui::BarPart,
 };
 
@@ -12,24 +18,103 @@ pub enum Act {
     Nothing,
     /// one of the apps that see something, or all of them
     StopSharing(Option<u64>),
+    /// of a speaker, a microphone or an app, in percent
+    Volume(u32, i32),
+    Mute(u32),
+    /// a speaker or microphone
+    Use(u32),
+    Light(i32),
+    /// a page of the settings
+    Page(&'static str),
+    Set(&'static str, String),
+    Run(String),
+    Play(&'static str),
+    Method(String),
+    /// a part of the menu of an icon
+    TrayPart(u32, i32),
+    TrayChoose(u32, i32),
+    Wifi(bool),
+    /// a network with this name
+    Join(String),
+    Password(String, String),
+    Leave(String),
+    Vpn(String),
+    ForgetSpot(String),
+    /// shows what can be forgotten, or goes back
+    Forgetting(bool),
+    Bluetooth(bool),
+    /// a Bluetooth device, by its place
+    Connect(usize),
+    ForgetThing(usize),
+    Answer(bool),
+    /// something in the list of notifications
+    Seen(u64),
+    ClearSeen,
+    /// that many months on
+    Month(i32),
 }
 
 impl Act {
     /// The same for something that was pulled to `to` percent.
-    pub fn at(&self, _to: i32) -> Self {
-        self.clone()
+    pub fn at(&self, to: i32) -> Self {
+        match self {
+            Self::Volume(id, _) => Self::Volume(*id, to),
+            Self::Light(_) => Self::Light(to.max(10)),
+            act => act.clone(),
+        }
+    }
+
+    /// The same with what was typed.
+    pub fn with(&self, text: &str) -> Self {
+        match self {
+            Self::Password(name, _) => Self::Password(name.clone(), text.into()),
+            act => act.clone(),
+        }
     }
 
     /// What the icon in front of something to pull does.
     pub fn other(&self) -> Option<Self> {
-        None
+        match self {
+            Self::Volume(id, _) => Some(Self::Mute(*id)),
+            _ => None,
+        }
     }
+}
+
+fn line(icon: char, label: impl Into<String>, note: impl Into<String>, act: Act) -> Item {
+    Item::act(Form::Line, icon, label, note, act)
+}
+
+fn switch(icon: char, label: &str, on: bool, act: Act) -> Item {
+    Item::act(Form::Switch(on), icon, label, "", act)
+}
+
+/// What a menu of the bar has open in itself.
+#[derive(Default)]
+pub struct Opened {
+    pub forgetting: bool,
+    /// the network that waits for its password
+    pub spot: Option<String>,
+    /// months from now
+    pub month: i32,
 }
 
 impl Rune {
     pub fn drop_items(&self, part: BarPart) -> (String, Vec<Item>) {
         match part {
             BarPart::Sharing => ("Who can see your screen".into(), self.sharing_items()),
+            BarPart::Volume | BarPart::Mic => ("Sound".into(), self.sound_items()),
+            BarPart::Brightness => ("Brightness".into(), vec![Item::act(Form::Slide(self.ui.stats.light.unwrap_or(100)), '\u{f00df}', "Screen", "", Act::Light(0))]),
+            BarPart::Network => ("Network".into(), self.network_items()),
+            BarPart::Bluetooth => ("Bluetooth".into(), self.bluetooth_items()),
+            BarPart::Notifications => ("Notifications".into(), self.seen_items()),
+            BarPart::Clock => self.calendar_items(),
+            BarPart::System => ("Your computer".into(), self.system_items()),
+            BarPart::Media => self.media_items(),
+            BarPart::Ime => ("Input method".into(), self.methods.all.iter().map(|m| {
+                line(' ', m.name.clone(), if m.id == self.methods.now { "in use" } else { "" }, Act::Method(m.id.clone()))
+            }).collect()),
+            BarPart::Tray(id) => self.tray_items(id),
             _ => Default::default(),
         }
     }
@@ -45,12 +130,222 @@ impl Rune {
             out.push(Item::text('\u{f0118}', app.clone(), what));
         }
         for (app, _, id) in &all {
-            out.push(Item::act(Form::Line, '\u{f04db}', if all.len() == 1 { "Stop sharing".into() } else { format!("Stop {app}") }, "", Act::StopSharing(Some(*id))));
+            out.push(line('\u{f04db}', if all.len() == 1 { "Stop sharing".into() } else { format!("Stop {app}") }, "", Act::StopSharing(Some(*id))));
         }
         if all.len() > 1 {
-            out.push(Item::act(Form::Line, '\u{f04db}', "Stop all of them", "", Act::StopSharing(None)));
+            out.push(line('\u{f04db}', "Stop all of them", "", Act::StopSharing(None)));
         }
         out
+    }
+
+    fn sound_items(&self) -> Vec<Item> {
+        let sound = &self.ui.stats.sound;
+        let mut out = Vec::new();
+        let slide = |id: u32, name: &str, volume: u32, muted: bool, icons: [char; 2]| {
+            Item::act(Form::Slide(volume.min(100) as i32), icons[muted as usize], name, if muted { "mute" } else { "" }, Act::Volume(id, 0))
+        };
+        for (head, all, icons) in [("Speakers", &sound.speakers, ['\u{f057e}', '\u{f075f}']), ("Microphone", &sound.microphones, ['\u{f036c}', '\u{f036d}'])] {
+            if all.is_empty() {
+                continue;
+            }
+            out.push(Item::head(head));
+            out.extend(all.iter().find(|d| d.on).map(|d| slide(d.id, "Volume", d.volume, d.muted, icons)));
+            // with only one there is nothing to choose
+            for d in all.iter().filter(|_| all.len() > 1) {
+                out.push(line(' ', d.name.clone(), if d.on { "in use" } else { "" }, Act::Use(d.id)));
+            }
+        }
+        for (head, listens, icons) in [("Apps that play", false, ['\u{f075a}', '\u{f075f}']), ("Apps that listen", true, ['\u{f036c}', '\u{f036d}'])] {
+            let all: Vec<_> = sound.apps.iter().filter(|a| a.listens == listens).collect();
+            if !all.is_empty() {
+                out.push(Item::head(head));
+                out.extend(all.into_iter().map(|a| slide(a.id, &a.name, a.volume, a.muted, icons)));
+            }
+        }
+        if out.is_empty() {
+            out.push(Item::text('\u{f075f}', "No speakers and no microphone", ""));
+        }
+        out.push(line('\u{f0493}', "Sound settings", "", Act::Page("Sound")));
+        out
+    }
+
+    fn network_items(&self) -> Vec<Item> {
+        let net = &self.net;
+        let mut out = Vec::new();
+        for (name, on) in &net.cables {
+            out.push(Item::text('\u{f0200}', format!("Cable {name}"), if *on { if net.stuck { "no internet" } else { "connected" } } else { "not connected" }));
+        }
+        if let Some(on) = net.wifi {
+            out.push(switch('\u{f0928}', "Wi-Fi", on, Act::Wifi(!on)));
+            for spot in &net.spots {
+                let name = spot.name.clone();
+                if self.opened.forgetting {
+                    if spot.known.is_some() {
+                        out.push(line('\u{f0a7a}', format!("Forget {name}"), "", Act::ForgetSpot(name)));
+                    }
+                    continue;
+                }
+                let note = match () {
+                    _ if spot.on && net.joining => "connecting",
+                    _ if spot.on && net.stuck => "no internet",
+                    _ if spot.on => "connected",
+                    _ if spot.known.is_some() => "saved",
+                    _ if spot.locked => "locked",
+                    _ => "open",
+                };
+                out.push(line(net::bars(spot.strength), name.clone(), note, if spot.on { Act::Leave(name.clone()) } else { Act::Join(name.clone()) }));
+                if self.opened.spot.as_ref() == Some(&name) {
+                    out.push(Item::act(Form::Secret, '\u{f033e}', "Password", "", Act::Password(name, String::new())));
+                }
+            }
+            if on && net.spots.is_empty() {
+                out.push(Item::text(' ', "Looking for networks…", ""));
+            }
+        }
+        if !net.vpns.is_empty() && !self.opened.forgetting {
+            out.push(Item::head("VPN"));
+            out.extend(net.vpns.iter().map(|v| switch('\u{f0582}', &v.name, v.on, Act::Vpn(v.name.clone()))));
+        }
+        if net.spots.iter().any(|s| s.known.is_some()) || self.opened.forgetting {
+            let on = self.opened.forgetting;
+            out.push(line('\u{f0a7a}', if on { "Back" } else { "Forget a network" }, "", Act::Forgetting(!on)));
+        }
+        if let Some(run) = self.first_of(&["nm-connection-editor", "nmtui"]) {
+            out.push(line('\u{f0493}', "More network settings", "", Act::Run(run)));
+        }
+        out
+    }
+
+    fn bluetooth_items(&self) -> Vec<Item> {
+        let blue = &self.blue;
+        let mut out = vec![switch('\u{f00af}', "Bluetooth", blue.on, Act::Bluetooth(!blue.on))];
+        if let Some(q) = &self.question {
+            out.push(Item::head(&q.says));
+            if q.answer.is_some() {
+                out.extend([line('\u{f012c}', "Yes, it's the same", "", Act::Answer(true)), line('\u{f0156}', "No", "", Act::Answer(false))]);
+            }
+        }
+        if !blue.on {
+            return out;
+        }
+        let mut near = false;
+        for (i, t) in blue.things.iter().enumerate() {
+            if self.opened.forgetting {
+                if t.known {
+                    out.push(line('\u{f0a7a}', format!("Forget {}", t.name), "", Act::ForgetThing(i)));
+                }
+                continue;
+            }
+            if !t.known && !near {
+                near = true;
+                out.push(Item::head("Near you"));
+            }
+            let note = match (t.on, t.battery) {
+                (true, Some(percent)) => format!("connected {percent}%"),
+                (true, None) => "connected".into(),
+                _ => String::new(),
+            };
+            out.push(line(t.icon(), t.name.clone(), note, Act::Connect(i)));
+        }
+        if blue.finding && !near && !self.opened.forgetting {
+            out.push(Item::text(' ', "Looking for devices…", ""));
+        }
+        if blue.things.iter().any(|t| t.known) || self.opened.forgetting {
+            let on = self.opened.forgetting;
+            out.push(line('\u{f0a7a}', if on { "Back" } else { "Forget a device" }, "", Act::Forgetting(!on)));
+        }
+        out
+    }
+
+    fn seen_items(&self) -> Vec<Item> {
+        let quiet = self.config.quiet;
+        let mut out = vec![switch('\u{f009b}', "Do not disturb", quiet, Act::Set("quiet", if quiet { "off" } else { "on" }.into()))];
+        for past in self.past.iter().rev() {
+            let title = if past.summary.is_empty() { &past.app } else { &past.summary };
+            out.push(line('\u{f009a}', title.clone(), past.when.clone(), Act::Seen(past.stamp)));
+            out.extend(crate::notes::wrap(&past.body, 40).into_iter().take(2).map(|text| Item::text(' ', text, "")));
+        }
+        if self.past.is_empty() {
+            out.push(Item::text(' ', "All quiet", ""));
+        } else {
+            out.push(line('\u{f0a7a}', "Clear all", "", Act::ClearSeen));
+        }
+        out
+    }
+
+    fn calendar_items(&self) -> (String, Vec<Item>) {
+        let (title, weeks) = crate::stats::month(self.opened.month, self.config.sunday);
+        let mut out: Vec<Item> = weeks.into_iter().map(|(text, today)| Item::act(Form::Week(today), ' ', text, "", Act::Nothing)).collect();
+        out.push(line('\u{f0142}', "Next month", "", Act::Month(1)));
+        out.push(line('\u{f0141}', "Month before", "", Act::Month(-1)));
+        if self.opened.month != 0 {
+            out.push(line('\u{f00ed}', "Today", "", Act::Month(-self.opened.month)));
+        }
+        (title, out)
+    }
+
+    fn system_items(&self) -> Vec<Item> {
+        let s = &self.ui.stats;
+        let gb = |bytes: u64| format!("{:.0}", bytes as f64 / 1e9);
+        let mut out = vec![
+            Item::text('\u{f0ee0}', "Processor", format!("{}%", s.cpu.back().unwrap_or(&0))),
+            Item::text('\u{efc5}', "Memory", format!("{:.1} of {:.1} GB", s.ram_gib, s.ram_total)),
+        ];
+        out.extend(s.temp.map(|t| Item::text('\u{f050f}', "Temperature", format!("{t} °C"))));
+        out.extend(s.disk.as_ref().map(|d| Item::text('\u{f02ca}', "Disk", format!("{} of {} GB", gb(d.used), gb(d.all)))));
+        out.push(Item::text('\u{f04e2}', "Network", format!("{} in, {} out", rate(s.traffic.0).trim(), rate(s.traffic.1).trim())));
+        out.extend(s.battery.map(|(level, charging)| Item::text('\u{f0079}', "Battery", format!("{level}%{}", if charging { ", charging" } else { "" }))));
+        let up = crate::stats::uptime();
+        out.push(Item::text('\u{f0954}', "Running for", if up >= 1440 { format!("{} d {} h", up / 1440, up / 60 % 24) } else { format!("{} h {} min", up / 60, up % 60) }));
+        if let Some(run) = self.first_of(&["btop", "htop", "top"]) {
+            out.push(line('\u{f04c5}', "Task manager", "", Act::Run(run)));
+        }
+        out
+    }
+
+    fn media_items(&self) -> (String, Vec<Item>) {
+        let Some(p) = &self.player else { return Default::default() };
+        let mut out = vec![Item::head(&fit(&p.title, 42))];
+        if !p.artist.is_empty() {
+            out.push(Item::text('\u{f075a}', p.artist.clone(), ""));
+        }
+        out.push(line(if p.plays { '\u{f03e4}' } else { '\u{f040a}' }, if p.plays { "Pause" } else { "Play" }, "", Act::Play("PlayPause")));
+        out.push(line('\u{f04ad}', "Next", "", Act::Play("Next")));
+        out.push(line('\u{f04ae}', "Previous", "", Act::Play("Previous")));
+        (if p.app.is_empty() { "Music".into() } else { fit(&p.app, 30) }, out)
+    }
+
+    /// The first of these programs that is there, ready to run. All but the first letterless ones need a terminal.
+    fn first_of(&self, programs: &[&str]) -> Option<String> {
+        let found = programs.iter().find(|p| in_path(p))?;
+        Some(if *found == "nm-connection-editor" { found.to_string() } else { format!("{} -e {found}", self.config.terminal) })
+    }
+
+    /// Gets things ready for a menu of the bar that is about to open.
+    pub fn before_drop(&mut self, part: BarPart) {
+        self.opened = Opened::default();
+        match part {
+            BarPart::Volume | BarPart::Mic => crate::stats::listen_to_apps(true),
+            BarPart::Network => if let Some(line) = &self.lines.net { line.ask(net::Wish::Scan) },
+            BarPart::Bluetooth if self.blue.on => self.ask_blue(|a| blue::Wish::Find(a, true)),
+            BarPart::Notifications => self.ui.signs.missed = 0,
+            _ => {}
+        }
+        if let (BarPart::Volume | BarPart::Mic, Some(poke)) = (part, &self.poke_stats) {
+            let _ = poke.send(());
+        }
+    }
+
+    pub fn after_drop(&mut self, part: BarPart) {
+        match part {
+            BarPart::Volume | BarPart::Mic => crate::stats::listen_to_apps(false),
+            BarPart::Bluetooth => {
+                self.ask_blue(|a| blue::Wish::Find(a, false));
+                // nobody is there to answer
+                self.act(Act::Answer(false));
+            }
+            _ => {}
+        }
     }
 
     /// Keeps the open menu of the bar as things are. Runs every loop.
@@ -66,11 +361,127 @@ impl Rune {
         }
     }
 
+    fn ask_net(&self, name: &str, wish: impl FnOnce(net::Spot) -> net::Wish) {
+        if let (Some(spot), Some(line)) = (self.net.spots.iter().find(|s| s.name == name), &self.lines.net) {
+            line.ask(wish(spot.clone()));
+        }
+    }
+
     pub fn act(&mut self, act: Act) {
         match act {
             Act::Nothing => {}
             Act::StopSharing(which) => self.stop_sharing(which),
+            Act::Volume(id, to) => {
+                self.ui.stats.sound.show(id, |volume, muted| (*volume, *muted) = (to as u32, false));
+                crate::sound::pull(self, id, to);
+            }
+            Act::Mute(id) => {
+                self.ui.stats.sound.show(id, |_, muted| *muted = !*muted);
+                self.audio(&["set-mute", &id.to_string(), "toggle"]);
+            }
+            Act::Use(id) => {
+                self.ui.stats.sound.take(id);
+                self.audio(&["set-default", &id.to_string()]);
+            }
+            Act::Light(to) => {
+                self.ui.stats.light = Some(to);
+                self.change("brightness", &to.to_string());
+            }
+            Act::Page(name) => {
+                self.open_menu(Kind::Settings);
+                if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+                    panel.go_to(name);
+                }
+            }
+            Act::Set(key, value) => self.change(key, &value),
+            Act::Run(command) => {
+                self.close_menu();
+                self.spawn(&command);
+            }
+            Act::Play(what) => if let (Some(player), Some(line)) = (self.player.clone(), &self.lines.media) {
+                line.ask(players::Wish { player, what });
+            },
+            Act::Method(id) => {
+                if let Some(line) = &self.lines.ime {
+                    line.ask(ime::Wish::Use(id));
+                }
+                self.close_menu();
+            }
+            Act::TrayPart(id, part) => self.tray_menu(id, part),
+            Act::TrayChoose(id, entry) => self.choose_tray(id, entry),
+            Act::Wifi(on) => if let Some(line) = &self.lines.net {
+                self.net.wifi = Some(on);
+                line.ask(net::Wish::Wifi(on));
+            },
+            Act::Join(name) => {
+                let Some(spot) = self.net.spots.iter().find(|s| s.name == name) else { return };
+                if spot.known.is_none() && spot.hard {
+                    match self.first_of(&["nm-connection-editor", "nmtui"]) {
+                        Some(run) => self.act(Act::Run(run)),
+                        None => self.say("This network needs more than a password", "Please set it up with nm-connection-editor."),
+                    }
+                } else if spot.known.is_none() && spot.locked {
+                    self.opened.spot = if self.opened.spot.as_ref() == Some(&name) { None } else { Some(name) };
+                    if let Some(menu) = &mut self.ui.menu {
+                        menu.ask_for_text();
+                    }
+                } else {
+                    self.ask_net(&name, |s| net::Wish::Join(s, String::new()));
+                }
+            }
+            Act::Password(name, password) => {
+                // no network takes less
+                if password.chars().count() < 8 {
+                    return self.say("That's too short", "A Wi-Fi password has at least 8 letters.");
+                }
+                self.opened.spot = None;
+                self.ask_net(&name, |s| net::Wish::Join(s, password));
+            }
+            Act::Leave(name) => self.ask_net(&name, net::Wish::Leave),
+            Act::ForgetSpot(name) => self.ask_net(&name, net::Wish::Forget),
+            Act::Vpn(name) => if let (Some(vpn), Some(line)) = (self.net.vpns.iter().find(|v| v.name == name), &self.lines.net) {
+                line.ask(net::Wish::Vpn(vpn.clone()));
+            },
+            Act::Forgetting(on) => self.opened = Opened { forgetting: on, ..Default::default() },
+            Act::Bluetooth(on) => {
+                self.ask_blue(|a| blue::Wish::Power(a, on));
+                self.blue.on = on;
+                if on {
+                    self.ask_blue(|a| blue::Wish::Find(a, true));
+                }
+            }
+            Act::Connect(i) => if let (Some(thing), Some(line)) = (self.blue.things.get(i), &self.lines.blue) {
+                line.ask(blue::Wish::Connect(thing.clone()));
+            },
+            Act::ForgetThing(i) => if let Some(thing) = self.blue.things.get(i).cloned() {
+                self.ask_blue(|a| blue::Wish::Forget(a, thing));
+            },
+            Act::Answer(yes) => if let Some(answer) = self.question.take().and_then(|q| q.answer) {
+                let _ = answer.send(yes);
+            },
+            Act::Seen(stamp) => self.go_to_seen(stamp),
+            Act::ClearSeen => self.past.clear(),
+            Act::Month(by) => self.opened.month += by,
         }
         self.queue_redraw();
+    }
+
+    /// The window of the app that said something, if it has one. The message goes from the list.
+    fn go_to_seen(&mut self, stamp: u64) {
+        let Some(at) = self.past.iter().position(|p| p.stamp == stamp) else { return };
+        let app = self.past.remove(at).map(|p| p.app.to_lowercase()).unwrap_or_default();
+        let window = self.wm.wins.iter().find(|w| {
+            let id = w.app_id().to_lowercase();
+            !app.is_empty() && !id.is_empty() && (id.contains(&app) || app.contains(&id))
+        }).map(|w| w.id);
+        if let Some(id) = window {
+            self.close_menu();
+            self.show(id);
+        }
+    }
+
+    /// The date for the list of notifications.
+    pub fn time_of_day() -> String {
+        clock(c"%H:%M")
     }
 }

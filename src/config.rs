@@ -57,8 +57,9 @@ named!(/// The lines around windows. Retro is brackets and double lines, own is 
 named!(Title { Left = "left", Center = "center", Off = "off" });
 named!(Buttons { Icons = "icons", Dots = "dots", Text = "text", Off = "off" });
 named!(Side { Right = "right", Left = "left" });
-named!(Bar { Top = "top", Bottom = "bottom", Off = "off" });
-named!(BarStyle { Pills = "pills", Solid = "solid", Slim = "slim" });
+named!(Bar { Top = "top", Bottom = "bottom", Left = "left", Right = "right", Off = "off" });
+named!(/// Pills is one for each part, island is one for all of them, boxes are [ brackets ].
+    BarStyle { Pills = "pills", Island = "island", Boxes = "boxes", Solid = "solid", Slim = "slim" });
 named!(/// How windows come and go.
     Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
 named!(/// What shows where a window can be seen through.
@@ -92,6 +93,21 @@ impl Effect {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Module {
     Apps, Workspaces, Title, Clock, Cpu, Ram, Volume, Settings, Power,
+    /// the open windows, to click on
+    Windows,
+    /// what programs put there
+    Tray,
+    Notifications,
+    /// tiles or free windows
+    WindowMode,
+    /// free room on the disk
+    Disk,
+    /// what goes through the network
+    Traffic,
+    /// only a line between two others
+    Line,
+    /// these are only there if there is something to show
+    Ime, Mic, Network, Bluetooth, Media, Temp, Brightness,
     /// only there on a computer that has one
     Battery,
     /// only there with more than one keyboard layout
@@ -104,11 +120,17 @@ pub enum Module {
     Own(usize),
 }
 
-const MODULES: [(&str, Module); 13] = [
+pub const MODULES: [(&str, Module); 27] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
     ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
-    ("battery", Module::Battery), ("language", Module::Language),
+    ("battery", Module::Battery), ("language", Module::Language), ("windows", Module::Windows), ("tray", Module::Tray), ("ime", Module::Ime),
+    ("mic", Module::Mic), ("network", Module::Network), ("bluetooth", Module::Bluetooth), ("notifications", Module::Notifications), ("media", Module::Media),
+    ("temp", Module::Temp), ("disk", Module::Disk), ("traffic", Module::Traffic), ("brightness", Module::Brightness), ("window_mode", Module::WindowMode),
+    ("line", Module::Line),
 ];
+
+/// Where a part of the bar can be, in the order of `SIDES`; and nowhere.
+pub const PLACES: &[&str] = &["left", "middle", "right", "off"];
 
 /// A part of the bar that shows what a command prints.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,7 +181,13 @@ pub struct Look {
     pub dim: i32,
     pub bar: Bar,
     pub bar_style: BarStyle,
+    /// only there while the pointer is at its edge
+    pub bar_hide: bool,
+    /// icons of programs in the colour of the text
+    pub tray_theme: bool,
     pub bar_height: i32,
+    /// how wide it is on a side of the screen
+    pub bar_width: i32,
     pub bar_margin: i32,
     /// percent
     pub bar_opacity: i32,
@@ -170,6 +198,8 @@ pub struct Look {
     pub modules: [Vec<Module>; 3],
     pub own: Vec<OwnPart>,
     pub clock: String,
+    /// the same for a bar on a side, where each word is a line
+    pub clock_side: String,
     /// a name, a picture, or art in a text file
     pub wallpaper: String,
     pub wallpaper_as: Paper,
@@ -239,6 +269,8 @@ pub struct Config {
     /// seconds
     pub notes_time: i32,
     pub quiet: bool,
+    /// weeks begin with it
+    pub sunday: bool,
     /// set for every program that is started
     pub env: Vec<(String, String)>,
     /// commands run once at login
@@ -313,14 +345,21 @@ impl Default for Look {
             dim: 0,
             bar: Bar::Top,
             bar_style: BarStyle::Pills,
+            bar_hide: false,
+            tray_theme: false,
             bar_height: 40,
+            bar_width: 64,
             bar_margin: 0,
             bar_opacity: 100,
             bar_workspaces: 5,
             workspace_letters: "1234567890".into(),
-            modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![M::Cpu, M::Ram, M::Volume, M::Battery, M::Language, M::Settings, M::Power]],
+            modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![
+                M::Media, M::Cpu, M::Ram, M::Tray, M::Ime, M::Language, M::Volume, M::Mic, M::Network, M::Bluetooth, M::Brightness, M::Battery, M::Notifications,
+                M::Settings, M::Power,
+            ]],
             own: Vec::new(),
             clock: "%a %d %b  %H:%M".into(),
+            clock_side: "%H:%M %a %d".into(),
             wallpaper: "mountains".into(),
             wallpaper_as: Paper::Letters,
             wallpaper_letters: " .:-=+*#%@".into(),
@@ -406,6 +445,7 @@ impl Default for Config {
             notes: Corner::TopRight,
             notes_time: 6,
             quiet: false,
+            sunday: false,
             // what an input method needs for apps that don't speak Wayland's own protocol for it
             env: [("fcitx5", "XMODIFIERS", "@im=fcitx"), ("fcitx5", "QT_IM_MODULE", "fcitx"), ("fcitx5", "SDL_IM_MODULE", "fcitx"),
                 ("fcitx5", "GLFW_IM_MODULE", "ibus"), ("qt6ct", "QT_QPA_PLATFORMTHEME", "qt6ct")]
@@ -550,7 +590,7 @@ fields! {
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
     "curve" => look.curve, "open_curve" => look.open_curve, "close_curve" => look.close_curve, "move_curve" => look.move_curve, "switch_curve" => look.switch_curve,
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
-    "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
+    "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_width" => look.bar_width, "bar_hide" => look.bar_hide, "tray_theme" => look.tray_theme, "sunday" => sunday, "clock_side" => look.clock_side, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
     "workspace_letters" => look.workspace_letters,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
@@ -575,6 +615,12 @@ pub const FOR_WINDOWS: &[&str] = &[
 
 const COLOURS: [&str; 9] = ["background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert"];
 const SIDES: [&str; 3] = ["bar_left", "bar_center", "bar_right"];
+
+/// The part of the bar a setting such as `part_volume` is about.
+fn part_of(key: &str) -> Option<Module> {
+    let name = key.strip_prefix("part_")?;
+    MODULES.iter().find(|(n, _)| *n == name).map(|(_, m)| *m)
+}
 
 /// `snap_left` and its like
 fn zone_of(key: &str) -> Option<usize> {
@@ -730,13 +776,24 @@ impl Config {
         }
         if let Some(side) = SIDES.iter().position(|s| *s == key) {
             let own = &self.look.own;
-            let named = |word: &str| MODULES.iter().find(|(n, _)| *n == word).map(|(_, m)| *m)
-                .or_else(|| own.iter().position(|o| o.name == word).map(Module::Own));
+            // the user's own come first, as a new version may bring a part with the same name
+            let named = |word: &str| own.iter().position(|o| o.name == word).map(Module::Own)
+                .or_else(|| MODULES.iter().find(|(n, _)| *n == word).map(|(_, m)| *m));
             let found: Result<Vec<_>, String> = value.split_whitespace().map(|word| named(word).ok_or_else(|| {
                 let all: Vec<&str> = MODULES.iter().map(|m| m.0).chain(own.iter().map(|o| o.name.as_str())).collect();
                 format!("the bar can show {}, not {word:?}", all.join(", "))
             })).collect();
             self.look.modules[side] = found?;
+            return Ok(());
+        }
+        if let Some(part) = part_of(key) {
+            self.look.modules.iter_mut().for_each(|side| side.retain(|m| *m != part));
+            match PLACES.iter().position(|p| *p == value) {
+                // there it stands with the others of its kind, before the settings and the power button
+                Some(2) => self.look.modules[2].insert(0, part),
+                Some(side @ 0..2) => self.look.modules[side].push(part),
+                _ => {}
+            }
             return Ok(());
         }
         // spaces at the ends count between quotes
@@ -803,9 +860,6 @@ impl Config {
                 let (Some(every), false) = (every, command.is_empty()) else {
                     return Err(format!("module needs a name, seconds and a command, such as disk 60 df -h /; got {value:?}"));
                 };
-                if MODULES.iter().any(|(n, _)| *n == name) {
-                    return Err(format!("the bar has a part called {name:?} already"));
-                }
                 let part = OwnPart { name: name.into(), every, command: command.into(), click: String::new() };
                 match self.look.own.iter_mut().find(|o| o.name == name) {
                     Some(old) => *old = part,
@@ -866,6 +920,9 @@ impl Config {
                 m => MODULES.iter().find(|(_, o)| o == m).map_or("", |(n, _)| n),
             };
             return self.look.modules[side].iter().map(name).collect::<Vec<_>>().join(" ");
+        }
+        if let Some(part) = part_of(key) {
+            return PLACES[self.look.modules.iter().position(|side| side.contains(&part)).unwrap_or(3)].into();
         }
         let text = match zone_of(key) {
             Some(i) => self.snap.zones[i].text(),
@@ -1155,7 +1212,7 @@ mod tests {
         assert_eq!(c.look.own, [OwnPart { name: "disk".into(), every: 60, command: "df -h / | tail -1".into(), click: "dolphin /".into() }]);
         assert_eq!((c.look.modules[2].as_slice(), c.value("bar_right")), (&[Module::Own(0), Module::Clock][..], "disk clock".into()));
         assert_eq!(c.values("module"), ["disk 60 df -h / | tail -1"]);
-        for bad in ["module = disk", "module = disk 0 ls", "module = clock 5 date", "module = x five ls", "module_click = disk ls", "bar_left = disk", "rule = app:x", "env = x"] {
+        for bad in ["module = disk", "module = disk 0 ls", "module = x five ls", "module_click = disk ls", "bar_left = nope", "rule = app:x", "env = x"] {
             assert_eq!(Config::parse(bad).1.len(), 1, "{bad}");
         }
         assert!(c.check_lines("module", &["a 1 ls".into(), "b x ls".into()]).is_err() && c.check_lines("rule", &["app:x float".into()]).is_ok());

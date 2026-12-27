@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, WindowMode, Paper, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title},
 };
 
 /// What a setting can be.
@@ -118,6 +118,11 @@ impl Page {
 
 const fn s(key: &'static str, name: &'static str, what: What, about: &'static str) -> Setting {
     Setting { key, name, what, about, note: "", expert: false, when: "", empty: "none", live: false }
+}
+
+/// Where a part of the bar is.
+const fn part(key: &'static str, name: &'static str, about: &'static str) -> Setting {
+    s(key, name, Names(PLACES), about).when("bar!=off")
 }
 
 const fn g(name: &'static str, all: &'static [Setting]) -> Group {
@@ -268,20 +273,52 @@ pub const PAGES: &[Page] = &[
     Page { name: "Bar", icon: '\u{f035c}', groups: &[
         g("Bar", &[
             s("bar", "Place", Names(Bar::NAMES), "Where the bar is on the screen"),
-            s("bar_style", "Style", Names(BarStyle::NAMES), "Pills float, solid is one strip, slim is one line of text").when("bar!=off"),
-            s("bar_height", "Height", n(24.0, 80.0, 2.0, "px"), "Room for bigger or smaller pills").when("bar_style!=slim").note("not for the slim one"),
+            s("bar_style", "Style", Names(BarStyle::NAMES), "Pills float, an island is one pill for everything").when("bar!=off"),
+            s("bar_height", "Height", n(24.0, 80.0, 2.0, "px"), "At the top or the bottom").when("bar=top|bottom").note("not for the slim one"),
+            s("bar_width", "Width", n(44.0, 160.0, 2.0, "px"), "On the left or the right side").when("bar=left|right"),
             s("bar_margin", "Distance from the edge", n(0.0, 100.0, 2.0, "px"), "Lifts the bar off the edges of the screen").when("bar!=off"),
+            s("bar_hide", "Hide it", ON, "It comes when the pointer is at that edge of the screen").when("bar!=off"),
             s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "0% leaves only the text").when("bar!=off"),
         ]),
         g("Workspaces and clock", &[
             s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off"),
             s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●"]), "One letter for each of the ten").when("bar!=off"),
             s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%H:%M:%S", "%I:%M %p", "%A, %d %B  %H:%M", "%d/%m/%Y  %H:%M", "%Y-%m-%d  %H:%M", "ᛏ %H:%M"]),
-                "How the bar shows the date and the time").when("bar!=off").note("the same letters as `date` uses"),
+                "How the bar shows the date and the time").when("bar=top|bottom").note("the same letters as `date` uses"),
+            s("clock_side", "Clock on a side", Ideas(&["%H:%M %a %d", "%H %M", "%H:%M", "%I:%M %p", "%H %M %d.%m"]), "Each word is a line of its own").when("bar=left|right"),
+            s("sunday", "Weeks begin on Sunday", ON, "In the calendar of the clock"),
+            s("tray_theme", "Tray icons in one color", ON, "They get the color of the text").when("bar!=off"),
         ]),
-        g("Parts by hand", &[
+        g("Parts", &[
+            part("part_apps", "App menu", "Opens the list of all apps"),
+            part("part_workspaces", "Workspaces", "Click to go there, or drop a window on one"),
+            part("part_title", "Title", "The name of the active window"),
+            part("part_windows", "Open windows", "One button for each, as in a taskbar"),
+            part("part_clock", "Clock", "Opens a calendar"),
+            part("part_media", "Music", "What is playing, with buttons to skip and pause"),
+            part("part_cpu", "Processor", "How busy it has been, and how busy it is"),
+            part("part_ram", "Memory", "How much of it is in use"),
+            part("part_temp", "Temperature", "How warm the processor is"),
+            part("part_disk", "Disk", "How much of it is in use"),
+            part("part_traffic", "Traffic", "What comes and goes through the network"),
+            part("part_tray", "Tray icons", "Of the apps that run in the background"),
+            part("part_ime", "Input method", "The language you type in, with Fcitx"),
+            part("part_language", "Keyboard layout", "Only shown if you have more than one"),
+            part("part_volume", "Sound", "Volume, speakers, and how loud each app is"),
+            part("part_mic", "Microphone", "Opens the sound menu, a right click mutes it"),
+            part("part_network", "Network", "Wi-Fi, cable and VPN"),
+            part("part_bluetooth", "Bluetooth", "Only shown if your computer has it"),
+            part("part_brightness", "Brightness", "Of a laptop's screen, change it with the wheel"),
+            part("part_battery", "Battery", "Only shown if there is one"),
+            part("part_notifications", "Notifications", "Everything you may have missed"),
+            part("part_window_mode", "Window mode", "Switches between tiles and free windows"),
+            part("part_settings", "Settings", "Opens this window"),
+            part("part_power", "Power", "Lock, log out, restart and shut down"),
+        ]),
+        g("Order of the parts", &[
             s("bar_left", "Left side", Text, "The parts, one after the other").expert()
-                .note("apps, workspaces, title, clock, cpu, ram, volume, battery, language, settings, power, sharing, mode, and your own from below"),
+                .note("apps, workspaces, title, windows, clock, media, cpu, ram, temp, disk, traffic, tray, ime, language, volume, mic, network,\n\
+                # bluetooth, brightness, battery, notifications, window_mode, settings, power, sharing, mode, line, and your own from below"),
             s("bar_center", "Middle", Text, "These stay in the middle of the screen").expert(),
             s("bar_right", "Right side", Text, "These end at the right edge").expert(),
         ]),

@@ -47,7 +47,7 @@ pub fn installed(terminal: &str) -> Vec<App> {
     apps
 }
 
-fn in_path(program: &str) -> bool {
+pub fn in_path(program: &str) -> bool {
     let found = |p: &Path| p.is_file();
     if program.contains('/') {
         return found(Path::new(program));

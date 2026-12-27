@@ -276,3 +276,14 @@ class Nest:
             self.go(*(a + (b - a) * i / 5 for a, b in zip(start, end)))
             time.sleep(pause)
         self.msg("button", button, 0)
+
+
+def fakes(*which):
+    """for `before`: plays the services behind the bar, on the bus of the test for both of the usual ones"""
+    def start(n):
+        n.env["DBUS_SYSTEM_BUS_ADDRESS"] = n.env["DBUS_SESSION_BUS_ADDRESS"]
+        n.fakes = n.dir / "fakes"
+        n.spawn(["/usr/bin/python3", str(ROOT / "tests/fakes.py"), str(n.fakes), *which])
+        n.until(n.fakes.exists, "the fakes")
+        n.asked = lambda: n.fakes.read_text().splitlines()
+    return start

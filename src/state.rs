@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::{HashMap, HashSet}, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
+use std::{collections::{HashMap, HashSet, VecDeque}, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -60,7 +60,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     xwayland::X11,
-    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Action, Drag, Hit}, modules::Module, news::News, lock::Lock,
+    backend::Backend, blue::{Blue, Question}, bus::Lines, drops::Opened, ime::Methods, net::Net, notes::Past, players::Player, tray::Tray, config::Config, cursor::Cursor, display::Light, input::{Action, Drag, Hit}, modules::Module, news::News, lock::Lock,
     motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
     session::Session,
     share::Share,
@@ -163,6 +163,19 @@ pub struct Rune {
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
+    /// to the services behind parts of the bar
+    pub lines: Lines,
+    pub tray: Tray,
+    pub net: Net,
+    pub blue: Blue,
+    /// something a Bluetooth device waits for
+    pub question: Option<Question>,
+    pub player: Option<Player>,
+    pub methods: Methods,
+    /// notifications that went by, the newest last
+    pub past: VecDeque<Past>,
+    /// what is open in a menu of the bar
+    pub opened: Opened,
 
     pub lock: Lock,
     pub x11: X11,
@@ -345,6 +358,15 @@ impl Rune {
             timers: [false; 4],
             repeat: None,
             poke_stats: None,
+            lines: Lines::default(),
+            tray: Tray::default(),
+            net: Net::default(),
+            blue: Blue::default(),
+            question: None,
+            player: None,
+            methods: Methods::default(),
+            past: VecDeque::new(),
+            opened: Opened::default(),
             lock: Lock::default(),
             x11: X11::default(),
             awake: Vec::new(),
@@ -409,6 +431,8 @@ impl Rune {
         }
         if self.config.look.own != old.look.own {
             self.start_modules();
+            self.start_lines();
+            self.paint_tray();
         }
         if self.config.mouse != old.mouse {
             self.backend.set_mouse(&self.config.mouse);

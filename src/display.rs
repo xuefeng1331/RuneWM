@@ -74,7 +74,7 @@ fn number(dir: &Path, file: &str) -> u32 {
 const LAMPS: &str = "/sys/class/backlight";
 
 /// How bright it is right now, in percent, on a computer that has a lamp.
-fn lit_now() -> Option<i32> {
+pub fn lit_now() -> Option<i32> {
     let lamp = lamp(Path::new(LAMPS))?;
     Some(((number(&lamp, "brightness") as f32 * 100.0 / number(&lamp, "max_brightness") as f32).round() as i32).clamp(10, 100))
 }

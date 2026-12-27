@@ -3,14 +3,13 @@
 use std::{
     collections::VecDeque,
     path::Path,
-    process::{Command, Stdio},
-    sync::mpsc,
-    time::Duration,
+    sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc},
+    time::{Duration, Instant},
 };
 
 use smithay::reexports::calloop::{LoopHandle, channel};
 
-use crate::state::Rune;
+use crate::{sound::Sound, state::Rune};
 
 /// how many measurements the bar shows
 const HISTORY: usize = 10;
@@ -22,15 +21,34 @@ pub struct Stats {
     pub ram_gib: f32,
     /// all there is
     pub ram_total: f32,
-    /// percent, and whether it is muted
-    pub volume: Option<(u32, bool)>,
+    pub sound: Sound,
     /// percent, and whether it is being charged; nothing on a computer without one
     pub battery: Option<(u8, bool)>,
+    /// degrees
+    pub temp: Option<i32>,
+    pub disk: Option<Disk>,
+    /// bytes a second, in and out
+    pub traffic: (u64, u64),
+    /// percent of the lamp of the screen, if it has one of its own
+    pub light: Option<i32>,
+}
+
+/// Bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Disk {
+    pub used: u64,
+    pub all: u64,
+}
+
+impl Disk {
+    pub fn percent(&self) -> u64 {
+        (100 * self.used).checked_div(self.all).unwrap_or(0)
+    }
 }
 
 impl Default for Stats {
     fn default() -> Self {
-        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, volume: None, battery: None }
+        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, sound: Sound::default(), battery: None, temp: None, disk: None, traffic: (0, 0), light: None }
     }
 }
 
@@ -38,6 +56,15 @@ impl Stats {
     fn add_cpu(&mut self, percent: u8) {
         self.cpu.pop_front();
         self.cpu.push_back(percent);
+    }
+
+    /// Of the speakers in use: percent, and whether they are muted.
+    pub fn volume(&self) -> Option<(u32, bool)> {
+        self.sound.speakers.iter().find(|d| d.on).map(|d| (d.volume, d.muted))
+    }
+
+    pub fn mic(&self) -> Option<(u32, bool)> {
+        self.sound.microphones.iter().find(|d| d.on).map(|d| (d.volume, d.muted))
     }
 
     /// Memory in use, as wide as all of it would be.
@@ -69,10 +96,19 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
         let mut stats = Stats::default();
         let mut before = cpu_times();
         let mut ticks = 0u32;
+        let mut sent = traffic_now();
+        const TICK: Duration = Duration::from_secs(2);
+        let mut last = Instant::now();
         loop {
-            // being poked early only refreshes the volume
-            let tick = matches!(poked.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Timeout));
+            // being poked early only refreshes the sound, and so does an open menu of it
+            let left = TICK.saturating_sub(last.elapsed());
+            let _ = poked.recv_timeout(if APPS.load(Relaxed) { left.min(Duration::from_millis(700)) } else { left });
+            let tick = last.elapsed() >= TICK;
             if tick {
+                last = Instant::now();
+                let all = traffic_now();
+                stats.traffic = (all.0.saturating_sub(sent.0) / TICK.as_secs(), all.1.saturating_sub(sent.1) / TICK.as_secs());
+                sent = all;
                 let now = cpu_times();
                 stats.add_cpu(busy(before, now));
                 before = now;
@@ -85,8 +121,11 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
             if tick || stats.ram_gib == 0.0 {
                 (stats.ram_gib, stats.ram_total) = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or_default();
             }
-            stats.volume = volume();
+            stats.sound = Sound::ask(APPS.load(Relaxed));
             stats.battery = battery(Path::new("/sys/class/power_supply"));
+            stats.temp = temp(Path::new("/sys/class/hwmon"));
+            stats.disk = disk();
+            stats.light = crate::display::lit_now();
             if out.send(stats.clone()).is_err() {
                 return;
             }
@@ -154,14 +193,85 @@ impl Rune {
     }
 }
 
-fn volume() -> Option<(u32, bool)> {
-    let out = Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).stdin(Stdio::null()).output().ok()?;
-    parse_volume(&String::from_utf8_lossy(&out.stdout))
+/// How warm the processor is, in degrees.
+fn temp(all: &Path) -> Option<i32> {
+    let read = |path: std::path::PathBuf| std::fs::read_to_string(path).ok();
+    std::fs::read_dir(all).ok()?.flatten().map(|e| e.path()).find_map(|dir| {
+        let name = read(dir.join("name"))?;
+        ["coretemp", "k10temp", "zenpower", "cpu_thermal"].contains(&name.trim()).then_some(())?;
+        Some(read(dir.join("temp1_input"))?.trim().parse::<i32>().ok()? / 1000)
+    })
 }
 
-fn parse_volume(text: &str) -> Option<(u32, bool)> {
-    let level: f32 = text.strip_prefix("Volume:")?.split_whitespace().next()?.parse().ok()?;
-    Some(((level * 100.0).round() as u32, text.contains("MUTED")))
+/// The disk the user's files are on.
+fn disk() -> Option<Disk> {
+    let home = std::ffi::CString::new(std::env::var("HOME").unwrap_or("/".into())).ok()?;
+    // SAFETY: a plain call that fills our own memory
+    let s = unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        (libc::statvfs(home.as_ptr(), &mut s) == 0).then_some(s)?
+    };
+    let size = s.f_frsize as u64;
+    Some(Disk { used: (s.f_blocks as u64 - s.f_bfree as u64) * size, all: (s.f_blocks as u64 - s.f_bfree as u64 + s.f_bavail as u64) * size })
+}
+
+/// All bytes that came in and went out so far, through real cards.
+fn traffic(text: &str, real: impl Fn(&str) -> bool) -> (u64, u64) {
+    text.lines().filter_map(|l| l.split_once(':')).filter(|(name, _)| real(name.trim())).fold((0, 0), |sum, (_, rest)| {
+        let n = |at: usize| rest.split_whitespace().nth(at).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        (sum.0 + n(0), sum.1 + n(8))
+    })
+}
+
+fn traffic_now() -> (u64, u64) {
+    traffic(&std::fs::read_to_string("/proc/net/dev").unwrap_or_default(), |name| Path::new("/sys/class/net").join(name).join("device").exists())
+}
+
+/// In minutes.
+pub fn uptime() -> u64 {
+    let text = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
+    text.split('.').next().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0) / 60
+}
+
+/// The month that many from now: its name, and its weeks in columns of three letters, each with the column that is today.
+pub fn month(from_now: i32, sunday: bool) -> (String, Vec<(String, Option<u8>)>) {
+    // SAFETY: plain libc calls on our own memory
+    let (now, first, days, name) = unsafe {
+        let time = libc::time(std::ptr::null_mut());
+        let mut now: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&time, &mut now);
+        // noon, so a change of the clocks doesn't matter; the day before the next month is the last of this one
+        let day = |month: i32, day: i32| {
+            let mut t: libc::tm = std::mem::zeroed();
+            (t.tm_year, t.tm_mon, t.tm_mday, t.tm_hour, t.tm_isdst) = (now.tm_year, now.tm_mon + month, day, 12, -1);
+            libc::mktime(&mut t);
+            t
+        };
+        let (first, last) = (day(from_now, 1), day(from_now + 1, 0));
+        let mut buffer = [0u8; 64];
+        let len = libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), c"%B %Y".as_ptr(), &first);
+        (now.tm_mday, first.tm_wday, last.tm_mday, String::from_utf8_lossy(&buffer[..len]).into_owned())
+    };
+    (name, weeks(if sunday { first } else { (first + 6) % 7 }, days, (from_now == 0).then_some(now), sunday))
+}
+
+/// `first` is the column of the first day.
+fn weeks(first: i32, days: i32, today: Option<i32>, sunday: bool) -> Vec<(String, Option<u8>)> {
+    let names = if sunday { "Su  Mo  Tu  We  Th  Fr  Sa" } else { "Mo  Tu  We  Th  Fr  Sa  Su" };
+    let week = |week: i32| {
+        let day = |column: i32| Some(week * 7 + column - first + 1).filter(|d| (1..=days).contains(d));
+        let text = (0..7).map(|c| day(c).map_or("  ".into(), |d| format!("{d:>2}"))).collect::<Vec<_>>().join("  ");
+        (text, (0..7).find(|c| today.is_some() && day(*c) == today).map(|c| c as u8))
+    };
+    // always six, so the lines below don't jump from month to month
+    std::iter::once((names.into(), None)).chain((0..6).map(week)).collect()
+}
+
+static APPS: AtomicBool = AtomicBool::new(false);
+
+/// How loud each app is, is only asked for while somebody looks.
+pub fn listen_to_apps(on: bool) {
+    APPS.store(on, Relaxed);
 }
 
 /// Local time, in the way of `date +format`.
@@ -224,9 +334,21 @@ mod tests {
         assert_eq!(busy((100, 50), (100, 50)), 0);
         assert_eq!(busy((200, 50), (100, 90)), 0);
         assert_eq!(ram("MemTotal: 16777216 kB\nMemFree: 1 kB\nMemAvailable:    8388608 kB\n"), (8.0, 16.0));
-        assert_eq!(parse_volume("Volume: 0.45\n"), Some((45, false)));
-        assert_eq!(parse_volume("Volume: 1.00 [MUTED]\n"), Some((100, true)));
-        assert_eq!(parse_volume("oops"), None);
         assert_eq!(clock(c"%H:%M").len(), 5);
+        let dev = "Inter-| Receive\n  lo: 9 1 0 0 0 0 0 0 9 1\neth0: 100 2 0 0 0 0 0 0 50 1 0\nwlan0:7 1 0 0 0 0 0 0 3 1\n";
+        assert_eq!(traffic(dev, |n| n != "lo"), (107, 53));
+    }
+
+    #[test]
+    fn calendar() {
+        // a month of 31 days that begins on a Friday
+        let all = weeks(4, 31, Some(3), false);
+        assert_eq!(all.len(), 7);
+        assert_eq!(all[1], ("                 1   2   3".trim_end().replacen("                 1", "                 1", 1), Some(6)));
+        assert_eq!(all[2], (" 4   5   6   7   8   9  10".into(), None));
+        assert_eq!(all[5].0, "25  26  27  28  29  30  31");
+        assert!(all[6].0.trim().is_empty());
+        assert_eq!(month(0, false).1.iter().filter(|w| w.1.is_some()).count(), 1, "today is in this month");
+        assert!(month(1, false).1.iter().all(|w| w.1.is_none()));
     }
 }

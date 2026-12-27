@@ -1,0 +1,387 @@
+"""The bar on every side, its parts, and their menus. The services behind them are played by fakes.py."""
+import subprocess, time
+
+from nest import fakes
+
+NEW = "start =\nwallpaper = stars\nsnow = off\nanimations = off\n"
+FULL = ("bar_left = apps workspaces windows\nbar_center = clock\n"
+        "bar_right = media cpu ram traffic disk tray ime volume mic network bluetooth notifications window_mode settings power\n")
+ALL = fakes("net", "blue", "player", "ime", "tray")
+RIGHT, MIDDLE = 0x111, 0x112
+
+WPCTL = """#!/bin/sh
+echo "wpctl $*" >> {dir}/stubs
+[ "$1" = get-volume ] && echo "Volume: 0.55"
+[ "$1" = status ] && cat <<X
+Audio
+ ├─ Sinks:
+ │  *   53. Built-in Audio                      [vol: 0.70]
+ │      60. HDMI                                [vol: 0.40]
+ ├─ Sources:
+ │  *   54. Built-in Mic                        [vol: 0.30 MUTED]
+ └─ Streams:
+        73. Chromium                            
+             63. output_FR       > ALC897 Analog:playback_FR	[active]
+        77. cava                                
+             81. input_FL        < ALC897 Analog:monitor_FL	[active]
+
+X
+exit 0
+"""
+
+
+def config(n):
+    return n.dir / "home/.config/runewm/config"
+
+
+def stubs(n):
+    path = n.dir / "stubs"
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def parts(n):
+    """name of a part of the bar: left, top, right, foot"""
+    n.state()
+    out = {}
+    for name, value in n.raw.items():
+        if name.startswith("module-"):
+            x, y, w, h = map(int, value)
+            out[name.removeprefix("module-")] = (x, y, x + w, y + h)
+    return out
+
+
+def has(n, part):
+    n.until(lambda: part in parts(n), f"{part} in the bar")
+
+
+def lines(n):
+    return [text for *_, text in n.menu()]
+
+
+def line(n, text):
+    """clicks the line with this in it"""
+    n.until(lambda: any(text in l for l in lines(n)), f"a line with {text!r}, there is {lines(n)}")
+    x, y, _ = next(l for l in n.menu() if text in l[2])
+    n.click(x, y)
+
+
+def shows(n, text):
+    n.until(lambda: any(text in l for l in lines(n)), f"{text!r} in the menu, there is {lines(n)}")
+
+
+def asked(n, what):
+    n.until(lambda: what in n.asked(), f"{what!r}, got {n.asked()}")
+
+
+def apart(n):
+    """no part covers another, and all are on the screen"""
+    all = list(parts(n).items())
+    wide, high = map(int, n.raw["screen"])
+    for i, (a, r) in enumerate(all):
+        assert r[0] >= 0 and r[1] >= 0 and r[2] <= wide and r[3] <= high, (a, r)
+        for b, s in all[i + 1:]:
+            assert r[2] <= s[0] or s[2] <= r[0] or r[3] <= s[1] or s[3] <= r[1], (a, r, b, s)
+
+
+def test_every_place_and_style(n):
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    n.app("a"), n.app("a window with a long name")
+    has(n, "tray"), has(n, "network"), has(n, "media")
+    for place in "top", "bottom", "left", "right":
+        for style in "pills", "island", "boxes", "solid", "slim":
+            config(n).write_text(NEW + FULL + f"bar = {place}\nbar_style = {style}\n")
+            n.until(lambda: [n.msg("get", k).strip() for k in ("bar", "bar_style")] == [place, style], "the new look")
+            n.top = 0
+            n.still()
+            # everything is beside everything else, and the windows are beside the bar
+            apart(n)
+            bar, wins = parts(n), n.state()
+            edge = {"top": max(r[3] for r in bar.values()), "bottom": min(r[1] for r in bar.values()),
+                    "left": max(r[2] for r in bar.values()), "right": min(r[0] for r in bar.values())}[place]
+            for w in wins:
+                x, y, wide, high = w.area
+                ok = {"top": y >= edge, "bottom": y + high <= edge, "left": x >= edge, "right": x + wide <= edge}[place]
+                assert ok, (place, style, edge, w.area)
+        # a menu opens beside the bar, and not over it
+        n.click(*n.bar("clock"))
+        x, y, wide, high = map(int, n.raw_line("menu")[-4:])
+        assert {"top": y >= edge, "bottom": y + high <= edge, "left": x >= edge, "right": x + wide <= edge}[place], (place, edge, (x, y, wide, high))
+        n.keys("esc")
+
+
+def test_small_screen(n):
+    """what doesn't fit gets smaller, and nothing is on top of anything else"""
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    has(n, "tray"), has(n, "network"), has(n, "media")
+    for i in range(6):
+        n.app(f"window number {i}")
+    for scale in "1.5", "2":
+        config(n).write_text(NEW + FULL + f"scale = {scale}\n")
+        n.until(lambda: n.raw_line("scale")[-1] == scale, "the scale")
+        n.still()
+        apart(n)
+
+
+def test_places_of_parts(n):
+    """each part can be put somewhere in the settings"""
+    assert "disk" not in parts(n)
+    n.msg("do", "set part_disk left")
+    has(n, "disk")
+    assert n.msg("get", "part_disk").strip() == "left" and "bar_left = apps workspaces title disk" in config(n).read_text().splitlines() or "part_disk = left" in config(n).read_text(), config(n).read_text()
+    n.msg("do", "set part_disk off")
+    n.until(lambda: "disk" not in parts(n), "the disk to go")
+    n.msg("do", "set part_clock right")
+    n.until(lambda: parts(n)["clock"][0] > 960, "the clock on the right")
+
+
+def test_own_part_wins(n):
+    """a part of the user's own that has the name of a newer one of ours"""
+    has(n, "own0")
+    assert "disk" not in parts(n)
+
+
+def test_hiding(n):
+    n.top = 0
+    n.app("a")
+    n.settle()
+    n.go(900, 500)
+    # the window has the whole screen
+    n.until(lambda: n.window("a").area[1] == 0, "the whole screen")
+    at = n.bar("apps")
+    # nothing of it can be clicked now
+    n.click(at[0], 12)
+    assert not any("> " in l for l in lines(n)), lines(n)
+    n.go(900, 500), n.go(900, 0)
+    time.sleep(.1)
+    n.click(*at)
+    n.until(lambda: any(l.startswith(">") for l in lines(n)), "the apps")
+    n.keys("esc")
+    n.go(900, 500)
+    time.sleep(.1)
+    n.click(at[0], 12)
+    assert not lines(n), lines(n)
+
+
+def test_windows_in_the_bar(n):
+    n.app("one"), n.app("two")
+    has(n, "windows")
+    one, two = n.window("one").id, n.window("two").id
+    focused = lambda: int(n.raw_line("focus")[1])
+    n.click(*n.bar(f"window{one}"))
+    n.until(lambda: focused() == one, "one")
+    # a second click puts it away, and a third brings it back
+    n.click(*n.bar(f"window{one}"))
+    n.until(lambda: focused() == two, "two")
+    n.click(*n.bar(f"window{one}"))
+    n.until(lambda: focused() == one, "one again")
+    n.click(*n.bar(f"window{two}"), MIDDLE)
+    n.until(lambda: len(n.state()) == 1, "two to close")
+    n.click(*n.bar("windowmode"))
+    n.until(lambda: n.msg("get", "window_mode").strip() == "free", "free windows")
+    n.click(*n.bar("windowmode"))
+    n.until(lambda: n.msg("get", "window_mode").strip() == "tiles", "tiles")
+
+
+def test_sound(n):
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir))
+    has(n, "volume"), has(n, "mic")
+    n.click(*n.bar("volume"))
+    shows(n, "Chromium 55%")
+    all = lines(n)
+    assert [l for l in all if l.startswith("#")] == ["# Speakers", "# Microphone", "# Apps that play", "# Apps that listen"], all
+    # pulled from end to end: the last one counts, and not every step is a program
+    x, y, text = next(l for l in n.menu() if "Chromium" in l[2])
+    left, wide = map(int, text.split()[-2:])
+    n.drag((left + 5, y), (left + wide - 2, y))
+    n.until(lambda: any(s.startswith("wpctl set-volume 73 9") for s in stubs(n)), f"the app louder, {stubs(n)[-5:]}")
+    n.click(left - 60, y)
+    n.until(lambda: "wpctl set-mute 73 toggle" in stubs(n), "the app silent")
+    line(n, "HDMI")
+    n.until(lambda: "wpctl set-default 60" in stubs(n), "the other speakers")
+    line(n, "Sound settings")
+    n.until(lambda: any("Microphone volume" in l for l in lines(n)), "the page about sound")
+    n.keys("esc")
+    n.click(*n.bar("volume"), RIGHT)
+    n.until(lambda: "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle" in stubs(n), "mute")
+    n.click(*n.bar("mic"), RIGHT)
+    n.until(lambda: "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle" in stubs(n), "mute the microphone")
+
+
+def test_network(n):
+    has(n, "network")
+    n.click(*n.bar("network"))
+    asked(n, "scan")
+    shows(n, "Home saved")
+    all = lines(n)
+    # the nameless one isn't there, and the one with two access points only once
+    assert sum("Home" in l for l in all) == 1 and [w for l in all for w in ("Cafe Rune locked", "Office locked", "Free open", "Cable eth0 not connected") if w in l].__len__() == 4, all
+    line(n, "Home")
+    asked(n, "activate /org/freedesktop/NetworkManager/Settings/0 /org/freedesktop/NetworkManager/AccessPoint/0")
+    shows(n, "Home connected")
+    # a locked one asks; what is typed can't be read
+    line(n, "Cafe")
+    shows(n, "Password")
+    for c in "abc":
+        n.keys(c)
+    shows(n, "Password •••")
+    n.keys("enter")
+    n.until(lambda: "too short" in n.msg("state"), "a word about it")
+    for c in "defgh":
+        n.keys(c)
+    n.keys("enter")
+    asked(n, "add Cafe Rune abcdefgh")
+    n.until(lambda: "Is the password right?" in n.msg("state"), "the bad news", 12)
+    # nothing of the wrong one stays
+    asked(n, "delete Cafe Rune")
+    line(n, "Cafe Rune locked")
+    for c in "correct horse":
+        n.keys("space" if c == " " else c)
+    n.keys("enter")
+    asked(n, "add Cafe Rune correct horse")
+    shows(n, "Cafe Rune connected")
+    line(n, "Work tunnel")
+    shows(n, "Work tunnel on")
+    line(n, "Work tunnel")
+    asked(n, "deactivate /org/freedesktop/NetworkManager/ActiveConnection/vpn")
+    line(n, "Cafe Rune")
+    asked(n, "disconnect")
+    line(n, "Forget a network")
+    line(n, "Forget Cafe Rune")
+    n.until(lambda: n.asked().count("delete Cafe Rune") == 2, "it to be forgotten")
+    line(n, "Back")
+    line(n, "Wi-Fi")
+    asked(n, "set /org/freedesktop/NetworkManager WirelessEnabled 0")
+    # one that needs a name, too, is for the full program
+    line(n, "Office")
+    n.until(lambda: any("nm-connection-editor" in s for s in stubs(n)), "the full program")
+
+
+def test_bluetooth(n):
+    has(n, "bluetooth")
+    n.click(*n.bar("bluetooth"))
+    line(n, "Bluetooth off")
+    asked(n, "set /org/bluez/hci0 Powered 1"), asked(n, "find")
+    line(n, "Headset")
+    asked(n, "connect Headset")
+    shows(n, "Headset connected 80%")
+    # no is a no, and nothing to complain about
+    line(n, "Keyboard")
+    shows(n, "Does Keyboard show 004711?")
+    line(n, "- No")
+    asked(n, "not paired")
+    n.until(lambda: not any("004711" in l for l in lines(n)), "the question to go")
+    assert "rejected" not in n.msg("state")
+    line(n, "Keyboard")
+    line(n, "Yes, it's the same")
+    asked(n, "paired"), asked(n, "connect Keyboard")
+    line(n, "Forget a device")
+    line(n, "Forget Keyboard")
+    asked(n, "remove /org/bluez/hci0/dev_2")
+    # closing the menu ends the search, and a question nobody answers is a no
+    n.keys("esc")
+    asked(n, "stop finding")
+
+
+def test_music_and_letters(n):
+    has(n, "media"), has(n, "ime")
+    n.click(*n.bar("media"))
+    shows(n, "First song"), shows(n, "Somebody")
+    line(n, "Next")
+    shows(n, "Second song")
+    n.click(*n.bar("media"), RIGHT)
+    n.keys("esc")
+    n.click(*n.bar("media"), RIGHT)
+    asked(n, "playpause")
+    n.click(*n.bar("ime"))
+    assert "* Keyboard - English in use" in lines(n), lines(n)
+    line(n, "Unikey")
+    asked(n, "use unikey")
+    n.click(*n.bar("ime"), RIGHT)
+    asked(n, "toggle")
+    # switched behind our back, as Ctrl+Space does: the sign follows once the key is up
+    wide = lambda: parts(n)["ime"][2] - parts(n)["ime"][0]
+    time.sleep(.3)
+    before = wide()
+    address = f"--address={n.env['DBUS_SESSION_BUS_ADDRESS']}"
+    subprocess.run(["busctl", "--user", address, "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "SetCurrentIM", "s", "wubi"], env=n.env, check=True)
+    n.keys("ctrl")
+    n.until(lambda: wide() > before, "the new sign")
+
+
+def test_tray(n):
+    has(n, "tray")
+    n.until(lambda: sum(k.startswith("bar-tray") for k in (n.state(), n.raw)[1]) == 2, "both icons")
+    first, second = [k.removeprefix("bar-") for k in n.raw if k.startswith("bar-tray")]
+    n.click(*n.bar(first))
+    asked(n, "clicked /StatusNotifierItem")
+    n.click(*n.bar(first), MIDDLE)
+    asked(n, "second /StatusNotifierItem")
+    n.go(*n.bar(first)), n.msg("axis", -1)
+    n.until(lambda: any(a.startswith("scrolled") for a in n.asked()), "the wheel")
+    n.click(*n.bar(first), RIGHT)
+    shows(n, "Open the window")
+    all = lines(n)
+    assert "- Sync off" in all and not any("Secret" in l for l in all) and "  Can't" in all, all
+    line(n, "More")
+    line(n, "Deep down")
+    asked(n, "menu 7 clicked")
+    n.until(lambda: not lines(n), "the menu to close")
+    # one that knows no clicks shows its menu
+    n.click(*n.bar(second))
+    shows(n, "Open the window")
+    line(n, "Sync")
+    asked(n, "menu 3 clicked")
+    n.click(*n.bar(first), RIGHT)
+    shows(n, "Sync on")
+    n.keys("esc")
+    # an icon goes with its program
+    subprocess.run(["pkill", "-f", str(n.fakes)])
+    n.until(lambda: "tray" not in parts(n) and "network" not in parts(n) and "media" not in parts(n), "all of it to go")
+
+
+def test_notifications(n):
+    has(n, "notifications")
+    send = lambda *what: subprocess.run(["/usr/bin/notify-send", *what], env=n.env, check=True)
+    send("-a", "Mail", "-t", "1000", "A letter", "from somebody")
+    n.until(lambda: "A letter" in n.msg("state"), "the card")
+    n.until(lambda: "A letter" not in n.msg("state"), "it to go", 5)
+    wide = parts(n)["notifications"]
+    n.click(*n.bar("notifications"))
+    shows(n, "A letter"), shows(n, "from somebody")
+    # it was seen now, so the number is gone
+    n.until(lambda: parts(n)["notifications"][2] - parts(n)["notifications"][0] < wide[2] - wide[0], "the number to go")
+    line(n, "Do not disturb")
+    n.until(lambda: n.msg("get", "quiet").strip() == "on", "quiet")
+    send("Another one")
+    shows(n, "Another one")
+    assert "note" not in n.raw, "no card"
+    line(n, "A letter")
+    n.until(lambda: not any("A letter" in l for l in lines(n)), "it to go from the list")
+    line(n, "Clear all")
+    shows(n, "All quiet")
+
+
+def test_calendar_and_system(n):
+    import datetime
+    today = datetime.date.today()
+    has(n, "clock")
+    n.click(*n.bar("clock"))
+    all = lines(n)
+    assert all[0] == today.strftime("%B %Y") and sum("today" in l for l in all) == 1, all
+    line(n, "Next month")
+    later = (today.replace(day=1) + datetime.timedelta(days=32))
+    n.until(lambda: lines(n)[0] == later.strftime("%B %Y"), "the next month")
+    line(n, "Today")
+    n.until(lambda: lines(n)[0] == today.strftime("%B %Y"), "this month")
+    n.keys("esc")
+    n.click(*n.bar("system"))
+    shows(n, "Memory"), shows(n, "Disk"), shows(n, "Running for")
+
+
+for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications]:
+    test.nest = dict(config=NEW + FULL, before=ALL)
+test_calendar_and_system.nest = dict(config=NEW)
+test_places_of_parts.nest = dict(config=NEW)
+test_own_part_wins.nest = dict(config=NEW + "bar_right = disk clock\nmodule = disk 60 echo mine\n")
+test_hiding.nest = dict(config=NEW + "bar_hide = on\n")
+test_windows_in_the_bar.nest = dict(config=NEW + FULL)

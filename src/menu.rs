@@ -79,6 +79,10 @@ pub enum Form {
     Switch(bool),
     /// percent; can be pulled. Its choice gets the new number.
     Slide(i32),
+    /// seven days, and the column of today
+    Week(Option<u8>),
+    /// a password is typed here, and its choice gets it
+    Secret,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -109,7 +113,7 @@ impl Item {
     }
 
     fn can_be_marked(&self) -> bool {
-        !matches!(self.form, Form::Head | Form::Text)
+        !matches!(self.form, Form::Head | Form::Text | Form::Week(_))
     }
 }
 
@@ -277,6 +281,10 @@ impl Menu {
         let mut menu = Self::new(Kind::Drop(part), &title, items, Self::DROP, look, screen, open);
         menu.anchor = Some(anchor);
         menu.lay(Self::DROP, screen);
+        // what can only be read is above the first line that can be marked
+        menu.top = 0;
+        menu.mark(menu.at);
+        menu.glide = (menu.at as f32, menu.at, None);
         menu
     }
 
@@ -370,6 +378,9 @@ impl Menu {
                 self.query.push(c);
                 self.search();
             }
+            Key::Type(c) if self.asks_for_text() => self.query.push(c),
+            Key::Erase if self.kind != Kind::Apps => { self.query.pop(); }
+            Key::Clear if self.kind != Kind::Apps => self.query.clear(),
             Key::Erase if self.query.pop().is_some() => self.search(),
             Key::Clear if !self.query.is_empty() => {
                 self.query.clear();
@@ -381,10 +392,30 @@ impl Menu {
                 return Self::slid(choice, now + 5 * by);
             },
             Key::Page(by) => self.mark((self.at as i32 + by * self.rows as i32).max(0) as usize),
-            Key::Choose => return self.chosen(),
+            Key::Choose => {
+                // whatever is marked, this is what was typed for
+                if let Some(at) = self.secret().filter(|_| !self.query.is_empty()) {
+                    self.mark(at);
+                }
+                return self.chosen();
+            }
             _ => {}
         }
         None
+    }
+
+    /// The line that takes a password.
+    fn secret(&self) -> Option<usize> {
+        self.shown.iter().position(|i| self.items[*i].form == Form::Secret)
+    }
+
+    fn asks_for_text(&self) -> bool {
+        self.secret().is_some()
+    }
+
+    /// Nothing is typed yet.
+    pub fn ask_for_text(&mut self) {
+        self.query.clear();
     }
 
     fn slid(choice: &Choice, to: i32) -> Option<Choice> {
@@ -397,6 +428,7 @@ impl Menu {
         let item = self.item(self.at).filter(|i| i.can_be_marked())?;
         match (&item.form, &item.choice) {
             (Form::Slide(_), Choice::Act(act)) => act.other().map(Choice::Act),
+            (Form::Secret, Choice::Act(act)) => Some(Choice::Act(act.with(&self.query))),
             (_, choice) => Some(choice.clone()),
         }
     }
@@ -541,7 +573,7 @@ impl Menu {
             c.rect(px(PAD, HEAD - 5, w - 2 * PAD, 1), t.line);
         }
 
-        let query = self.query.trim().to_lowercase();
+        let query = if self.kind == Kind::Apps { self.query.trim().to_lowercase() } else { String::new() };
         // names begin at the same place, whether they have a picture or not
         let icons = self.items.iter().any(|i| i.icon != ' ');
         for (row, (place, item)) in lines.iter().enumerate() {
@@ -550,6 +582,21 @@ impl Menu {
             if item.form == Form::Head {
                 let x = c.text(fonts, left, y, &item.label, t.accent, true);
                 c.rect(px(x + CW, y + CH / 2, (right - x - CW).max(0), 1), t.line);
+                continue;
+            }
+            if let Form::Week(today) = item.form {
+                // in the middle, and the names of the days stand back
+                let x = (w - 26 * CW) / 2;
+                if let Some(column) = today {
+                    c.round(px(x + column as i32 * 4 * CW - 6, r.loc.y + 3, 2 * CW + 12, ROW - 6), if self.rim.1 > 0 { 0 } else { 6 }, t.accent);
+                }
+                let names = item.label.starts_with(|c: char| c.is_alphabetic());
+                c.text(fonts, x, y, &item.label, if names { t.dim } else { t.text }, false);
+                if let Some(column) = today {
+                    let day: String = item.label.chars().skip(column as usize * 4).take(2).collect();
+                    c.rect(px(x + column as i32 * 4 * CW, y, 2 * CW, CH), t.accent);
+                    c.text(fonts, x + column as i32 * 4 * CW, y, &day, ink(t.accent), true);
+                }
                 continue;
             }
             let from = if icons { left + 28 } else { left };
@@ -568,6 +615,14 @@ impl Menu {
                 c.text(fonts, x, y, &bar('·', cells - full), t.dim, false);
                 let says = if quiet { item.note.clone() } else { format!("{level}%") };
                 c.text(fonts, right - text_cols(&says) * CW, y, &says, if quiet { t.dim } else { t.text }, on);
+                continue;
+            }
+            if item.form == Form::Secret {
+                let x = c.text(fonts, from, y, &item.label, t.text, on) + CW;
+                c.rect(px(x, y + CH + 2, right - x, 1), t.accent);
+                let room = ((right - x) / CW - 1).max(1) as usize;
+                let x = c.text(fonts, x, y, &"•".repeat(self.query.chars().count().min(room)), t.text, false);
+                c.rect(px(x + 1, y + 1, 2, CH - 2), t.accent);
                 continue;
             }
             let switch = match item.form { Form::Switch(true) => "[■]", Form::Switch(false) => "[ ]", _ => "" };
@@ -618,12 +673,14 @@ impl Menu {
             let (item, (x, y)) = (&self.items[*i], at(self.spot(row as f32)));
             let sign = match item.form {
                 Form::Head => '#',
-                Form::Text => ' ',
+                Form::Text | Form::Week(_) => ' ',
                 _ if place == self.at => '*',
                 _ => '-',
             };
             let state = match item.form {
                 Form::Switch(on) => if on { "on".into() } else { "off".into() },
+                Form::Secret => "•".repeat(self.query.chars().count()),
+                Form::Week(Some(day)) => format!("today {day}"),
                 Form::Slide(level) => {
                     let track = self.track();
                     format!("{level}% {} {}", left + track.loc.x, track.size.w)

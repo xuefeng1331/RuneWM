@@ -431,6 +431,13 @@ impl Panel {
         self.glide = (self.above(self.at) as f32, self.above(self.at) as f32, None);
     }
 
+    /// Opens the page with this name.
+    pub fn go_to(&mut self, name: &str) {
+        if let Some(page) = PAGES.iter().position(|p| p.name == name) {
+            self.go(page);
+        }
+    }
+
     fn go(&mut self, page: usize) {
         self.page = page % PAGES.len();
         self.query.clear();
@@ -1941,8 +1948,8 @@ mod tests {
         let mut p = panel("");
         p.go(PAGES.iter().position(|p| p.name == "Sound").unwrap());
         assert!(p.rows.iter().filter(|r| matches!(r, Row::Nothing(_))).count() == 2 && p.key(Key::Choose).is_none());
-        let device = |id, on| crate::sound::Device { id, name: format!("Box {id}"), volume: 40, on };
-        p.hear(Sound { speakers: vec![device(5, true), device(6, false)], microphones: Vec::new() });
+        let device = |id, on| crate::sound::Device { id, name: format!("Box {id}"), muted: false, volume: 40, on };
+        p.hear(Sound { speakers: vec![device(5, true), device(6, false)], microphones: Vec::new(), apps: Vec::new() });
         assert_eq!(p.key(Key::Side(1)), Some(Choice::Sound("speakers", "Box 6".into())));
         p.key(Key::Move(1));
         assert_eq!(p.key(Key::Side(1)), Some(Choice::Sound("speakers_volume", "45".into())));

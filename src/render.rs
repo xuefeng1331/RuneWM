@@ -604,7 +604,8 @@ impl Rune {
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
-        crate::notes::draw(&mut ui.notes, room, config.notes, hot_note, look, fonts, now);
+        let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
+        crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config.notes), config.notes, hot_note, look, fonts, now);
         if let Some(menu) = &mut ui.menu {
             *moving |= menu.draw(look, fonts, now);
         }
@@ -725,8 +726,11 @@ impl Rune {
         let under = scene.iter().any(|(ws, ..)| wm.stack(*ws, false).iter().any(|w| w.fullscreen));
         let mut chrome = Vec::new();
         layers(pen.renderer, Layer::Top, &mut chrome);
-        if bar.size.h > 0 {
-            picture(pen.renderer, &ui.bar.buffer, bar.loc, None, 1.0, &mut chrome);
+        let (out_by, sliding) = ui.bar_out(now);
+        *moving |= sliding;
+        if bar.size.h > 0 && out_by > 0.0 {
+            let aside = crate::bar::aside(look, bar, out_by);
+            picture(pen.renderer, &ui.bar.buffer, bar.loc + smithay::utils::Point::from(aside), None, 1.0, &mut chrome);
         }
         let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
         out.extend(first);

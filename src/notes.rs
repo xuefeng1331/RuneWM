@@ -192,6 +192,16 @@ pub fn wrap(text: &str, cols: i32) -> Vec<String> {
 /// The card that asks about a new screen setting.
 const TRIAL: u32 = u32::MAX - 1;
 
+/// One that went away without being clicked.
+pub struct Past {
+    pub app: String,
+    pub summary: String,
+    pub body: String,
+    /// the time of day
+    pub when: String,
+    pub stamp: u64,
+}
+
 pub struct Note {
     message: Message,
     /// told apart from the message it replaced, whose timer may still be running
@@ -318,6 +328,18 @@ fn close_button() -> Px {
     px(WIDTH - 36, 10, 26, 24)
 }
 
+/// The room for cards that don't cover an open menu of the bar: they move over.
+pub fn clear_of(room: Px, menu: Option<Px>, corner: Corner) -> Px {
+    let Some(m) = menu else { return room };
+    let left = matches!(corner, Corner::TopLeft | Corner::BottomLeft);
+    let (from, to, need) = (room.loc.x, room.loc.x + room.size.w, WIDTH + 2 * PAD);
+    match left {
+        true if m.loc.x < from + need && to - (m.loc.x + m.size.w) >= need => px(m.loc.x + m.size.w, room.loc.y, to - m.loc.x - m.size.w, room.size.h),
+        false if m.loc.x + m.size.w > to - need && m.loc.x - from >= need => px(from, room.loc.y, m.loc.x - from, room.size.h),
+        _ => room,
+    }
+}
+
 /// Draws the cards and puts them in a row from a corner of `room`; what doesn't fit waits beyond the edge
 /// as a whole, as half a card can't be read.
 pub fn draw(notes: &mut [Note], room: Px, corner: Corner, hot: Option<(u32, NotePart)>, look: &Look, fonts: &mut Fonts, now: Duration) {
@@ -344,6 +366,8 @@ impl Rune {
     fn add_note(&mut self, message: Message) {
         // our own are answers to something the user just did
         if self.config.quiet && !message.critical && ![u32::MAX, TRIAL].contains(&message.id) {
+            self.note_stamp += 1;
+            self.keep_note(&message, self.note_stamp);
             self.tell("NotificationClosed", (message.id, Gone::Expired as u32));
             return;
         }
@@ -380,6 +404,18 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// For the list in the bar.
+    fn keep_note(&mut self, m: &Message, stamp: u64) {
+        self.past.push_back(Past { app: m.app.clone(), summary: m.summary.clone(), body: m.body.clone(), when: Self::time_of_day(), stamp });
+        if self.past.len() > 50 {
+            self.past.pop_front();
+        }
+        if self.ui.menu.as_ref().is_none_or(|menu| menu.kind != crate::menu::Kind::Drop(crate::ui::BarPart::Notifications)) {
+            self.ui.signs.missed += 1;
+        }
+        self.queue_redraw();
+    }
+
     /// A card of our own.
     pub fn say(&mut self, summary: &str, body: &str) {
         // far away from the numbers the service gives out, and always the same: the newest one counts
@@ -406,6 +442,10 @@ impl Rune {
             self.end_trial(false);
         }
         let (note, now) = (self.ui.notes.remove(i), self.time());
+        // our own are old news by then
+        if matches!(why, Gone::Expired) && id < TRIAL - 1 {
+            self.keep_note(&note.message, note.stamp);
+        }
         if self.config.look.leaves() && note.rect.size.w > 0 {
             let run = Run::new(now, 260, &self.config.look);
             self.ui.notes_gone.push(Leaving { rect: note.moves.shown(now), picture: note.picture, run });

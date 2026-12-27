@@ -32,6 +32,7 @@ use crate::{
     apps::installed,
     config::Config,
     display::RISKY,
+    drops::Act,
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
@@ -41,7 +42,7 @@ use crate::{
     shell::{WORKSPACES, fixed_size},
     state::Rune,
     text::{CH, CW},
-    ui::{BarPart, bar_strip, beside_bar, cell_at},
+    ui::{BarPart, bar_strip, cell_at},
 };
 
 const LEFT: u32 = 0x110;
@@ -261,7 +262,7 @@ impl Rune {
     }
 
     /// Runs wpctl, then has the bar show what came of it.
-    fn audio(&self, args: &[&str]) {
+    pub fn audio(&self, args: &[&str]) {
         let mut command = std::process::Command::new("wpctl");
         command.args(args).stdin(std::process::Stdio::null());
         let poke = self.poke_stats.clone();
@@ -278,7 +279,7 @@ impl Rune {
     /// The screen without the bar.
     pub fn menu_room(&self) -> crate::canvas::Px {
         let size = self.output_size();
-        beside_bar(&self.config.look, (size.w, size.h))
+        crate::bar::free_of_bar(&self.config.look, (size.w, size.h))
     }
 
     /// Opens a menu; the same one again closes it.
@@ -303,6 +304,7 @@ impl Rune {
                     Menu::share(title, choices, look, screen, run)
                 }
                 Kind::Drop(part) => {
+                    self.before_drop(part);
                     let anchor = self.ui.parts.iter().find(|(_, p)| *p == part).map_or(screen, |(r, _)| *r);
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
@@ -319,6 +321,9 @@ impl Rune {
         if self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Share) {
             // closing it without an answer is a no
             self.take_ask();
+        }
+        if let Some(Kind::Drop(part)) = self.ui.menu.as_ref().map(|m| m.kind) {
+            self.after_drop(part);
         }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.leaves()
@@ -351,7 +356,7 @@ impl Rune {
     }
 
     /// Gives a setting a new value: `8`, `+2`, `-2`, or `toggle`.
-    fn change(&mut self, key: &str, value: &str) {
+    pub fn change(&mut self, key: &str, value: &str) {
         // through the file, so what is in it and what is on screen can't be two things
         let saved = self.config.changed(key, value).and_then(|value| {
             Config::save(key, &value).map_err(|err| format!("{}: {err}", Config::path().display()))
@@ -529,6 +534,10 @@ impl Rune {
             // the lock screen knows no modes
             let mode = if this.lock.on { String::new() } else { this.mode.clone() };
             if state == KeyState::Released {
+                // keys like Ctrl and Space may have switched the input method
+                if sym.is_some_and(|sym| sym.is_modifier_key()) && let Some(line) = &this.lines.ime {
+                    line.look();
+                }
                 if tap == Some(code) && !this.lock.on && this.ui.menu.is_none() {
                     // both of a kind are the same here
                     let left = |sym: Keysym| match sym { Keysym::Super_R => Keysym::Super_L, Keysym::Alt_R => Keysym::Alt_L, Keysym::Control_R => Keysym::Control_L, Keysym::Shift_R => Keysym::Shift_L, _ => sym };
@@ -751,7 +760,7 @@ impl Rune {
             if let Some(hit) = on_layer(Layer::Top) {
                 return hit;
             }
-            if bar_strip(&self.config.look, (screen.w, screen.h)).contains((x, y)) {
+            if self.bar_there() && bar_strip(&self.config.look, (screen.w, screen.h)).contains((x, y)) {
                 return Hit::Bar(self.ui.bar_part((x, y)));
             }
         }
@@ -951,16 +960,36 @@ impl Rune {
         let window = self.window_at(hit);
         match (hit, window) {
             (Hit::App(..), _) => return false,
-            (Hit::Bar(Some(part)), _) if button == LEFT => match part {
+            (Hit::Bar(Some(BarPart::Tray(id))), _) => self.press_tray(*id, button == LEFT, button == MIDDLE),
+            // the quick way, without a menu
+            (Hit::Bar(Some(part)), _) if button != LEFT => match part {
+                BarPart::Volume => self.run(Action::Mute),
+                BarPart::Mic => self.run(Action::MuteMic),
+                BarPart::Media => self.act(Act::Play("PlayPause")),
+                BarPart::Notifications => self.change("quiet", "toggle"),
+                BarPart::Ime => if let Some(line) = &self.lines.ime { line.ask(crate::ime::Wish::Toggle) },
+                BarPart::Language => self.next_language(-1),
+                BarPart::Window(id) => if button == MIDDLE { self.close(*id) } else { self.minimize(*id) },
+                _ => {}
+            },
+            (Hit::Bar(Some(part)), _) => match part {
                 BarPart::Workspace(ws) => self.go_to(*ws),
+                BarPart::Window(id) => {
+                    let front = self.wm.focused() == Some(*id);
+                    if front { self.minimize(*id) } else { self.show(*id) }
+                }
+                BarPart::WindowMode => {
+                    let free = self.config.window_mode == crate::config::WindowMode::Free;
+                    self.change("window_mode", if free { "tiles" } else { "free" });
+                }
                 BarPart::Apps => self.open_menu(Kind::Apps),
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Settings => self.open_menu(Kind::Settings),
-                BarPart::Volume => self.run(Action::Mute),
-                BarPart::Sharing => self.open_menu(Kind::Drop(*part)),
                 BarPart::Mode => self.set_mode(String::new()),
-                BarPart::Language => self.next_language(if button == LEFT { 1 } else { -1 }),
+                BarPart::Language => self.next_language(1),
                 BarPart::Own(i) => if let Some(own) = self.config.look.own.get(*i) { self.spawn(&own.click) },
+                BarPart::Tray(_) => {}
+                part => self.open_menu(Kind::Drop(*part)),
             },
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
@@ -1028,9 +1057,16 @@ impl Rune {
             self.queue_redraw();
             return;
         }
-        if notches != 0.0 && hit == Hit::Bar(Some(BarPart::Volume)) {
-            self.run(Action::Volume(if notches > 0.0 { -5 } else { 5 }));
-            return;
+        if let Hit::Bar(Some(part)) = &hit && notches != 0.0 && !self.lock.on {
+            let by = if notches > 0.0 { -5 } else { 5 };
+            match part {
+                BarPart::Volume => return self.run(Action::Volume(by)),
+                BarPart::Mic => return self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' })]),
+                BarPart::Brightness => return self.act(Act::Light((self.ui.stats.light.unwrap_or(100) + by).clamp(10, 100))),
+                BarPart::Media => return self.act(Act::Play(if by > 0 { "Previous" } else { "Next" })),
+                BarPart::Tray(id) => return self.scroll_tray(*id, -by.signum()),
+                _ => {}
+            }
         }
         if notches != 0.0 && !self.lock.on && matches!(hit, Hit::Bar(_)) {
             self.run(Action::Beside(notches.signum() as i32));

@@ -1,6 +1,6 @@
 //! The speakers and microphones for the settings window, through wpctl.
 
-use std::process::Stdio;
+use std::{collections::BTreeMap, process::{Command, Stdio}, sync::Mutex};
 
 use smithay::reexports::calloop::channel;
 
@@ -12,14 +12,26 @@ pub struct Device {
     pub name: String,
     /// percent
     pub volume: u32,
+    pub muted: bool,
     /// the one that is used
     pub on: bool,
+}
+
+/// An app that plays something, or listens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Voice {
+    pub id: u32,
+    pub name: String,
+    pub volume: u32,
+    pub muted: bool,
+    pub listens: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sound {
     pub speakers: Vec<Device>,
     pub microphones: Vec<Device>,
+    pub apps: Vec<Voice>,
 }
 
 impl Sound {
@@ -27,21 +39,70 @@ impl Sound {
     fn read(text: &str) -> Self {
         let mut sound = Self::default();
         let mut list: Option<&mut Vec<Device>> = None;
-        for line in text.lines().skip_while(|l| *l != "Audio").skip(1).take_while(|l| !l.is_empty()) {
-            let line = line.trim_matches(|c: char| " │├└─".contains(c));
+        let mut apps = false;
+        for whole in text.lines().skip_while(|l| *l != "Audio").skip(1).take_while(|l| !l.is_empty()) {
+            let line = whole.trim_matches(|c: char| " │├└─".contains(c));
             if let Some(head) = line.strip_suffix(':') {
+                apps = head == "Streams";
                 list = match head {
                     "Sinks" => Some(&mut sound.speakers),
                     "Sources" => Some(&mut sound.microphones),
                     _ => None,
                 };
+            } else if apps {
+                // what goes in and out of an app stands further to the right, below its name
+                let inner = whole.chars().take_while(|c| !c.is_ascii_digit()).count() > 10;
+                match line.split_once(". ") {
+                    Some((_, port)) if inner => if let Some(app) = sound.apps.last_mut() { app.listens |= port.starts_with("input_") },
+                    Some((id, name)) => if let Ok(id) = id.parse() { sound.apps.push(Voice { id, name: name.trim().into(), volume: 100, muted: false, listens: false }) },
+                    None => {}
+                }
             } else if let Some(list) = &mut list
                 && let Some(device) = Device::read(line)
             {
                 list.push(device);
             }
         }
+        // two of the same name need to be told apart
+        for i in 1..sound.apps.len() {
+            let same = sound.apps[..i].iter().filter(|a| a.name.split(" #").next() == Some(&sound.apps[i].name)).count();
+            if same > 0 {
+                sound.apps[i].name += &format!(" #{}", same + 1);
+            }
+        }
         sound
+    }
+
+    /// Asks for all of it; how loud each app is takes a question for each.
+    pub fn ask(apps: bool) -> Self {
+        let ask = |args: &[&str]| {
+            let done = Command::new("wpctl").args(args).stdin(Stdio::null()).stderr(Stdio::null()).output();
+            done.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+        };
+        let mut sound = Self::read(&ask(&["status"]));
+        if apps {
+            for app in &mut sound.apps {
+                (app.volume, app.muted) = parse_volume(&ask(&["get-volume", &app.id.to_string()])).unwrap_or((100, false));
+            }
+        }
+        sound
+    }
+
+    /// Changes what is shown for a device or an app, before it is really done.
+    pub fn show(&mut self, id: u32, change: impl FnOnce(&mut u32, &mut bool)) {
+        let devices = self.speakers.iter_mut().chain(&mut self.microphones).map(|d| (d.id, &mut d.volume, &mut d.muted));
+        if let Some((_, volume, muted)) = devices.chain(self.apps.iter_mut().map(|a| (a.id, &mut a.volume, &mut a.muted))).find(|(i, ..)| *i == id) {
+            change(volume, muted);
+        }
+    }
+
+    /// The same for the one that is used.
+    pub fn take(&mut self, id: u32) {
+        for side in [&mut self.speakers, &mut self.microphones] {
+            if side.iter().any(|d| d.id == id) {
+                side.iter_mut().for_each(|d| d.on = d.id == id);
+            }
+        }
     }
 
     /// Whether this is a setting of the sound page.
@@ -89,8 +150,32 @@ impl Device {
         let (id, rest) = line.trim().split_once(". ")?;
         let (name, volume) = rest.rsplit_once("[vol: ").unwrap_or((rest, "0"));
         let level: f32 = volume.split([' ', ']']).next()?.parse().unwrap_or(0.0);
-        Some(Self { id: id.parse().ok()?, name: name.trim().into(), volume: (level * 100.0).round() as u32, on })
+        Some(Self { id: id.parse().ok()?, name: name.trim().into(), volume: (level * 100.0).round() as u32, muted: volume.contains("MUTED"), on })
     }
+}
+
+/// `Volume: 0.70 [MUTED]`
+fn parse_volume(text: &str) -> Option<(u32, bool)> {
+    let level: f32 = text.strip_prefix("Volume:")?.split_whitespace().next()?.parse().ok()?;
+    Some(((level * 100.0).round() as u32, text.contains("MUTED")))
+}
+
+/// Sets a volume while it is being pulled: one question at a time, and always the newest wish.
+pub fn pull(state: &Rune, id: u32, percent: i32) {
+    static WISHES: Mutex<BTreeMap<u32, i32>> = Mutex::new(BTreeMap::new());
+    static ONE: Mutex<()> = Mutex::new(());
+    WISHES.lock().unwrap().insert(id, percent);
+    let mut wpctl = state.command("wpctl");
+    let poke = state.poke_stats.clone();
+    std::thread::spawn(move || {
+        let _turn = ONE.lock().unwrap_or_else(|err| err.into_inner());
+        // somebody before us may have done it
+        let Some((id, percent)) = WISHES.lock().unwrap().pop_first() else { return };
+        let _ = wpctl.args(["set-volume", &id.to_string(), &format!("{percent}%")]).stdin(Stdio::null()).status();
+        if WISHES.lock().unwrap().is_empty() {
+            poke.map(|p| p.send(()));
+        }
+    });
 }
 
 impl Rune {
@@ -106,11 +191,7 @@ impl Rune {
             }
         });
         if added.is_ok() {
-            let mut wpctl = self.command("wpctl");
-            std::thread::spawn(move || {
-                let said = wpctl.arg("status").stdin(Stdio::null()).stderr(Stdio::null()).output();
-                let _ = out.send(Sound::read(&said.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()));
-            });
+            std::thread::spawn(move || { let _ = out.send(Sound::ask(false)); });
         }
     }
 }
@@ -135,6 +216,13 @@ Audio
  │  *   54. Mic [USB]                           [vol: 0.70]
  │  
  └─ Streams:
+        73. Chromium                                                    
+             63. output_FR       > ALC897 Analog:playback_FR\t[active]
+        75. Chromium                                                    
+             64. output_FR       > ALC897 Analog:playback_FR\t[active]
+        77. cava                                                        
+             65. monitor_FL     
+             81. input_FL        < ALC897 Analog:monitor_FL\t[active]
 
 Video
  ├─ Sinks:
@@ -146,6 +234,10 @@ Video
         let mut s = Sound::read(STATUS);
         let names = |all: &[Device]| all.iter().map(|d| (d.id, d.name.clone(), d.volume, d.on)).collect::<Vec<_>>();
         assert_eq!(names(&s.speakers), [(51, "HDMI  2. Output".to_string(), 100, false), (53, "Built-in Audio Analog Stereo".into(), 45, true)]);
+        assert_eq!((s.speakers[1].muted, s.microphones[0].muted), (true, false));
+        let apps: Vec<_> = s.apps.iter().map(|a| (a.id, a.name.as_str(), a.listens)).collect();
+        assert_eq!(apps, [(73, "Chromium", false), (75, "Chromium #2", false), (77, "cava", true)]);
+        assert_eq!((parse_volume("Volume: 0.42 [MUTED]\n"), parse_volume("nothing")), (Some((42, true)), None));
         assert_eq!(names(&s.microphones), [(54, "Mic [USB]".to_string(), 70, true)]);
         assert_eq!((s.value("speakers"), s.value("microphone_volume")), ("Built-in Audio Analog Stereo".to_string(), "70".to_string()));
         assert_eq!(s.set("speakers", "HDMI  2. Output").unwrap(), ["set-default", "51"]);

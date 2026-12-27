@@ -1,7 +1,10 @@
 mod apps;
 mod art;
 mod backend;
+mod bar;
+mod blue;
 mod bridge;
+mod bus;
 mod canvas;
 mod cast;
 mod config;
@@ -10,6 +13,7 @@ mod display;
 mod drops;
 mod frame;
 mod handlers;
+mod ime;
 mod input;
 mod ipc;
 mod keys;
@@ -19,9 +23,11 @@ mod lock;
 mod menu;
 mod modules;
 mod motion;
+mod net;
 mod news;
 mod notes;
 mod panel;
+mod players;
 mod render;
 mod rules;
 mod screencopy;
@@ -38,6 +44,7 @@ mod state;
 mod stats;
 mod text;
 mod theme;
+mod tray;
 mod ui;
 mod xwayland;
 
@@ -199,6 +206,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     }
     let bus = session::begin(&mut state, session);
     state.start_modules();
+    state.start_lines();
     // in a window, the desktop around it already does these
     if session != Session::Guest {
         notes::start(&handle, state.bus_address.clone());

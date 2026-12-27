@@ -83,6 +83,9 @@ impl Canvas {
         let (x, y) = (self.real(x), self.real(y));
         for row in 0..other.high.min(self.high - y) {
             for column in 0..other.wide.min(self.wide - x) {
+                if x + column < 0 || y + row < 0 {
+                    continue;
+                }
                 let from = ((row * other.wide + column) * 4) as usize;
                 let to = (((y + row) * self.wide + x + column) * 4) as usize;
                 let clear = 255 - other.data[from + 3] as u32;
@@ -91,6 +94,12 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// All of its real pixels at once.
+    pub fn fill(&mut self, data: Vec<u8>) {
+        assert_eq!(data.len(), self.data.len());
+        self.data = data;
     }
 
     pub fn data(&self) -> &[u8] {
