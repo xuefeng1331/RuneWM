@@ -12,7 +12,7 @@ use smithay::{
     },
     output::Output,
     reexports::{
-        calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
+        calloop::{Interest, LoopHandle, Mode, RegistrationToken, PostAction, generic::Generic},
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
         wayland_server::{
             Display, DisplayHandle,
@@ -54,7 +54,8 @@ use smithay::{
 use tracing::{error, info, warn};
 
 use crate::{
-    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit}, render::Redraw, shell::Wm, text::Fonts, ui::Ui,
+    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, render::Redraw, shell::Wm, stats::Poke,
+    text::Fonts, ui::Ui,
 };
 
 #[derive(Debug, Default)]
@@ -124,6 +125,9 @@ pub struct Glyph {
     pub hover: Hit,
     /// the next picture of an animated cursor is on its way
     pub cursor_timer: bool,
+    /// a key being held down for one of our own menus or actions
+    pub repeat: Option<(Keycode, RegistrationToken)>,
+    pub poke_stats: Option<Poke>,
 }
 
 impl Glyph {
@@ -157,11 +161,11 @@ impl Glyph {
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
         let xkb = XkbConfig { layout: &config.keyboard, ..Default::default() };
-        let keyboard = match seat.add_keyboard(xkb, 250, 40) {
+        let keyboard = match seat.add_keyboard(xkb, REPEAT_DELAY, REPEAT_RATE) {
             Ok(keyboard) => keyboard,
             Err(err) => {
                 warn!("keyboard layout {:?} doesn't work ({err}), using the default", config.keyboard);
-                seat.add_keyboard(XkbConfig::default(), 250, 40)?
+                seat.add_keyboard(XkbConfig::default(), REPEAT_DELAY, REPEAT_RATE)?
             }
         };
 
@@ -228,6 +232,8 @@ impl Glyph {
             drag: None,
             hover: Hit::Nothing,
             cursor_timer: false,
+            repeat: None,
+            poke_stats: None,
         })
     }
 

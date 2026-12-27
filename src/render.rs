@@ -40,6 +40,7 @@ use tracing::warn;
 
 use crate::{
     backend::Backend,
+    input::Hit,
     state::Glyph,
     text::{CH, CW, Panel, color},
     ui::{self, frame_places},
@@ -162,7 +163,8 @@ impl Glyph {
         let fullscreen = self.wm.has_fullscreen();
         let focused = self.wm.focused();
         let hot = self.hot_part();
-        self.ui.draw(&self.wm, cols, rows, &mut self.fonts);
+        let hot_bar = if let Hit::Bar(part) = self.hover { part } else { None };
+        self.ui.draw(&self.wm, (cols, rows), hot_bar, &mut self.fonts);
         let seen: Vec<u64> = self.wm.visible().iter().map(|w| w.id).collect();
         for win in self.wm.wins.iter_mut().filter(|w| seen.contains(&w.id) && !w.fullscreen) {
             let hot = hot.and_then(|(id, part)| (id == win.id).then_some(part));
@@ -184,6 +186,9 @@ impl Glyph {
                 out.extend(tree(renderer, surface.wl_surface(), geo.loc.to_physical(1), Kind::Unspecified));
             }
         };
+        if let Some(menu) = &self.ui.menu {
+            text(renderer, &menu.panel, (menu.rect.x, menu.rect.y), &mut out);
+        }
         layers(renderer, Layer::Overlay, &mut out);
         // menus go over every window, whichever they belong to
         for win in seen.iter().filter_map(|id| self.wm.get(*id)) {

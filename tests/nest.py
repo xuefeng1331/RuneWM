@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("GLYPHWM", ROOT / "target/debug/glyphwm"))
-STUBS = "pkexec sudo systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5".split()
+STUBS = "pkexec sudo playerctl hyprlock systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5".split()
 
 KEYS = {name: code for code, name in enumerate("esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p "
         "leftbrace rightbrace enter ctrl a s d f g h j k l semicolon apostrophe grave shift backslash z x c v b n m "

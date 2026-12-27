@@ -7,6 +7,7 @@ pub struct Config {
     pub terminal: String,
     pub files: String,
     pub browser: String,
+    pub lock: String,
     pub keyboard: String,
     pub cursor: String,
     pub cursor_size: u32,
@@ -20,6 +21,7 @@ impl Default for Config {
             terminal: "kitty".into(),
             files: "dolphin".into(),
             browser: "chromium".into(),
+            lock: "hyprlock".into(),
             keyboard: "us".into(),
             cursor: "Chibi-Chisa-BLZ-x-VSThemesORG".into(),
             cursor_size: 48,
@@ -52,6 +54,7 @@ impl Config {
                 "terminal" => config.terminal = value.into(),
                 "files" => config.files = value.into(),
                 "browser" => config.browser = value.into(),
+                "lock" => config.lock = value.into(),
                 "keyboard" => config.keyboard = value.into(),
                 "cursor" => config.cursor = value.into(),
                 "cursor_size" => match value.parse() {

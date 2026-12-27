@@ -150,6 +150,18 @@ impl Glyph {
         let focus = self.wm.focused().unwrap_or(0);
         let _ = writeln!(out, "screen {} {}\nworkspace {}\nfocus {focus}", size.w, size.h, self.wm.ws + 1);
         let _ = writeln!(out, "pointer {:.1} {:.1}", at.x, at.y);
+        for (cols, part) in &self.ui.parts {
+            let name = format!("{part:?}").to_lowercase().replace(['(', ')'], "");
+            let _ = writeln!(out, "bar-{name} {} {}", cols.start, cols.end);
+        }
+        if let Some(menu) = &self.ui.menu {
+            let r = menu.rect;
+            let _ = writeln!(out, "menu {:?} {} {} {} {}", menu.kind, r.x, r.y, r.w, r.h);
+            for y in 0..r.h {
+                let row = menu.panel.grid().row(y);
+                let _ = writeln!(out, "menu-row{y} {row}");
+            }
+        }
         let seen: Vec<_> = self.wm.visible().iter().map(|w| w.id).collect();
         for w in &self.wm.wins {
             let (r, drawn) = (w.rect, w.window.geometry().size);

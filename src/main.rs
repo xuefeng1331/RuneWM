@@ -1,3 +1,5 @@
+mod apps;
+mod art;
 mod backend;
 mod config;
 mod cursor;
@@ -5,15 +7,24 @@ mod handlers;
 mod input;
 mod ipc;
 mod layout;
+mod menu;
 mod render;
 mod shell;
 mod state;
+mod stats;
 mod text;
 mod ui;
 
-use std::{error::Error, process::ExitCode};
+use std::{
+    error::Error,
+    process::ExitCode,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use smithay::reexports::{calloop::EventLoop, wayland_server::Display};
+use smithay::reexports::{
+    calloop::{EventLoop, timer::{TimeoutAction, Timer}},
+    wayland_server::Display,
+};
 use tracing_subscriber::EnvFilter;
 
 use crate::{
@@ -54,6 +65,13 @@ fn run(headless: bool) -> Result<(), Box<dyn Error>> {
     let mut state = Glyph::new(handle.clone(), Display::new()?, backend)?;
     state.set_screen(name, size, refresh);
     state.offer_formats();
+    state.poke_stats = Some(stats::start(&handle));
+    // the clock turns over on the minute
+    let to_next = || Duration::from_secs(60 - SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60));
+    handle.insert_source(Timer::from_duration(to_next()), move |_, _, state| {
+        state.queue_redraw();
+        TimeoutAction::ToDuration(to_next())
+    }).map_err(|err| err.error)?;
     let _socket = ipc::listen(&handle, &state.socket)?;
 
     while state.running {

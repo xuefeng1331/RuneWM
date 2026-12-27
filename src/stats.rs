@@ -1,0 +1,129 @@
+//! CPU, memory and volume for the bar, gathered on a thread of their own so a slow answer never holds up a frame.
+
+use std::{
+    collections::VecDeque,
+    process::{Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+use smithay::reexports::calloop::{LoopHandle, channel};
+
+use crate::state::Glyph;
+
+const HISTORY: usize = 8;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stats {
+    /// percent, newest last
+    pub cpu: VecDeque<u8>,
+    pub ram_gib: f32,
+    /// percent, and whether it is muted
+    pub volume: Option<(u32, bool)>,
+}
+
+/// Asks for fresh numbers now instead of at the next tick.
+pub type Poke = mpsc::Sender<()>;
+
+pub fn start(handle: &LoopHandle<'static, Glyph>) -> Poke {
+    let (out, incoming) = channel::channel();
+    let (poke, poked) = mpsc::channel();
+    let added = handle.insert_source(incoming, |event, _, state| {
+        if let channel::Event::Msg(stats) = event
+            && state.ui.stats != stats
+        {
+            state.ui.stats = stats;
+            state.queue_redraw();
+        }
+    });
+    if let Err(err) = added {
+        tracing::warn!("no stats in the bar: {err}");
+    }
+    std::thread::spawn(move || {
+        let mut stats = Stats::default();
+        let mut before = cpu_times();
+        loop {
+            // being poked early only refreshes the volume
+            let tick = matches!(poked.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Timeout));
+            if tick {
+                let now = cpu_times();
+                stats.cpu.push_back(busy(before, now));
+                before = now;
+                while stats.cpu.len() > HISTORY {
+                    stats.cpu.pop_front();
+                }
+            }
+            if tick || stats.ram_gib == 0.0 {
+                stats.ram_gib = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or(0.0);
+            }
+            stats.volume = volume();
+            if out.send(stats.clone()).is_err() {
+                return;
+            }
+        }
+    });
+    let _ = poke.send(());
+    poke
+}
+
+/// All CPU time so far, and the idle part of it.
+fn cpu_times() -> (u64, u64) {
+    let text = std::fs::read_to_string("/proc/stat").unwrap_or_default();
+    let line = text.lines().next().unwrap_or_default();
+    // user nice system idle iowait irq softirq steal
+    let n: Vec<u64> = line.split_whitespace().skip(1).take(8).filter_map(|w| w.parse().ok()).collect();
+    (n.iter().sum(), n.get(3).unwrap_or(&0) + n.get(4).unwrap_or(&0))
+}
+
+fn busy(before: (u64, u64), now: (u64, u64)) -> u8 {
+    let (all, idle) = (now.0.saturating_sub(before.0), now.1.saturating_sub(before.1));
+    (100 * all.saturating_sub(idle)).checked_div(all).unwrap_or(0).min(100) as u8
+}
+
+fn ram(meminfo: &str) -> f32 {
+    let kib = |key: &str| {
+        let line = meminfo.lines().find_map(|l| l.strip_prefix(key));
+        line.and_then(|l| l.split_whitespace().next()?.parse::<f32>().ok()).unwrap_or(0.0)
+    };
+    (kib("MemTotal:") - kib("MemAvailable:")).max(0.0) / 1048576.0
+}
+
+fn volume() -> Option<(u32, bool)> {
+    let out = Command::new("wpctl").args(["get-volume", "@DEFAULT_AUDIO_SINK@"]).stdin(Stdio::null()).output().ok()?;
+    parse_volume(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn parse_volume(text: &str) -> Option<(u32, bool)> {
+    let level: f32 = text.strip_prefix("Volume:")?.split_whitespace().next()?.parse().ok()?;
+    Some(((level * 100.0).round() as u32, text.contains("MUTED")))
+}
+
+/// Local time, in the way of `date +format`.
+pub fn clock(format: &std::ffi::CStr) -> String {
+    let mut buffer = [0u8; 64];
+    // SAFETY: plain libc calls on our own memory; strftime writes at most the buffer's length
+    let len = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut parts: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut parts);
+        libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), format.as_ptr(), &parts)
+    };
+    String::from_utf8_lossy(&buffer[..len]).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers() {
+        assert_eq!(busy((100, 50), (200, 125)), 25);
+        assert_eq!(busy((100, 50), (100, 50)), 0);
+        assert_eq!(busy((200, 50), (100, 90)), 0);
+        assert_eq!(ram("MemTotal: 16777216 kB\nMemFree: 1 kB\nMemAvailable:    8388608 kB\n"), 8.0);
+        assert_eq!(parse_volume("Volume: 0.45\n"), Some((45, false)));
+        assert_eq!(parse_volume("Volume: 1.00 [MUTED]\n"), Some((100, true)));
+        assert_eq!(parse_volume("oops"), None);
+        assert_eq!(clock(c"%H:%M").len(), 5);
+    }
+}

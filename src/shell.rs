@@ -152,6 +152,10 @@ impl Wm {
         self.recent.iter().rev().copied().find(|id| self.get(*id).is_some_and(|w| w.ws == self.ws && !w.minimized))
     }
 
+    pub fn by_last_use(&self) -> impl Iterator<Item = &Win> {
+        self.recent.iter().rev().filter_map(|id| self.get(*id))
+    }
+
     pub fn occupied(&self, ws: usize) -> bool {
         self.wins.iter().any(|w| w.ws == ws)
     }

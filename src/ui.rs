@@ -1,10 +1,15 @@
 //! What the WM itself draws: window frames, the bar, the wallpaper.
 
+use std::ops::Range;
+
 use smithay::utils::{Logical, Point};
 
 use crate::{
+    art::landscape,
     layout::Rect,
+    menu::Menu,
     shell::{WORKSPACES, Win, Wm},
+    stats::{Stats, clock},
     text::{CH, CW, Fonts, Grid, Panel, Style, fit, text_cols},
 };
 
@@ -94,14 +99,27 @@ pub fn frame_places(r: Rect) -> [(i32, i32); 4] {
     [(r.x, r.y), (r.x, r.y + r.h - 1), (r.x, r.y + 1), (r.x + r.w - 1, r.y + 1)]
 }
 
+/// Things in the bar that do something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BarPart {
+    Apps,
+    Workspace(usize),
+    Volume,
+    Power,
+}
+
 pub struct Ui {
     pub bar: Panel,
+    /// where each part of the bar was drawn
+    pub parts: Vec<(Range<i32>, BarPart)>,
     pub wallpaper: Panel,
+    pub menu: Option<Menu>,
+    pub stats: Stats,
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Self { bar: Panel::new(), wallpaper: Panel::new() }
+        Self { bar: Panel::new(), parts: Vec::new(), wallpaper: Panel::new(), menu: None, stats: Stats::default() }
     }
 }
 
@@ -112,25 +130,81 @@ pub fn cell_at(at: Point<f64, Logical>) -> (i32, i32) {
 impl Ui {
     /// Whether something of ours has the keyboard to itself.
     pub fn modal(&self) -> bool {
-        false
+        self.menu.is_some()
     }
 
-    pub fn draw(&mut self, wm: &Wm, cols: i32, rows: i32, fonts: &mut Fonts) {
-        let base = Style::new(TEXT, BAR);
-        let mut bar = Grid::new(cols, 1, base);
+    pub fn bar_part(&self, x: i32) -> Option<BarPart> {
+        self.parts.iter().find(|(cols, _)| cols.contains(&x)).map(|(_, part)| *part)
+    }
+
+    pub fn draw(&mut self, wm: &Wm, (cols, rows): (i32, i32), hot: Option<BarPart>, fonts: &mut Fonts) {
+        let have = self.wallpaper.grid();
+        if (have.w, have.h) != (cols, rows) {
+            self.wallpaper.update(landscape(cols, rows), fonts);
+        }
+        self.draw_bar(wm, cols, hot, fonts);
+        if let Some(menu) = &mut self.menu {
+            menu.draw(fonts);
+        }
+    }
+
+    fn draw_bar(&mut self, wm: &Wm, cols: i32, hot: Option<BarPart>, fonts: &mut Fonts) {
+        let (plain, dim) = (Style::new(TEXT, BAR), Style::new(DIM, BAR));
+        let mut g = Grid::new(cols, 1, plain);
+        self.parts.clear();
+        let mut part = |g: &mut Grid, x: i32, text: &str, style: Style, part: BarPart| {
+            let style = if hot == Some(part) { Style::new(BG, ICE) } else { style };
+            let end = g.text(x, 0, text, style);
+            self.parts.push((x..end, part));
+            end
+        };
+
+        let mut x = part(&mut g, 0, " ❄ ", Style::new(ICE, BAR), BarPart::Apps);
         for ws in 0..WORKSPACES {
             let style = if ws == wm.ws {
                 Style::new(BAR, ICE).bold()
             } else if wm.occupied(ws) {
-                Style::new(TEXT, BAR)
+                plain
             } else {
-                Style::new(DIM, BAR)
+                dim
             };
-            bar.text(ws as i32 * 3, 0, &format!(" {} ", (ws + 1) % 10), style);
+            x = part(&mut g, x, &format!(" {} ", (ws + 1) % 10), style, BarPart::Workspace(ws));
         }
-        self.bar.update(bar, fonts);
-        let ground = Style::new(DIM, BG);
-        self.wallpaper.update(Grid::new(cols, rows, ground), fonts);
+        let left = g.text(x, 0, " │ ", dim);
+
+        // from the right edge inwards
+        let mut end = cols - 3;
+        part(&mut g, end, " ⏻ ", plain, BarPart::Power);
+        let mut before = |g: &mut Grid, text: &str| {
+            end -= 3;
+            g.text(end, 0, " │ ", dim);
+            end -= text_cols(text);
+            end
+        };
+        let time = clock(c"%a %d %b  %H:%M");
+        let x = before(&mut g, &time);
+        g.text(x, 0, &time, plain.bold());
+        if let Some((level, muted)) = self.stats.volume {
+            let text = if muted { "vol mute".into() } else { format!("vol {level:>3}%") };
+            let x = before(&mut g, &text);
+            part(&mut g, x, &text, if muted { dim } else { plain }, BarPart::Volume);
+        }
+        let ram = format!("ram {:.1}G", self.stats.ram_gib);
+        let x = before(&mut g, &ram);
+        g.text(x, 0, &ram, plain);
+        if let Some(now) = self.stats.cpu.back() {
+            let graph: String = self.stats.cpu.iter().map(|p| char::from_u32('▁' as u32 + *p as u32 * 7 / 100).unwrap()).collect();
+            let text = format!("cpu {graph:>8} {now:>3}%");
+            let x = before(&mut g, &text);
+            let x = g.text(x, 0, "cpu ", plain);
+            let x = g.text(x, 0, &format!("{graph:>8}"), Style::new(ICE, BAR));
+            g.text(x, 0, &format!(" {now:>3}%"), plain);
+        }
+        let room = end - 3 - left;
+        if room > 4 && let Some(win) = wm.focused().and_then(|id| wm.get(id)) {
+            g.text(left, 0, &fit(&win.title(), room), plain);
+        }
+        self.bar.update(g, fonts);
     }
 }
 

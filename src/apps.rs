@@ -1,0 +1,162 @@
+//! The installed apps, from their .desktop files.
+
+use std::{
+    collections::HashSet,
+    env,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    pub name: String,
+    /// ready for `sh -c`
+    pub command: String,
+    /// other words it can be found by, lower case
+    words: String,
+}
+
+/// Every app that wants to be in a menu, by name.
+pub fn installed(terminal: &str) -> Vec<App> {
+    let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let mine = env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share"));
+    let shared = env::var("XDG_DATA_DIRS").ok().filter(|s| !s.is_empty()).unwrap_or("/usr/local/share:/usr/share".into());
+    let mut seen = HashSet::new();
+    let mut apps = Vec::new();
+    for dir in std::iter::once(mine).chain(env::split_paths(&shared)) {
+        let root = dir.join("applications");
+        let mut todo = vec![root.clone()];
+        while let Some(dir) = todo.pop() {
+            for path in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    todo.push(path);
+                } else if path.extension().is_some_and(|e| e == "desktop")
+                    // the user's own copy of an entry hides the system's
+                    && seen.insert(path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('/', "-"))
+                    && let Ok(text) = std::fs::read(&path)
+                    && let Some(app) = parse(&String::from_utf8_lossy(&text), terminal, in_path)
+                {
+                    apps.push(app);
+                }
+            }
+        }
+    }
+    apps.sort_by_cached_key(|a| a.name.to_lowercase());
+    apps
+}
+
+fn in_path(program: &str) -> bool {
+    let found = |p: &Path| p.is_file();
+    if program.contains('/') {
+        return found(Path::new(program));
+    }
+    env::var_os("PATH").is_some_and(|path| env::split_paths(&path).any(|dir| found(&dir.join(program))))
+}
+
+fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Option<App> {
+    let entry = text.lines().map(str::trim).skip_while(|l| *l != "[Desktop Entry]").skip(1).take_while(|l| !l.starts_with('['));
+    let fields: Vec<(&str, &str)> = entry.filter_map(|l| l.split_once('=')).map(|(k, v)| (k.trim(), v.trim())).collect();
+    let get = |key: &str| fields.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    let on = |key| get(key) == Some("true");
+    let listed = |key| get(key).map(|v| v.split(';').any(|d| d == "glyphwm"));
+    if get("Type") != Some("Application") || on("NoDisplay") || on("Hidden")
+        || listed("OnlyShowIn") == Some(false) || listed("NotShowIn") == Some(true)
+        || get("TryExec").is_some_and(|p| !exists(p))
+    {
+        return None;
+    }
+    let name = unescape(get("Name")?);
+    let mut command = without_codes(&unescape(get("Exec")?));
+    if on("Terminal") {
+        command = format!("{terminal} -e {command}");
+    }
+    if let Some(dir) = get("Path").filter(|d| !d.is_empty()) {
+        command = format!("cd '{}' && {command}", unescape(dir).replace('\'', r"'\''"));
+    }
+    let words = ["GenericName", "Keywords", "Exec"].iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ").to_lowercase();
+    (!name.trim().is_empty() && !command.trim().is_empty()).then_some(App { name, command, words })
+}
+
+/// The escapes every value in a .desktop file may have.
+fn unescape(value: &str) -> String {
+    let mut out = String::new();
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match (c, c == '\\') {
+            (_, true) => match chars.next() {
+                Some('s') => out.push(' '),
+                Some('n' | 'r') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('\\') => out.push('\\'),
+                Some(other) => out.extend(['\\', other]),
+                None => out.push('\\'),
+            },
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Drops the places for files and icons; the quoting that is left means the same to the shell.
+fn without_codes(exec: &str) -> String {
+    let mut out = String::new();
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => out.extend(chars.next().filter(|c| *c == '%')),
+            _ => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
+/// How well an app fits what was typed; lower is better, none is no match.
+pub fn rank(name: &str, words: &str, query: &str) -> Option<u8> {
+    let (name, query) = (name.to_lowercase(), query.trim().to_lowercase());
+    if name.starts_with(&query) {
+        Some(0)
+    } else if name.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(&query)) {
+        Some(1)
+    } else if name.contains(&query) {
+        Some(2)
+    } else if words.contains(&query) {
+        Some(3)
+    } else {
+        None
+    }
+}
+
+impl App {
+    pub fn words(&self) -> &str {
+        &self.words
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_files() {
+        let p = |text: &str| parse(text, "kitty", |p| p != "missing");
+        let app = p("# x\n[Desktop Entry]\nType=Application\nName=Files\nName[vi]=Tệp\nExec=dolphin %U --a \"b c\" 100%%\n[Desktop Action new]\nName=No\nExec=no").unwrap();
+        assert_eq!((app.name.as_str(), app.command.as_str()), ("Files", "dolphin  --a \"b c\" 100%"));
+        let app = p("[Desktop Entry]\nType=Application\nName=Top\nExec=btop\nTerminal=true\nPath=/a b").unwrap();
+        assert_eq!(app.command, "cd '/a b' && kitty -e btop");
+        for hide in ["NoDisplay=true", "Hidden=true", "OnlyShowIn=GNOME;KDE;", "NotShowIn=glyphwm;", "TryExec=missing"] {
+            assert_eq!(p(&format!("[Desktop Entry]\nType=Application\nName=A\nExec=a\n{hide}")), None, "{hide}");
+        }
+        assert_eq!(p("[Desktop Entry]\nType=Link\nName=A\nURL=x"), None);
+        assert_eq!(p(""), None);
+        assert_eq!(unescape(r"C:\\\\a\sb"), r"C:\\a b");
+    }
+
+    #[test]
+    fn best_match_first() {
+        assert_eq!(rank("Firefox", "web browser", "fire"), Some(0));
+        assert_eq!(rank("Visual Studio Code", "", "code"), Some(1));
+        assert_eq!(rank("LibreOffice", "", "office"), Some(2));
+        assert_eq!(rank("Chromium", "web browser", "Browser"), Some(3));
+        assert_eq!(rank("Chromium", "", "zzz"), None);
+        assert_eq!(rank("Anything", "", ""), Some(0));
+    }
+}

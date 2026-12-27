@@ -1,5 +1,7 @@
 //! Keyboard and mouse: shortcuts, dragging windows, and handing the rest to apps.
 
+use std::time::Duration;
+
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
@@ -15,7 +17,10 @@ use smithay::{
             GestureSwipeEndEvent, GestureSwipeUpdateEvent, MotionEvent, RelativeMotionEvent,
         },
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
     utils::{Logical, Point, SERIAL_COUNTER},
     wayland::{
         pointer_constraints::{PointerConstraint, with_pointer_constraint},
@@ -24,11 +29,18 @@ use smithay::{
 };
 
 use crate::{
+    apps::installed,
     layout::{Dir, MIN_H, MIN_W, Rect},
+    menu::{Choice, Key, Kind, Menu, Power},
     shell::WORKSPACES,
     state::Glyph,
-    ui::{Part, cell_at, frame_part},
+    text::{CH, CW},
+    ui::{BarPart, Part, cell_at, frame_part},
 };
+
+/// milliseconds, and times a second
+pub const REPEAT_DELAY: i32 = 250;
+pub const REPEAT_RATE: i32 = 40;
 
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
@@ -59,8 +71,6 @@ impl Drag {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    /// The key was taken but there is nothing to do.
-    None,
     Terminal,
     Files,
     Browser,
@@ -80,7 +90,24 @@ pub enum Action {
     Back,
     Send { ws: usize, follow: bool },
     Vt(i32),
+    Apps,
+    Windows,
+    Power,
+    Lock,
+    /// change by percent
+    Volume(i32),
+    Mute,
+    MuteMic,
+    /// what to tell playerctl
+    Player(&'static str),
     Quit,
+}
+
+/// What holding a key down does again and again.
+#[derive(Clone)]
+enum Held {
+    Menu(Key),
+    Action(Action),
 }
 
 fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
@@ -90,6 +117,21 @@ fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
     }
     if mods.ctrl && mods.alt && sym == Keysym::BackSpace {
         return Some(A::Quit);
+    }
+    if let Some(action) = match sym {
+        Keysym::XF86_AudioRaiseVolume => Some(A::Volume(5)),
+        Keysym::XF86_AudioLowerVolume => Some(A::Volume(-5)),
+        Keysym::XF86_AudioMute => Some(A::Mute),
+        Keysym::XF86_AudioMicMute => Some(A::MuteMic),
+        Keysym::XF86_AudioPlay | Keysym::XF86_AudioPause => Some(A::Player("play-pause")),
+        Keysym::XF86_AudioNext => Some(A::Player("next")),
+        Keysym::XF86_AudioPrev => Some(A::Player("previous")),
+        Keysym::XF86_AudioStop => Some(A::Player("stop")),
+        Keysym::Delete if mods.ctrl && mods.alt => Some(A::Power),
+        Keysym::Tab if mods.alt && !mods.logo && !mods.ctrl => Some(A::Windows),
+        _ => None,
+    } {
+        return Some(action);
     }
     if !mods.logo || mods.ctrl {
         return None;
@@ -124,6 +166,8 @@ fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
         (false, false, Keysym::m) => A::Minimize,
         (true, false, Keysym::m) => A::RestoreAll,
         (false, false, Keysym::Tab) => A::Back,
+        (false, false, Keysym::space) => A::Apps,
+        (false, false, Keysym::l) => A::Lock,
         (true, false, Keysym::Page_Up) => A::Step(-1),
         (true, false, Keysym::Page_Down) => A::Step(1),
         _ => return None,
@@ -136,7 +180,9 @@ pub enum Hit {
     App(WlSurface, Point<f64, Logical>),
     /// A window's frame, or the gap an app leaves inside it (no part).
     Frame(u64, Option<Part>),
-    Bar(i32),
+    Bar(Option<BarPart>),
+    /// Over an open menu, or anywhere else while one is open (no line).
+    Menu(Option<usize>),
     Nothing,
 }
 
@@ -144,7 +190,6 @@ impl Glyph {
     pub fn run(&mut self, action: Action) {
         let id = self.wm.focused();
         match (action, id) {
-            (Action::None, _) => {}
             (Action::Terminal, _) => self.spawn(&self.config.terminal),
             (Action::Files, _) => self.spawn(&self.config.files),
             (Action::Browser, _) => self.spawn(&self.config.browser),
@@ -156,6 +201,17 @@ impl Glyph {
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Quit, _) => self.running = false,
+            (Action::Apps, _) => self.open_menu(Kind::Apps),
+            (Action::Windows, _) => self.open_menu(Kind::Windows),
+            (Action::Power, _) => self.open_menu(Kind::Power),
+            (Action::Lock, _) => self.spawn(&self.config.lock),
+            (Action::Volume(by), _) => {
+                let change = format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' });
+                self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &change]);
+            }
+            (Action::Mute, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
+            (Action::MuteMic, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+            (Action::Player(what), _) => self.spawn(&format!("playerctl {what}")),
             (_, None) => {}
             (Action::Close, Some(id)) => self.close(id),
             (Action::Kill, Some(id)) => self.kill(id),
@@ -170,6 +226,90 @@ impl Glyph {
                 self.send_to(id, ws, true);
             }
         }
+    }
+
+    /// Runs wpctl, then has the bar show what came of it.
+    fn audio(&self, args: &[&str]) {
+        let mut command = std::process::Command::new("wpctl");
+        command.args(args).stdin(std::process::Stdio::null());
+        let poke = self.poke_stats.clone();
+        std::thread::spawn(move || {
+            if let Err(err) = command.status() {
+                tracing::warn!("wpctl: {err}");
+            }
+            poke.map(|p| p.send(()))
+        });
+    }
+
+    // ---- menus
+
+    /// Opens a menu; the same one again closes it.
+    pub fn open_menu(&mut self, kind: Kind) {
+        let open = self.ui.menu.take().map(|m| m.kind);
+        if open != Some(kind) && self.output.is_some() {
+            let size = self.output_size();
+            let screen = Rect::new(0, 1, size.w / CW, size.h / CH - 1);
+            self.end_drag();
+            self.ui.menu = Some(match kind {
+                Kind::Apps => Menu::apps(installed(&self.config.terminal), screen),
+                Kind::Windows => Menu::windows(&self.wm, screen),
+                Kind::Power => Menu::power(screen),
+            });
+        }
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    fn close_menu(&mut self) {
+        self.stop_repeat();
+        self.ui.menu = None;
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    fn menu_key(&mut self, key: Key) {
+        let Some(menu) = &mut self.ui.menu else { return };
+        if key == Key::Close {
+            self.close_menu();
+        } else if let Some(choice) = menu.key(key) {
+            self.choose(choice);
+        } else if key == Key::Choose && menu.kind == Kind::Windows {
+            // Alt was let go with nothing to switch to
+            self.close_menu();
+        }
+        self.queue_redraw();
+    }
+
+    fn choose(&mut self, choice: Choice) {
+        self.close_menu();
+        match choice {
+            Choice::Run(command) => self.spawn(&command),
+            Choice::Window(id) => self.show(id),
+            Choice::Power(Power::Lock) => self.run(Action::Lock),
+            Choice::Power(Power::LogOut) => self.running = false,
+            Choice::Power(Power::Suspend) => self.spawn("systemctl suspend"),
+            Choice::Power(Power::Restart) => self.spawn("systemctl reboot"),
+            Choice::Power(Power::ShutDown) => self.spawn("systemctl poweroff"),
+        }
+    }
+
+    fn stop_repeat(&mut self) {
+        if let Some((_, timer)) = self.repeat.take() {
+            self.handle.remove(timer);
+        }
+    }
+
+    fn start_repeat(&mut self, code: Keycode, held: Held) {
+        self.stop_repeat();
+        let timer = Timer::from_duration(Duration::from_millis(REPEAT_DELAY as u64));
+        let added = self.handle.insert_source(timer, move |_, _, state| {
+            match held.clone() {
+                Held::Menu(key) => state.menu_key(key),
+                Held::Action(action) => state.run(action),
+            }
+            TimeoutAction::ToDuration(Duration::from_millis(1000 / REPEAT_RATE as u64))
+        });
+        self.repeat = added.ok().map(|timer| (code, timer));
     }
 
     pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>) {
@@ -261,10 +401,18 @@ impl Glyph {
     pub fn on_key(&mut self, code: Keycode, state: KeyState, time: u32) {
         let keyboard = self.keyboard.clone();
         let serial = SERIAL_COUNTER.next_serial();
-        let action = keyboard.input(self, code, state, serial, time, |this, mods, key| {
+        if self.repeat.as_ref().is_some_and(|(held, _)| *held == code || state == KeyState::Pressed) {
+            self.stop_repeat();
+        }
+        let did = keyboard.input(self, code, state, serial, time, |this, mods, key| {
             if state == KeyState::Released {
+                // letting go of Alt picks the window
+                if this.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Windows) && !mods.alt {
+                    this.held_keys.remove(&code);
+                    return FilterResult::Intercept(Some(Held::Menu(Key::Choose)));
+                }
                 return if this.held_keys.remove(&code) {
-                    FilterResult::Intercept(Action::None)
+                    FilterResult::Intercept(None)
                 } else {
                     FilterResult::Forward
                 };
@@ -272,16 +420,33 @@ impl Glyph {
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
             let vt = shortcut(ModifiersState::default(), key.modified_sym());
             let action = vt.or_else(|| shortcut(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Quit)) {
+                // everything typed is for the menu
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
+            }
             match action {
                 Some(action) => {
                     this.held_keys.insert(code);
-                    FilterResult::Intercept(action)
+                    FilterResult::Intercept(Some(Held::Action(action)))
                 }
                 None => FilterResult::Forward,
             }
         });
-        if let Some(action) = action {
-            self.run(action);
+        match did.flatten() {
+            Some(Held::Menu(key)) => {
+                if state == KeyState::Pressed && key.repeats() {
+                    self.start_repeat(code, Held::Menu(key));
+                }
+                self.menu_key(key);
+            }
+            Some(Held::Action(action)) => {
+                if matches!(action, Action::Volume(_)) {
+                    self.start_repeat(code, Held::Action(action.clone()));
+                }
+                self.run(action);
+            }
+            None => {}
         }
     }
 
@@ -293,6 +458,10 @@ impl Glyph {
     pub fn hit(&self, at: Point<f64, Logical>) -> Hit {
         let Some(output) = &self.output else { return Hit::Nothing };
         let screen = self.output_size();
+        let (x, y) = cell_at(at);
+        if let Some(menu) = &self.ui.menu {
+            return Hit::Menu(menu.line_at(x, y));
+        }
         let on_layer = |layer: Layer| {
             let map = layer_map_for_output(output);
             map.layers_on(layer).rev().find_map(|l| {
@@ -314,13 +483,12 @@ impl Glyph {
         if let Some(hit) = windows.iter().find_map(|w| in_window(w, popups)) {
             return hit;
         }
-        let (x, y) = cell_at(at);
         if !self.wm.has_fullscreen() {
             if let Some(hit) = on_layer(Layer::Top) {
                 return hit;
             }
             if y == 0 {
-                return Hit::Bar(x);
+                return Hit::Bar(self.ui.bar_part(x));
             }
         }
         for win in windows {
@@ -417,6 +585,11 @@ impl Glyph {
         if focus.is_none() && !pointer.is_grabbed() {
             self.cursor_status = CursorImageStatus::Named(self.frame_cursor(&hit));
         }
+        if let (Hit::Menu(Some(line)), Some(menu)) = (&hit, &mut self.ui.menu)
+            && hit != self.hover
+        {
+            menu.point_at(*line);
+        }
         self.hover = hit;
         pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
         pointer.frame(self);
@@ -448,7 +621,7 @@ impl Glyph {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize))) => return CursorIcon::Pointer,
-            (None, Hit::Bar(x)) if *x < WORKSPACES as i32 * 3 => return CursorIcon::Pointer,
+            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
         match (edges.left || edges.right, edges.top || edges.bottom) {
@@ -507,7 +680,24 @@ impl Glyph {
                 self.start_resize(id, Edges { left, right: !left, top, bottom: !top });
             }
             (Hit::App(..), _) => return false,
-            (Hit::Bar(x), _) if button == LEFT && *x < WORKSPACES as i32 * 3 => self.go_to((*x / 3) as usize),
+            (Hit::Bar(Some(part)), _) if button == LEFT => match part {
+                BarPart::Workspace(ws) => self.go_to(*ws),
+                BarPart::Apps => self.open_menu(Kind::Apps),
+                BarPart::Power => self.open_menu(Kind::Power),
+                BarPart::Volume => self.run(Action::Mute),
+            },
+            (Hit::Menu(None), _) => {
+                let (x, y) = cell_at(self.pointer.current_location());
+                if self.ui.menu.as_ref().is_some_and(|m| !m.rect.contains(x, y)) {
+                    self.close_menu();
+                }
+            }
+            (Hit::Menu(Some(line)), _) if button == LEFT => {
+                if let Some(menu) = &mut self.ui.menu {
+                    menu.point_at(*line);
+                    self.menu_key(Key::Choose);
+                }
+            }
             (Hit::Frame(id, Some(part)), _) if button == LEFT => match part {
                 Part::Close => self.close(*id),
                 Part::Minimize => self.minimize(*id),
@@ -526,6 +716,15 @@ impl Glyph {
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
+        if let Some(menu) = &mut self.ui.menu {
+            menu.step(notches.signum() as i32 * (notches != 0.0) as i32);
+            self.queue_redraw();
+            return;
+        }
+        if notches != 0.0 && hit == Hit::Bar(Some(BarPart::Volume)) {
+            self.run(Action::Volume(if notches > 0.0 { -5 } else { 5 }));
+            return;
+        }
         if notches != 0.0 && (matches!(hit, Hit::Bar(_)) || self.mods(self.keyboard.modifier_state()).logo) {
             let ws = (self.wm.ws as i32 + notches.signum() as i32).clamp(0, WORKSPACES as i32 - 1);
             self.go_to(ws as usize);
@@ -643,11 +842,11 @@ impl Glyph {
         let (x, y) = cell_at(self.pointer.current_location());
         let (area, ws) = (self.usable(), self.wm.ws);
         // dropped on a workspace number: it goes there
-        if y == 0 && x < WORKSPACES as i32 * 3 && (x / 3) as usize != ws {
+        if y == 0 && let Some(BarPart::Workspace(to)) = self.ui.bar_part(x) && to != ws {
             if let Some(win) = self.wm.get_mut(id) {
                 win.floating = false;
             }
-            self.send_to(id, (x / 3) as usize, false);
+            self.send_to(id, to, false);
             return;
         }
         let target = self.wm.trees[ws].arrange(area).into_iter().find(|(_, r)| r.contains(x, y));

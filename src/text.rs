@@ -327,7 +327,8 @@ fn draw_box(ch: char, alpha: &mut [u8]) -> bool {
         '╬' => ([1, 1, 1, 1], true),
         '█' => { rect(0, 0, CW, CH); return true }
         '▀' => { rect(0, 0, CW, CH / 2); return true }
-        '▄' => { rect(0, CH / 2, CW, CH); return true }
+        // one to seven eighths, from the bottom
+        '▁'..='▇' => { rect(0, CH - (ch as i32 - '▁' as i32 + 1) * CH / 8, CW, CH); return true }
         '▌' => { rect(0, 0, CW / 2, CH); return true }
         '▐' => { rect(CW / 2, 0, CW, CH); return true }
         '░' | '▒' | '▓' => {

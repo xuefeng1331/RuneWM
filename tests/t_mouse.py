@@ -98,7 +98,7 @@ def test_move_a_tile(n):
     w = by(n.settle())
     assert "floating" not in w["a"].flags and w["a"].x == 0 and w["c"].x == w["a"].w and w["a"].y == w["c"].y, w
     # onto a workspace number
-    n.drag(cell(w["b"].x + 5, w["b"].y), cell(4 * 3 + 1, 0))
+    n.drag(cell(w["b"].x + 5, w["b"].y), cell(3 + 4 * 3 + 1, 0))
     assert set(by(n.settle())) == {"a", "c"}
     assert n.win("^b$").ws == 5 and "floating" not in n.win("^b$").flags
 
@@ -137,7 +137,7 @@ def test_floating_stays_reachable(n):
 
 def test_bar(n):
     n.app("a")
-    n.click(*cell(3 * 3 + 1, 0))
+    n.click(*cell(3 + 3 * 3 + 1, 0))
     n.settle()
     assert n.ws == 4
     n.msg("axis", 1)
