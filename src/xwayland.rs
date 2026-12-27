@@ -7,7 +7,7 @@ use smithay::{
     desktop::Window,
     reexports::{
         calloop::timer::{TimeoutAction, Timer},
-        wayland_server::protocol::wl_surface::WlSurface,
+        wayland_server::{Client, backend::DisconnectReason, protocol::wl_surface::WlSurface},
     },
     utils::{Logical, Rectangle},
     wayland::{
@@ -43,6 +43,9 @@ use crate::{
 pub struct X11 {
     pub display: Option<u32>,
     pub wm: Option<X11Wm>,
+    /// the ones before it: drawings and pastes that were under way can still ask for theirs
+    gone: Vec<X11Wm>,
+    client: Option<Client>,
     /// menus, tooltips and the like, which place themselves; bottom to top
     pub loose: Vec<X11Surface>,
 }
@@ -57,7 +60,7 @@ impl Rune {
                 return;
             }
         };
-        self.x11.display = Some(server.display_number());
+        (self.x11.display, self.x11.client) = (Some(server.display_number()), Some(client.clone()));
         let added = self.handle.clone().insert_source(server, move |event, _, state| match event {
             XWaylandEvent::Ready { x11_socket, display_number } => {
                 match X11Wm::start_wm(state.handle.clone(), x11_socket, client.clone()) {
@@ -71,7 +74,7 @@ impl Rune {
             }
             XWaylandEvent::Error => {
                 warn!("Xwayland stopped while starting");
-                state.x11 = X11::default();
+                state.x11.display = None;
             }
         });
         if let Err(err) = added {
@@ -124,8 +127,8 @@ impl XWaylandKeyboardGrabHandler for Rune {
 delegate_xwayland_keyboard_grab!(Rune);
 
 impl XwmHandler for Rune {
-    fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
-        self.x11.wm.as_mut().expect("X11 events only come while it runs")
+    fn xwm_state(&mut self, id: XwmId) -> &mut X11Wm {
+        self.x11.wm.iter_mut().chain(&mut self.x11.gone).find(|wm| wm.id() == id).expect("none is ever thrown away")
     }
 
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
@@ -311,7 +314,13 @@ impl XwmHandler for Rune {
 
     fn disconnected(&mut self, _: XwmId) {
         warn!("Xwayland is gone, starting it again");
-        self.x11 = X11::default();
+        self.x11.gone.extend(self.x11.wm.take());
+        self.x11.display = None;
+        self.x11.loose.clear();
+        // it may be alive and only have thrown us out; nobody would see its apps any more
+        if let Some(client) = self.x11.client.take() {
+            self.dh.backend_handle().kill_client(client.id(), DisconnectReason::ConnectionClosed);
+        }
         let gone: Vec<_> = self.wm.wins.iter().filter(|w| w.window.is_x11()).map(|w| w.id).collect();
         for id in gone {
             self.unmap(id);

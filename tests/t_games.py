@@ -109,6 +109,41 @@ def test_xwayland_crash(n):
     n.settle()
 
 
+CUT_OFF = """
+import ctypes, sys
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+d = ctypes.c_void_p(x.XOpenDisplay(None))
+x.XKillClient(d, ctypes.c_ulong(int(sys.argv[1], 16)))
+x.XSync(d, 0)
+"""
+
+
+def test_xwayland_cut_off(n):
+    """Its last drawings, and a paste that isn't through yet, came for an X11 part that was gone. Found by monkey 1."""
+    n.expected += ["X11 server closed the connection", "Xwayland terminated"]
+    n.app("w", "--entry")
+    n.keys("h"), n.keys("i"), n.keys("ctrl", "a"), n.keys("ctrl", "c")
+    n.until(lambda: run(n, "wl-paste", "-n").stdout == b"hi", "the copy")
+    n.use_x11()
+    play(n, "game")
+    n.app("x", "--entry")
+    n.settle()
+    source = n.apps["w"].pid
+    os.kill(source, signal.SIGSTOP)
+    n.keys("ctrl", "v")
+    time.sleep(.3)
+    # the server goes on without us, and so do the apps in it
+    ours = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=n.env, capture_output=True, text=True).stdout.split()[-1]
+    subprocess.run(["/usr/bin/python3", "-c", CUT_OFF, ours], env=n.env, check=True)
+    time.sleep(.3)
+    os.kill(source, signal.SIGCONT)
+    n.until(lambda: list(by(n.state())) == ["w"], "only the X11 windows to go")
+    n.use_x11()
+    n.app("y"), n.app("z")
+    n.settle()
+
+
 def mouse_lock(n):
     w = play(n, "game", "lock")
     n.go(*w.middle)
