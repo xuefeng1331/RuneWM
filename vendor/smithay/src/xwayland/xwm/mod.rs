@@ -1703,6 +1703,10 @@ where
                         AtomEnum::WINDOW,
                         &xwm.client_list_stacking,
                     )?;
+                    // runewm: the event may be one the app sent itself while its window is mapped again already.
+                    // Reparenting a mapped window unmaps and maps it, and that event would bring us here forever.
+                    let cookie = conn.unmap_window(n.window)?;
+                    xwm.sequences_to_ignore.push(Reverse(cookie.sequence_number() as u16));
                     {
                         let mut state = surface.state.lock().unwrap();
                         conn.reparent_window(

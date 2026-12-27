@@ -247,3 +247,48 @@ def test_wine(n):
     time.sleep(.5)
     n.keys("tab"), n.keys("enter")
     n.until(lambda: not n.state(), "notepad to close")
+
+
+HIDE_AND_SEEK = """
+import ctypes, sys, time
+x = ctypes.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = ctypes.c_void_p
+d = ctypes.c_void_p(x.XOpenDisplay(None))
+root = x.XDefaultRootWindow(d)
+w = x.XCreateSimpleWindow(d, ctypes.c_ulong(root), 0, 0, 300, 200, 0, 0, ctypes.c_ulong(0xff0000))
+w = ctypes.c_ulong(w)
+x.XStoreName(d, w, b"seek")
+x.XMapWindow(d, w), x.XSync(d, 0)
+for line in sys.stdin:
+    if line == "tease\\n":
+        # hidden, shown and hidden again before anyone else gets a word in
+        x.XGrabServer(d)
+        x.XWithdrawWindow(d, w, 0), x.XMapWindow(d, w), x.XWithdrawWindow(d, w, 0)
+        x.XUngrabServer(d)
+    else:
+        x.XMapWindow(d, w)
+    x.XSync(d, 0)
+"""
+
+
+def test_x11_hide_and_seek(n):
+    """A window that hides again before it was shown went back and forth forever. Found by monkey 1."""
+    n.use_x11()
+    kid = subprocess.Popen(["/usr/bin/python3", "-c", HIDE_AND_SEEK], env=n.env, stdin=subprocess.PIPE, text=True, cwd=n.dir / "home")
+    say = lambda what: (kid.stdin.write(what + "\n"), kid.stdin.flush())
+    try:
+        for _ in range(3):
+            n.wait_win("^seek$")
+            say("tease")
+            n.until(lambda: not n.win("^seek$"), "it to hide")
+            time.sleep(.3)
+            busy = lambda: sum(map(int, open(f"/proc/{n.wm.pid}/stat").read().rsplit(")", 1)[1].split()[11:13]))
+            before = busy()
+            time.sleep(1)
+            assert busy() - before < 30, "it goes round and round"
+            n.still(2)
+            assert not n.win("^seek$")
+            say("show")
+    finally:
+        kid.kill()
+        kid.wait()
