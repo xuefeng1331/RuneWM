@@ -19,7 +19,7 @@ STUBS = "pkexec sudo playerctl hyprlock systemctl loginctl nmcli wpctl pactl not
 KEYS = {name: code for code, name in enumerate("esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p "
         "leftbrace rightbrace enter ctrl a s d f g h j k l semicolon apostrophe grave shift backslash z x c v b n m "
         "comma dot slash rightshift kpasterisk alt space".split(), 1)}
-KEYS |= dict(super=125, up=103, left=105, right=106, down=108, pageup=104, pagedown=109, sysrq=99, delete=111,
+KEYS |= dict(super=125, up=103, left=105, right=106, down=108, pageup=104, pagedown=109, sysrq=99, delete=111, home=102, end=107,
              f1=59, f4=62)
 LEFT, RIGHT, MIDDLE = 272, 273, 274
 
@@ -46,7 +46,7 @@ class Window:
 
 
 # where everything was when most tests were written; they click on fixed places
-PLAIN = "start =\nframe = retro\nbar_style = slim\nanimations = off\n"
+PLAIN = "start =\nrepeat_delay = 2000\nframe = retro\nbar_style = slim\nanimations = off\n"
 if os.environ.get("NEW_LOOK"):  # today's look instead, for the tests that don't mind
     PLAIN = "start =\n"
 

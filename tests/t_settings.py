@@ -1,0 +1,379 @@
+"""The settings window, and what people can make themselves: rules, parts of the bar, themes, frames, letters."""
+
+import subprocess
+import time
+
+from nest import KEYS, LEFT
+from t_look import by, clicks_land, config
+
+NEW = "start =\nanimations = off\nrepeat_delay = 2000\n"
+SHIFTED = {":": "semicolon", "+": "equal", "%": "5", "|": "backslash", "<": "comma", ">": "dot", "*": "8", "#": "3", "_": "minus", '"': "apostrophe"}
+PLAIN = {" ": "space", "-": "minus", "=": "equal", ".": "dot", ",": "comma", "/": "slash", ";": "semicolon"}
+
+
+def write(n, text):
+    for c in text:
+        if c in SHIFTED:
+            n.keys("shift", SHIFTED[c])
+        else:
+            n.keys(PLAIN.get(c, c))
+
+
+def rows(n):
+    return [text for _, _, text in n.menu()]
+
+
+def spot(n, name):
+    """a button of the marked line, or a page"""
+    lines = [l.split(" ", 3) for l in n.msg("state").splitlines() if l.startswith("button")]
+    x, y, found = next(((int(x), int(y), text) for _, x, y, text in lines if text.startswith(name)), (0, 0, ""))
+    assert found, (name, lines)
+    return x, y, found
+
+
+def press(n, name):
+    n.click(*spot(n, name)[:2])
+
+
+def mark(n, text):
+    """a click on the name of a setting"""
+    x, y, _ = next(r for r in n.menu() if r[2][2:].startswith(text))
+    n.click(x - 100, y)
+    assert any(r.startswith(f"* {text}") for r in rows(n)), rows(n)
+
+
+def value(n, text):
+    return next(r[2:].removeprefix(text).strip() for r in rows(n) if r[2:].startswith(text))
+
+
+def saved(n):
+    return config(n).read_text().splitlines()
+
+
+def test_panel_by_mouse(n):
+    n.app("a")
+    n.click(*n.bar("settings"))
+    press(n, "page Windows")
+    assert value(n, "Frame ") == "round", rows(n)
+    mark(n, "Gaps")
+    before = by(n.state())["a"].content
+    press(n, "more")
+    assert value(n, "Gaps") == "10" and "gaps = 10" in saved(n)
+    n.until(lambda: by(n.state())["a"].content[0] == before[0] + 1, "the window to move with it")
+    # pulling the track, as far as it goes and further
+    x, y, text = spot(n, "track")
+    left = x - int(text.split()[1]) // 2
+    n.go(left + 1, y), n.msg("button", LEFT, 1)
+    assert value(n, "Gaps") == "0", rows(n)
+    n.go(left + 100, y)
+    assert value(n, "Gaps") == "20", rows(n)
+    n.go(1900, 1000)
+    assert value(n, "Gaps") == "40", rows(n)
+    n.msg("button", LEFT, 0), n.go(left, y)
+    assert value(n, "Gaps") == "40", "it was let go"
+    # the switch, and a click beside the window
+    mark(n, "Mouse picks")
+    press(n, "press")
+    assert "follow_mouse = off" in saved(n)
+    n.click(20, 1000)
+    assert not n.menu()
+    n.settle()
+
+
+def test_panel_by_keyboard(n):
+    n.app("a")
+    n.keys("super", "comma")
+    n.keys("tab"), n.keys("tab")
+    assert value(n, "Frame ") == "round", rows(n)
+    n.keys("shift", "tab"), n.keys("shift", "tab"), n.keys("shift", "tab")
+    assert "- Open the file" in rows(n), rows(n)
+    # what is typed looks for it on every page
+    write(n, "gaps")
+    assert rows(n)[1] == "* Gaps 8", rows(n)
+    n.keys("enter"), n.keys("ctrl", "u"), write(n, "17"), n.keys("enter")
+    assert "gaps = 17" in saved(n)
+    n.keys("enter"), n.keys("ctrl", "u"), write(n, "99"), n.keys("enter")
+    assert any(r.startswith("wrong ") for r in rows(n)) and any(r == "typing 99|" for r in rows(n)), rows(n)
+    assert "gaps = 17" in saved(n)
+    # one step back at a time
+    n.keys("esc")
+    assert not any("typing" in r for r in rows(n))
+    n.keys("esc")
+    assert len(rows(n)) > 4
+    n.keys("esc")
+    assert not n.menu()
+    n.keys("super", "comma")
+    write(n, "signature"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "my own = desk"), n.keys("enter")
+    assert "signature = my own = desk" in saved(n)
+    n.keys("delete")
+    assert "signature = 雪風" in saved(n)
+    n.keys("esc"), n.keys("esc")
+    n.settle()
+
+
+def test_own_colours_become_a_theme(n):
+    n.keys("super", "comma")
+    write(n, "accent"), n.keys("enter")
+    assert rows(n)[1].startswith("* Hue"), rows(n)
+    n.keys("end"), n.keys("up"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "ff0000"), n.keys("enter")
+    assert "accent = #ff0000" in saved(n)
+    n.keys("esc"), n.keys("esc"), n.keys("home"), n.keys("up")
+    write_name = lambda name: (n.keys("enter"), write(n, name), n.keys("enter"))
+    assert "* Save the colours" in str(rows(n)), rows(n)
+    write_name("berry")
+    assert "theme = berry" in saved(n) and not any(l.startswith("accent") for l in saved(n)), saved(n)
+    assert value(n, "Theme") == "berry" and value(n, "Accent") == "#ff0000", rows(n)
+    # whoever writes the file by hand sees it at once
+    file = n.dir / "home/.config/runewm/themes/berry"
+    file.write_text(file.read_text().replace("#ff0000", "#00ff00"))
+    n.until(lambda: value(n, "Accent") == "#00ff00", "the theme to be read again")
+    write(n, "accent"), n.keys("enter"), n.keys("right")
+    assert any(l.startswith("accent = #") for l in saved(n))
+    n.keys("end"), n.keys("enter")
+    assert "accent =" in saved(n) or not any(l.startswith("accent") for l in saved(n)), saved(n)
+    assert value(n, "Accent") == "#00ff00", rows(n)
+
+
+def test_shortcut_recorder(n):
+    n.app("a")
+    n.keys("super", "comma")
+    press(n, "page Shortcuts")
+    n.keys("end"), n.keys("enter")
+    write(n, "echo g >> ran"), n.keys("enter")
+    assert "listening for run echo g >> ran" in rows(n), rows(n)
+    # keys that do something elsewhere don't do it now
+    n.keys("super", "w")
+    assert any(r.startswith("says super+w did this before: browser") for r in rows(n)), rows(n)
+    assert "bind = super+w = run echo g >> ran" in saved(n), saved(n)
+    n.keys("esc")
+    if n.menu():
+        n.keys("esc")
+    n.keys("super", "w")
+    n.until(lambda: (n.dir / "home/ran").exists(), "the new shortcut")
+    # another key for it, then none
+    n.keys("super", "comma")
+    write(n, "echo g"), n.keys("enter"), n.keys("super", "g")
+    assert "bind = super+g = run echo g >> ran" in saved(n), saved(n)
+    n.keys("delete")
+    assert not any("echo g" in l for l in saved(n)), saved(n)
+    n.keys("esc"), n.keys("esc")
+    n.settle()
+
+
+def test_lists(n):
+    n.app("a", "--fixed", "300x200")
+    n.keys("super", "comma")
+    press(n, "page Rules")
+    # it starts with the app that was in front
+    n.keys("enter")
+    typing = next(r for r in rows(n) if r.startswith("typing"))
+    assert typing.startswith("typing app:") and typing.endswith(" float|"), rows(n)
+    n.keys("ctrl", "u"), write(n, "title:b float at 0 0"), n.keys("enter")
+    assert "rule = title:b float at 0 0" in saved(n), saved(n)
+    n.keys("esc")
+    b = n.app("b")
+    assert "floating" in b.flags and (b.x, b.y) == (0, 2), b
+    n.keys("super", "comma")
+    press(n, "page Bar")
+    n.keys("end"), n.keys("up"), n.keys("enter")
+    n.keys("ctrl", "u"), write(n, "hey 60 echo hello"), n.keys("enter")
+    assert "module = hey 60 echo hello" in saved(n), saved(n)
+    # a new one goes into the bar by itself, and out again with its line
+    assert any(l.startswith("bar_right = hey ") for l in saved(n)), saved(n)
+    n.keys("end"), n.keys("enter"), write(n, "touch poked"), n.keys("enter")
+    assert "module_click = hey touch poked" in saved(n), saved(n)
+    n.until(lambda: n.state() is not None and "bar-own0" in n.raw, "it to show")
+    n.keys("esc")
+    n.click(*n.bar("own0"))
+    n.until(lambda: (n.dir / "home/poked").exists(), "the click on it")
+    n.keys("super", "comma")
+    press(n, "page Bar")
+    mark(n, "module hey")
+    press(n, "remove")
+    assert not any("hey" in l for l in saved(n)), saved(n)
+    n.until(lambda: n.state() is not None and "bar-own0" not in n.raw, "it to leave the bar")
+
+
+def test_screen_trial(n):
+    screen = lambda: (n.state(), n.raw["screen"])[1]
+    note = lambda: next((l for l in n.msg("state").splitlines() if "Keep the screen like this?" in l), None)
+    n.keys("super", "comma")
+    write(n, "resolution"), n.keys("right")
+    first = screen()
+    n.keys("right")
+    n.until(lambda: screen() != first, "another size")
+    assert note(), "it has to ask"
+    x, y, w, h = map(int, n.raw["menu"][1:])
+    assert x >= 0 and y >= 0 and x + w <= int(screen()[0]) and y + h <= int(screen()[1]), "the settings still fit"
+    # nobody answers
+    n.until(lambda: screen() == first, "the old size to come back", 16)
+    assert not note()
+    # a yes, with the settings still open over everything
+    n.keys("right")
+    keep = n.until(note, "the question").split(" ")[5].split(";")
+    n.click(*map(int, keep[0].split(",")))
+    now = screen()
+    n.until(lambda: not note(), "the answer to count")
+    time.sleep(.3)
+    assert n.menu() and screen() == now
+
+
+def test_rules(n):
+    config(n).write_text(NEW + "rule = title:film float top size 40% 40% at 60% 60%\nrule = title:far workspace 3 stay\nrule = title:big maximize\nrule = title:glass opacity 50\n")
+    time.sleep(.2)
+    film = n.app("film")
+    assert {"floating", "top"} <= film.flags and (film.x, film.y, film.w, film.h) == (115, 33, 77, 21), film
+    glass = n.app("glass", "--color", "#ff0000")
+    n.settle()
+    x, y, wide, tall = glass.content
+    r, g, b = n.pixel(x + 50, y + 300)
+    assert 90 < r < 200, (r, g, b)
+    # it stays over the one that has the keyboard, floating or not
+    n.keys("super", "alt", "space")
+    n.settle()
+    x, y, wide, tall = by(n.state())["film"].content
+    n.go(300, 300)
+    assert n.pixel(x + 20, y + 20) == (0x40, 0x60, 0x80)
+    n.app("far", wait=False)
+    far = n.wait_win("^far$")
+    assert far.ws == 3 and n.ws == 1, far
+    n.app("big")
+    assert "maximized" in by(n.state())["big"].flags
+    assert n.pixel(x + 20, y + 20) == (0x40, 0x60, 0x80), "top is over a maximized window"
+    # and by hand
+    n.keys("super", "t")
+    assert "top" in next(w for w in n.state() if w.id == n.focus).flags
+
+
+def test_bar_parts(n):
+    n.expected.append("Xwayland terminated")  # it may be told to stop while it is starting
+    ticks = n.dir / "home/ticks"
+    config(n).write_text(NEW + "module = a 1 echo x >> ticks; wc -l < ticks\nmodule = b 60 echo one; sleep 1; echo two; exec sleep 300\n"
+                               "module = c 60 echo bad >&2; exit 3\nmodule_click = a true\nmodule_click = c true\nmodule_click = b echo clicked >> clicks\nbar_right = a b c clock\n")
+    n.until(lambda: ticks.exists() and len(ticks.read_text()) > 4, "it to run again")
+    width = lambda: (n.state(), [int(n.raw[f"bar-own{i}"][2]) if f"bar-own{i}" in n.raw else 0 for i in range(3)])[1]
+    assert width()[0] and width()[1], width()
+    assert not width()[2], "nothing said, nothing shown"
+    n.click(*n.bar("own1"))
+    n.until(lambda: (n.dir / "home/clicks").exists(), "the click")
+    asleep = lambda: subprocess.run(["pgrep", "-g", "0", "-f", "sleep 300"], capture_output=True).stdout or [
+        p for p in subprocess.run(["pgrep", "-f", "^sleep 300$"], capture_output=True, text=True).stdout.split()
+        if str(n.dir) in open(f"/proc/{p}/environ").read()]
+    n.until(asleep, "the program that keeps running")
+    config(n).write_text(NEW)
+    n.until(lambda: not asleep(), "it to stop with its line")
+    config(n).write_text(NEW + "module = b 60 exec sleep 300\n")
+    n.until(asleep, "it to run again")
+    n.msg("quit")
+    n.wm.wait(5)
+    n.until(lambda: not asleep(), "it to stop with RuneWM")
+    n.kids.remove(n.wm)
+    from nest import BINARY
+    n.wm = n.spawn([str(BINARY), "--headless"])
+    time.sleep(.5)
+
+
+def test_own_looks(n):
+    """every window still fits its frame, and clicks land, whatever the frame is made of"""
+    art = n.dir / "home/art.txt"
+    art.write_text("  /\\_/\\\n ( o.o )\n\t> ^ <\n雪風\n")
+    n.app("a"), n.app("b"), n.app("d", "--fixed", "303x207")
+    looks = ["frame = own", "frame = own\nframe_text = /~\\|/~\\|\ngaps = 0", "frame = own\nframe_text = ████████\ntitle = off\nbuttons = off",
+             "buttons = text\nbutton_text = [_] [+] [x]\nbuttons_side = left", "title_text = {ws}: {app} {title} {nope}", f"wallpaper = {art}\nletters = 01",
+             "opacity = 60\nopacity_inactive = 30\ndarken = 50", "notes = bottomleft\ncursor_size = 64"]
+    for look in looks:
+        config(n).write_text(NEW + look + "\n")
+        time.sleep(.15)
+        n.until(lambda: all(w.drawn == w.content[2:] or "floating" in w.flags for w in n.state()), f"everyone to fit in {look!r}")
+        for name in "abd":
+            clicks_land(n, name)
+    n.state()
+    assert "note4294967295" not in n.raw, n.msg("state")
+    # text for buttons can be clicked as well
+    config(n).write_text(NEW + "buttons = text\nbutton_text = [_] [+] [x]\n")
+    time.sleep(.2)
+    a = by(n.state())["a"]
+    x, y, wide, _ = a.area
+    n.click(x + wide - 35, y + 14)
+    n.until(lambda: "a" not in by(n.state()), "the window to close")
+
+
+def test_messages(n):
+    said = lambda: [l for l in n.msg("state").splitlines() if l.startswith("note")]
+    send = lambda text, *more: subprocess.run(["gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications",
+        "--method", "org.freedesktop.Notifications.Notify", "--", "t", "0", "", text, "", "[]", *(more or ["{}"]), "-1"], env=n.env, check=True, capture_output=True)
+    for corner, (left, top) in {"topleft": (True, True), "bottomleft": (True, False), "bottomright": (False, False), "topright": (False, True)}.items():
+        n.msg("do", "set", "notes", corner), n.msg("do", "set", "notes_time", 1)
+        send(corner)
+        x, y, w, h = map(int, n.until(lambda: said() and said()[0].split()[3] != "0" and said(), "the card")[0].split()[1:5])
+        assert (x < 900, y < 500) == (left, top) and x >= 0 and y >= 0 and x + w <= 1920 and y + h <= 1080, (corner, x, y, w, h)
+        n.until(lambda: not said(), "it to go after a second", 3)
+    n.msg("do", "quiet")
+    assert "quiet = on" in saved(n)
+    send("not now")
+    time.sleep(.2)
+    assert not said()
+    send("fire", "{'urgency': <byte 2>}")
+    assert "fire" in said()[0]
+
+
+def test_mouse_settings(n):
+    n.app("a"), n.app("b")
+    n.settle()
+    w = by(n.state())
+    n.go(*w["a"].middle), n.settle()
+    assert n.focus == w["a"].id
+    config(n).write_text(NEW + "follow_mouse = off\ncursor_hide = 0.3\nscroll_speed = 2\nnew_windows = float\n")
+    time.sleep(.2)
+    n.go(*w["b"].middle), n.settle()
+    assert n.focus == w["a"].id, "the mouse alone changes nothing"
+    n.click(*w["b"].middle), n.settle()
+    assert n.focus == w["b"].id
+    seen = lambda: (n.state(), n.raw["cursor"])[1] == ["true"]
+    n.until(lambda: not seen(), "the cursor to hide")
+    n.keys("x")
+    assert not seen()
+    n.go(500, 500)
+    assert seen()
+    assert "floating" in n.app("c").flags
+
+
+def test_keyboard_and_programs(n):
+    config(n).write_text("start =\nanimations = off\nkeyboard_options = ctrl:swapcaps\nrepeat_delay = 150\nrepeat_rate = 50\nenv = MINE=yes = no\nbind = super+g = run echo $MINE > mine\n")
+    time.sleep(.2)
+    n.app("a", "--entry")
+    n.settle()
+    n.msg("key", 58, 1), n.msg("key", 58, 0)
+    n.hears("a", "down Control_L")
+    n.msg("key", KEYS["x"], 1)
+    time.sleep(.6)
+    n.msg("key", KEYS["x"], 0)
+    text = next(l for l in reversed(n.heard("a")) if l.startswith("text "))[5:]
+    assert set(text) == {"x"} and 14 < len(text) < 32, text
+    n.keys("super", "g")
+    mine = n.dir / "home/mine"
+    n.until(lambda: mine.exists() and mine.read_text(), "the program")
+    assert mine.read_text() == "yes = no\n"
+
+
+def test_motion_of_your_own(n):
+    n.app("a", "--color", "#ff0000")
+    for curve in ["0.68 -0.4 0.3 1.4", "0 0 1 1"]:
+        config(n).write_text(f"start =\nsnow = off\nwallpaper = plain\ncurve = {curve}\nopen_time = 200\nclose_time = 0\nmove_time = 150\nswitch_time = 800\nletters = 01\nopen = runes\nswitch = runes\n")
+        time.sleep(.15)
+        n.app("b", "--color", "#0000ff"), n.settle()
+        x, y, wide, tall = by(n.state())["b"].content
+        assert n.pixel(x + 100, y + 100) == (0, 0, 255), (curve, n.pixel(x + 100, y + 100))
+        n.msg("do", "close"), n.until(lambda: "b" not in by(n.state()), "b to close"), n.settle()
+        x, y, wide, tall = by(n.state())["a"].content
+        assert n.pixel(x + wide - 100, y + 100) == (255, 0, 0), (curve, n.pixel(x + wide - 100, y + 100))
+        n.keys("super", "2")
+        time.sleep(.1)
+        assert "moving true" in n.msg("state")
+        n.keys("super", "1")
+        n.still(10)
+
+
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        test.nest = dict(config=NEW)

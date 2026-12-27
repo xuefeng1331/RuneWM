@@ -61,6 +61,8 @@ def test_floating_zones(n):
     n.app("a")
     n.msg("do", "float")
     n.still()
+    # it may still be drawing itself at the size it had as a tile
+    n.until(lambda: all(w.drawn == w.content[2:] for w in n.state()), "it to draw its size")
     before = by(n.state())["a"]
     zones = [((0, 500), (0, 2, 96, 52)), ((1919, 500), (96, 2, 96, 52)), ((0, 42), (0, 2, 96, 26)), ((1919, 1079), (96, 28, 96, 26)), ((900, 1079), (0, 28, 192, 26))]
     for to, place in zones:

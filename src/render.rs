@@ -149,7 +149,7 @@ pub fn picture(
     let (at, real) = (at.to_physical(1).to_f64(), buffer.size());
     let (own, painted) = crate::canvas::unzoomed(real.w, real.h);
     let (whole, size) = (Rectangle::from_size(painted), size.unwrap_or(own));
-    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, Some(alpha), Some(whole), Some(size), Kind::Unspecified) {
+    match MemoryRenderBufferRenderElement::from_buffer(renderer, at, buffer, Some(alpha.clamp(0.0, 1.0)), Some(whole), Some(size), Kind::Unspecified) {
         Ok(elem) => out.push(elem.into()),
         Err(err) => warn!("could not upload a picture: {err}"),
     }
@@ -180,10 +180,10 @@ impl Pen<'_> {
             let mut whole = Vec::new();
             picture(self.renderer, buffer, (0, 0).into(), None, 1.0, &mut whole);
             if let Some(shot) = self.fx.shoot(self.renderer, area.size, whole, None, None) {
-                return out.push(self.fx.letters(&shot, area, t, self.look, self.now));
+                return out.push(self.fx.letters(&shot, area, t, 1.0, self.look, self.now));
             }
         }
-        let (at, alpha) = pose(effect, area, ease(t));
+        let (at, alpha) = pose(effect, area, self.look.curve.at(t));
         picture(self.renderer, buffer, at.loc, Some(at.size), alpha.min(ease(t)), out);
     }
 
@@ -213,12 +213,13 @@ impl Pen<'_> {
 
         let lit = win.lit.map_or(1.0, |run| run.at(now));
         let info = frame::Info {
-            size: (area.size.w, area.size.h), title: &win.title(), focused: win.had_focus, maximized: win.maximized, lit, hot,
+            size: (area.size.w, area.size.h), title: &win.headline(self.look), focused: win.had_focus, maximized: win.maximized, lit, hot,
         };
         win.places = frame::draw(&mut win.frame, &info, self.look, self.fonts);
-        let (at, alpha) = pose(self.look.open, area, ease(coming));
+        let (at, alpha) = pose(self.look.open, area, self.look.curve.at(coming));
         let alpha = if self.look.open == Effect::Runes { (coming * 5.0).min(1.0) } else { alpha };
-        self.frame(&pieces(win), area, at, alpha, out);
+        let (solid_part, dark) = self.look.seen(if win.had_focus { lit } else { 1.0 - lit }, win.opacity);
+        self.frame(&pieces(win), area, at, alpha * solid_part, out);
 
         let content = win.geo.content(area);
         let back = self.look.theme.background;
@@ -227,6 +228,12 @@ impl Pen<'_> {
         if coming >= 1.0 {
             win.open = None;
         }
+        if dark > 0.0 {
+            // on the app alone: the frame shows by itself who has the keyboard
+            let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
+            let dark = dark * alpha.clamp(0.0, 1.0) * coming;
+            out.push(solid(&win.shade, to, 0x000000, dark, (dark * 1000.0) as usize));
+        }
         // drawn aside first, then as a picture
         if (coming < 1.0 || pulled) && let Some(surface) = &surface {
             let size = if pulled && geo.size.w > 0 && geo.size.h > 0 { geo.size } else { content.size };
@@ -234,14 +241,14 @@ impl Pen<'_> {
             if let Some(live) = self.fx.shoot(self.renderer, size, elems, Some(color(back)), win.live.take()) {
                 let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
                 if coming < 1.0 && self.look.open == Effect::Runes {
-                    out.push(self.fx.letters(&live, to, coming, self.look, now));
+                    out.push(self.fx.letters(&live, to, coming, solid_part, self.look, now));
                     win.live = Some(live);
                     return true;
                 }
                 if let Some(old) = win.old.as_ref().filter(|_| pulled) {
-                    out.push(self.fx.plain(old, to, 1.0 - win.moves.progress(now)));
+                    out.push(self.fx.plain(old, to, (1.0 - win.moves.progress(now)) * solid_part));
                 }
-                out.push(self.fx.plain(&live, to, alpha));
+                out.push(self.fx.plain(&live, to, alpha * solid_part));
                 // the first one is how it looked before
                 if pulled && win.old.is_none() { win.old = Some(live) } else { win.live = Some(live) }
                 return true;
@@ -255,9 +262,12 @@ impl Pen<'_> {
             if win.fullscreen {
                 from += Point::from((((content.size.w - geo.size.w) / 2).max(0), ((content.size.h - geo.size.h) / 2).max(0)));
             }
-            out.extend(cut(tree(self.renderer, surface, from.to_physical(1), Kind::Unspecified), content));
+            out.extend(cut(see_through(self.renderer, surface, from.to_physical(1), solid_part), content));
         }
-        out.push(solid(&win.back, content, back, 1.0, self.look.stamp as usize));
+        // under a window one can see through, only where the app leaves something empty
+        if solid_part >= 1.0 || geo.size.w < content.size.w || geo.size.h < content.size.h {
+            out.push(solid(&win.back, content, back, solid_part, self.look.stamp as usize * 1001 + (solid_part * 1000.0) as usize));
+        }
         gliding || lit < 1.0
     }
 
@@ -265,11 +275,11 @@ impl Pen<'_> {
         let (effect, left) = (self.look.close, 1.0 - ghost.run.at(self.now));
         let area = Px::new(ghost.area.loc + offset, ghost.area.size);
         let (at, alpha) = pose(effect, area, left);
-        self.frame(&ghost.frame, area, at, if effect == Effect::Runes { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha }, out);
+        self.frame(&ghost.frame, area, at, ghost.alpha * if effect == Effect::Runes { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha }, out);
         let to = squeeze(px(ghost.content.loc.x - ghost.area.loc.x, ghost.content.loc.y - ghost.area.loc.y, ghost.content.size.w, ghost.content.size.h), area, at);
         out.push(match effect {
-            Effect::Runes => self.fx.letters(&ghost.shot, to, left, self.look, self.now),
-            _ => self.fx.plain(&ghost.shot, to, alpha),
+            Effect::Runes => self.fx.letters(&ghost.shot, to, left, ghost.alpha, self.look, self.now),
+            _ => self.fx.plain(&ghost.shot, to, alpha * ghost.alpha),
         });
     }
 }
@@ -423,7 +433,7 @@ impl Rune {
         crate::canvas::set_zoom(zoom as f32);
         self.moving = false;
         if self.fx.is_none() {
-            self.fx = Some(Fx::new(renderer, &mut self.fonts));
+            self.fx = Some(Fx::new(renderer, &self.config.look, &mut self.fonts));
         }
         self.fx.as_mut().unwrap().next_frame();
         self.ghosts.retain(|g| !g.run.over(now));
@@ -463,14 +473,15 @@ impl Rune {
         let landing = self.landing().map(|l| l.rect()).map(|r| px(r.x * CW, r.y * CH, r.w * CW, r.h * CH));
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
-        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, .. } = self;
+        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, modules, .. } = self;
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
+        ui.says = modules.iter().map(|m| m.says.clone()).collect();
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let bar = bar_strip(look, size);
         let room = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, screen.w, screen.h - bar.size.h);
-        crate::notes::draw(&mut ui.notes, room, hot_note, look, fonts, now);
+        crate::notes::draw(&mut ui.notes, room, config.notes, hot_note, look, fonts, now);
         if let Some(menu) = &mut ui.menu {
             *moving |= menu.draw(look, fonts, now);
         }
@@ -479,7 +490,7 @@ impl Rune {
                 let new = || Preview { picture: Picture::default(), moves: Moves::default(), came: Run::new(now, 300, look), going: None };
                 let p = preview.take_if(|p| p.going.is_none()).unwrap_or_else(new);
                 let p = preview.insert(p);
-                p.moves.go(place, now, 200, look);
+                p.moves.go(place, now, look.move_time as u32 * 3 / 4, look);
                 let size = (place.size.w, place.size.h);
                 p.picture.show((look.stamp, size), || snap::preview(size, look, fonts));
             }
@@ -503,6 +514,14 @@ impl Rune {
             pane.push(solid(&ui.pane, glass, look.theme.accent, 0.16 * there, look.stamp as usize * 1001 + (there * 1000.0) as usize));
         }
 
+        for note in &ui.notes {
+            let t = note.came.at(now);
+            *moving |= t < 1.0 || note.moves.moving(now);
+            pen.appear(look.open, &note.picture.buffer, Px::new(note.moves.shown(now).loc, note.rect.size), t, &mut out);
+        }
+        for note in &ui.notes_gone {
+            pen.appear(look.close, &note.picture.buffer, note.rect, 1.0 - note.run.at(now), &mut out);
+        }
         // the menu, the one that just went, and the shade under them
         let mut shade = 0.0f32;
         let menus = ui.menu.iter().map(|m| (m, m.open.at(now), look.open))
@@ -519,14 +538,6 @@ impl Rune {
             out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, 0.45 * shade, (shade * 1000.0) as usize));
         }
         layers(pen.renderer, Layer::Overlay, &mut out);
-        for note in &ui.notes {
-            let t = note.came.at(now);
-            *moving |= t < 1.0 || note.moves.moving(now);
-            pen.appear(look.open, &note.picture.buffer, Px::new(note.moves.shown(now).loc, note.rect.size), t, &mut out);
-        }
-        for note in &ui.notes_gone {
-            pen.appear(look.close, &note.picture.buffer, note.rect, 1.0 - note.run.at(now), &mut out);
-        }
         // menus go over every window, whichever they belong to
         for window in self.x11.loose.iter().rev() {
             if let Some(surface) = window.wl_surface() {
@@ -577,7 +588,7 @@ impl Rune {
             } else if let Some(shot) = pen.fx.shoot(pen.renderer, screen, here, None, None) {
                 let whole = Rectangle::from_size(screen);
                 windows.push(match look.switch {
-                    Switch::Runes => pen.fx.letters(&shot, whole, *amount, look, now),
+                    Switch::Runes => pen.fx.letters(&shot, whole, *amount, 1.0, look, now),
                     _ => pen.fx.plain(&shot, whole, *amount),
                 });
             }
@@ -603,7 +614,7 @@ impl Rune {
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
         let raining = look.animations && look.wallpaper == "runes";
         let falling = look.animations && !hidden && (look.snow || raining);
-        ui.snow.go(now, falling);
+        ui.snow.go(now, falling, look.snow_speed);
         if look.snow && look.animations && !hidden {
             for (flake, at) in ui.snow.flakes(look, size, pen.fonts) {
                 picture(pen.renderer, &flake, at, None, 1.0, &mut out);
@@ -643,7 +654,7 @@ impl Rune {
                 *moving = true;
                 let whole = Rectangle::from_size(screen);
                 intro.new = pen.fx.shoot(pen.renderer, screen, paper, None, intro.new.take());
-                out.extend(intro.new.as_ref().map(|new| pen.fx.letters(new, whole, intro.run.at(now), look, now)));
+                out.extend(intro.new.as_ref().map(|new| pen.fx.letters(new, whole, intro.run.at(now), 1.0, look, now)));
                 match &intro.old {
                     Some(old) => out.push(pen.fx.plain(old, whole, 1.0)),
                     None => out.push(solid(&ui.under, whole, look.theme.background, 1.0, look.stamp as usize)),
@@ -668,7 +679,8 @@ impl Rune {
         let Some(shot) = win.last.take() else { return };
         let area = win.moves.shown(now);
         let (ws, content, frame) = (win.ws, win.geo.content(area), pieces(win));
-        self.ghosts.push(Ghost { ws, area, content, shot, frame, run: Run::new(now, 420, &self.config.look) });
+        let alpha = self.config.look.seen(win.had_focus as u8 as f32, win.opacity).0;
+        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, run: Run::new(now, self.config.look.close_time as u32, &self.config.look) });
     }
 
     /// Called when a surface is about to lose its picture.
@@ -702,15 +714,19 @@ impl Rune {
     pub fn load_paper(&mut self) {
         let (look, cells) = (self.config.look.clone(), paper_cells(self.pixels()));
         if art::ours(&look.wallpaper) {
-            self.ui.paper = None;
+            (self.ui.paper, self.ui.paper_of) = (None, None);
             return;
         }
+        let source = art::source(&look, cells);
+        if self.ui.paper_of.as_ref() == Some(&source) {
+            return;
+        }
+        self.ui.paper_of = Some(source.clone());
         let (out, incoming) = channel::channel::<Result<Grid, String>>();
-        let stamp = look.stamp;
         let added = self.handle.insert_source(incoming, move |event, _, state| {
             let channel::Event::Msg(made) = event else { return };
             // the settings may have changed again meanwhile
-            if state.config.look.stamp != stamp {
+            if state.ui.paper_of.as_ref() != Some(&source) {
                 return;
             }
             match made {
@@ -739,6 +755,7 @@ impl Rune {
         let kind = if self.light() == [1.0; 3] { Kind::Cursor } else { Kind::Unspecified };
         let zoom = self.zoom();
         match &self.cursor_status {
+            _ if self.cursor_away => {}
             CursorImageStatus::Hidden => {}
             CursorImageStatus::Surface(surface) => {
                 let hot = with_states(surface, |states| {
@@ -881,6 +898,10 @@ fn beside(text: Px, list: Size<i32, Logical>, screen: Px) -> Point<i32, Logical>
     let under = text.loc.y + text.size.h;
     let y = if under > bottom { text.loc.y - list.h } else { under };
     (text.loc.x.min(right).max(screen.loc.x), y.min(bottom).max(screen.loc.y)).into()
+}
+
+fn see_through(renderer: &mut GlesRenderer, surface: &WlSurface, at: Point<i32, Physical>, alpha: f32) -> Vec<Elem> {
+    render_elements_from_surface_tree(renderer, surface, at, 1.0, alpha, Kind::Unspecified)
 }
 
 pub fn tree(renderer: &mut GlesRenderer, surface: &WlSurface, at: Point<i32, Physical>, kind: Kind) -> Vec<Elem> {

@@ -7,20 +7,19 @@ use smithay::input::keyboard::{Keysym, ModifiersState};
 use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
-    config::{Config, Look, SETTINGS},
-    motion::{Run, ease, lerp},
+    config::{Config, Look},
+    motion::{Run, lerp},
+    panel::Panel,
     share::What,
     shell::Wm,
     text::{CH, CW, Fonts, fit, text_cols},
-    theme::{self, ink, mix},
+    theme::{ink, mix},
 };
 
 const ROW: i32 = 34;
 const HEAD: i32 = 50;
 const PAD: i32 = 12;
 const CARD: i32 = 124;
-/// the part of a setting's line that changes it
-const VALUE: i32 = 260;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -47,7 +46,10 @@ pub enum Choice {
     Window(u64),
     Power(Power),
     /// a setting and its new value
-    Set(&'static str, &'static str),
+    Set(&'static str, String),
+    /// all lines of a setting that can be there many times
+    Lines(&'static str, Vec<String>),
+    SaveTheme(String),
     EditConfig,
     /// or nothing at all
     Share(Option<What>),
@@ -73,9 +75,13 @@ pub enum Key {
     Erase,
     Clear,
     Move(i32),
+    Tab(i32),
     /// left or right
     Side(i32),
     Page(i32),
+    Home,
+    End,
+    Delete,
     Choose,
     Close,
 }
@@ -85,11 +91,15 @@ impl Key {
         Some(match sym {
             Keysym::Escape => Self::Close,
             Keysym::Return | Keysym::KP_Enter => Self::Choose,
-            Keysym::Up | Keysym::ISO_Left_Tab => Self::Move(-1),
+            Keysym::Up => Self::Move(-1),
+            Keysym::ISO_Left_Tab => Self::Tab(-1),
             Keysym::Down => Self::Move(1),
             Keysym::Left => Self::Side(-1),
             Keysym::Right => Self::Side(1),
-            Keysym::Tab => Self::Move(if mods.shift { -1 } else { 1 }),
+            Keysym::Tab => Self::Tab(if mods.shift { -1 } else { 1 }),
+            Keysym::Home => Self::Home,
+            Keysym::End => Self::End,
+            Keysym::Delete => Self::Delete,
             Keysym::Page_Up => Self::Page(-1),
             Keysym::Page_Down => Self::Page(1),
             Keysym::BackSpace if mods.ctrl => Self::Clear,
@@ -122,6 +132,8 @@ pub struct Menu {
     pub open: Run,
     /// the mark on its way to `at`: from where, to where
     glide: (f32, usize, Option<Run>),
+    /// the settings are more than a list
+    pub panel: Option<Box<Panel>>,
 }
 
 impl Menu {
@@ -139,7 +151,7 @@ impl Menu {
         let at = (screen.loc.x + (screen.size.w - w) / 2, screen.loc.y + (screen.size.h - h) / 2);
         let mut menu = Self {
             kind, title: format!("{kind:?}"), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows,
-            rect: px(at.0, at.1, w, h), picture: Picture::default(), open, glide: (0.0, 0, None),
+            rect: px(at.0, at.1, w, h), picture: Picture::default(), open, glide: (0.0, 0, None), panel: None,
         };
         menu.search();
         menu
@@ -177,32 +189,25 @@ impl Menu {
         Self::new(Kind::Power, all.into_iter().map(item).collect(), 0, screen, open)
     }
 
-    pub fn settings(config: &Config, screen: Px, open: Run) -> Self {
-        Self::new(Kind::Settings, Self::values(config), 640, screen, open)
+    pub fn settings(panel: Panel, screen: Px, open: Run) -> Self {
+        let mut menu = Self { title: "Settings".into(), panel: Some(Box::new(panel)), ..Self::new(Kind::Settings, Vec::new(), 0, screen, open) };
+        menu.centre(screen);
+        menu
     }
 
-    fn values(config: &Config) -> Vec<Item> {
-        // the choice is only a place for the key; `turn` finds the value
-        SETTINGS.iter().map(|(key, label, _)| Item::new(*label, config.value(key), Choice::Set(key, "")))
-            .chain([Item::new("All settings", "open the file", Choice::EditConfig)]).collect()
-    }
-
-    /// Shows the settings as they are now.
-    pub fn refresh(&mut self, config: &Config) {
-        if self.kind == Kind::Settings {
-            self.items = Self::values(config);
+    fn centre(&mut self, room: Px) {
+        if let Some(panel) = &self.panel {
+            let (w, h) = panel.size;
+            self.rect = px(room.loc.x + (room.size.w - w) / 2, room.loc.y + (room.size.h - h) / 2, w, h);
         }
     }
 
-    /// The next or previous value of the marked setting.
-    fn turn(&self, by: i32) -> Option<Choice> {
-        let item = &self.items[*self.shown.get(self.at)?];
-        let Choice::Set(key, _) = item.choice else { return (by > 0).then(|| item.choice.clone()) };
-        let values = SETTINGS.iter().find(|(k, ..)| *k == key)?.2;
-        let now = values.iter().position(|v| *v == item.note);
-        // a value of the user's own isn't in the list
-        let next = now.map_or(0, |i| (i as i32 + by).rem_euclid(values.len() as i32) as usize);
-        Some(Choice::Set(key, values[next]))
+    /// Shows the settings as they are now.
+    pub fn refresh(&mut self, config: &Config, room: Px) {
+        if let Some(panel) = &mut self.panel {
+            panel.refresh(config, room);
+            self.centre(room);
+        }
     }
 
     fn search(&mut self) {
@@ -217,6 +222,9 @@ impl Menu {
 
     /// Goes around at the ends.
     pub fn step(&mut self, by: i32) {
+        if let Some(panel) = &mut self.panel {
+            return panel.wheel(by);
+        }
         if !self.shown.is_empty() {
             self.mark((self.at as i32 + by).rem_euclid(self.shown.len() as i32) as usize);
         }
@@ -229,6 +237,9 @@ impl Menu {
 
     /// What was chosen, if this key chose something.
     pub fn key(&mut self, key: Key) -> Option<Choice> {
+        if let Some(panel) = &mut self.panel {
+            return panel.key(key);
+        }
         match key {
             Key::Type(c) if self.kind == Kind::Apps => {
                 self.query.push(c);
@@ -239,11 +250,9 @@ impl Menu {
                 self.query.clear();
                 self.search();
             }
-            Key::Move(by) => self.step(by),
+            Key::Move(by) | Key::Tab(by) => self.step(by),
             Key::Side(by) if self.kind == Kind::Power => self.step(by),
-            Key::Side(by) if self.kind == Kind::Settings => return self.turn(by),
             Key::Page(by) => self.mark((self.at as i32 + by * self.rows as i32).max(0) as usize),
-            Key::Choose if self.kind == Kind::Settings => return self.turn(1),
             Key::Choose => return self.chosen(),
             _ => {}
         }
@@ -267,26 +276,34 @@ impl Menu {
     /// The line at a pixel of the screen.
     pub fn line_at(&self, x: i32, y: i32) -> Option<usize> {
         let at = (x - self.rect.loc.x, y - self.rect.loc.y);
+        if let Some(panel) = &self.panel {
+            return panel.at(at);
+        }
         (0..self.rows).find(|row| self.spot(*row as f32).contains(at)).map(|row| self.top + row).filter(|line| *line < self.shown.len())
     }
 
     pub fn point_at(&mut self, line: usize) {
-        self.mark(line);
+        match &mut self.panel {
+            Some(panel) => panel.point_at(line),
+            None => self.mark(line),
+        }
     }
 
     /// A click on the marked line, at a pixel of the screen.
-    pub fn click(&self, x: i32) -> Option<Choice> {
-        match self.kind {
-            Kind::Settings => {
-                let value = self.rect.loc.x + self.rect.size.w - PAD - VALUE;
-                self.turn(if (value..value + VALUE / 2).contains(&x) { -1 } else { 1 })
-            }
-            _ => self.chosen(),
+    pub fn click(&mut self, x: i32) -> Option<Choice> {
+        match &mut self.panel {
+            Some(panel) => panel.click(x - self.rect.loc.x),
+            None => self.chosen(),
         }
     }
 
     /// Paints it. Returns whether something in it is still moving.
     pub fn draw(&mut self, look: &Look, fonts: &mut Fonts, now: Duration) -> bool {
+        if let Some(panel) = &mut self.panel {
+            let (moving, what) = panel.prepare(look, now);
+            self.picture.show((look.stamp, what), || panel.paint(look, fonts, now));
+            return moving;
+        }
         if self.glide.1 != self.at {
             self.glide = (self.mark_at(now), self.at, Some(Run::new(now, 130, look)));
         }
@@ -304,7 +321,7 @@ impl Menu {
 
     fn mark_at(&self, now: Duration) -> f32 {
         let (from, to, run) = self.glide;
-        lerp(from as f64, to as f64, run.map_or(1.0, |run| ease(run.at(now)))) as f32
+        lerp(from as f64, to as f64, run.map_or(1.0, |run| run.eased(now))) as f32
     }
 
     fn paint(&self, lines: &[(usize, &Item)], mark: f32, look: &Look, fonts: &mut Fonts) -> Canvas {
@@ -349,7 +366,7 @@ impl Menu {
         for (row, (place, item)) in lines.iter().enumerate() {
             let r = self.spot(row as f32);
             let (y, on) = (r.loc.y + (ROW - CH) / 2, *place == self.at);
-            let note = match self.kind { Kind::Settings => VALUE, _ => text_cols(&item.note) * CW + 24 };
+            let note = text_cols(&item.note) * CW + 24;
             let label = fit(&item.label, (right - left - note) / CW);
             c.text(fonts, left, y, &label, t.text, on);
             // the letters that were typed
@@ -360,9 +377,7 @@ impl Menu {
                 c.rect(px(x, y, text_cols(hit) * CW, CH), if on { mix(t.surface, t.accent, 0.2) } else { t.surface });
                 c.text(fonts, x, y, hit, t.accent, true);
             }
-            if self.kind == Kind::Settings {
-                self.value(&mut c, fonts, look, item, px(w - PAD - VALUE, r.loc.y, VALUE, ROW), on);
-            } else if !item.note.is_empty() {
+            if !item.note.is_empty() {
                 let wide = text_cols(&item.note) * CW + 14;
                 c.round(px(right - wide, y - 1, wide, CH + 2), 6, if on { t.accent } else { t.raised });
                 c.text(fonts, right - wide + 7, y, &item.note, if on { ink(t.accent) } else { t.text }, on);
@@ -378,38 +393,14 @@ impl Menu {
         c
     }
 
-    /// The value of a setting between two arrows.
-    fn value(&self, c: &mut Canvas, fonts: &mut Fonts, look: &Look, item: &Item, r: Px, on: bool) {
-        let t = &look.theme;
-        let y = r.loc.y + (ROW - CH) / 2;
-        let (first, last) = (r.loc.x + 14, r.loc.x + r.size.w - 14);
-        let colour = if on { t.text } else { t.dim };
-        let text = fit(&item.note, (r.size.w - 56) / CW);
-        let mut x = r.loc.x + (r.size.w - text_cols(&text) * CW) / 2;
-        let Choice::Set(key, _) = item.choice else {
-            c.text(fonts, x, y, &text, if on { t.accent } else { t.dim }, on);
-            return;
-        };
-        let middle = (r.loc.y + ROW / 2) as f32;
-        for (x, way) in [(first, -1.0), (last, 1.0)] {
-            let tip = (x as f32 + 2.5 * way, middle);
-            c.stroke((tip.0 - 4.5 * way, middle - 4.5), tip, 1.8, if on { t.accent } else { t.line });
-            c.stroke((tip.0 - 4.5 * way, middle + 4.5), tip, 1.8, if on { t.accent } else { t.line });
-        }
-        if key == "theme" && let Some(theme) = theme::named(&item.note) {
-            x -= 30;
-            for (i, colour) in [theme.accent, theme.accent2, theme.alert].into_iter().enumerate() {
-                c.round(px(x + text_cols(&text) * CW + 12 + i as i32 * 16, r.loc.y + ROW / 2 - 6, 12, 12), 6, colour);
-            }
-        }
-        c.text(fonts, x, y, &text, colour, on);
-    }
-
     /// What it says, line by line, each with its middle on screen; the first is the search or the title.
     pub fn lines(&self) -> Vec<(i32, i32, String)> {
         let head = if self.kind == Kind::Apps { format!("> {}", self.query) } else { self.title.clone() };
         let at = |r: Px| (self.rect.loc.x + r.loc.x + r.size.w / 2, self.rect.loc.y + r.loc.y + r.size.h / 2);
         let mut out = vec![(self.rect.loc.x + self.rect.size.w / 2, self.rect.loc.y + HEAD / 2, head)];
+        if let Some(panel) = &self.panel {
+            out.extend(panel.lines().into_iter().map(|(x, y, text)| (self.rect.loc.x + x, self.rect.loc.y + y, text)));
+        }
         for (row, (place, i)) in self.shown.iter().enumerate().skip(self.top).take(self.rows).enumerate() {
             let (item, (x, y)) = (&self.items[*i], at(self.spot(row as f32)));
             out.push((x, y, format!("{} {} {}", if place == self.at { '*' } else { '-' }, item.label, item.note).trim_end().into()));
@@ -479,29 +470,12 @@ mod tests {
         assert_eq!(menu(0).chosen(), None);
     }
 
-    #[test]
-    fn settings_turn_both_ways() {
-        let mut config = Config::default();
-        let mut m = Menu::settings(&config, screen(), now());
-        assert_eq!(m.key(Key::Side(1)), Some(Choice::Set("theme", "mocha")));
-        assert_eq!(m.key(Key::Side(-1)), Some(Choice::Set("theme", "paper")));
-        assert_eq!(m.click(m.rect.loc.x + m.rect.size.w - PAD - VALUE + 5), Some(Choice::Set("theme", "paper")));
-        assert_eq!(m.click(m.rect.loc.x + m.rect.size.w - PAD - 5), Some(Choice::Set("theme", "mocha")));
-        m.step(-1);
-        assert_eq!((m.key(Key::Choose), m.key(Key::Side(-1))), (Some(Choice::EditConfig), None));
-        // a value the list doesn't have
-        config.look.wallpaper = "~/cat.png".into();
-        m.refresh(&config);
-        m.step(2);
-        assert_eq!(m.key(Key::Side(1)), Some(Choice::Set("wallpaper", "mountains")));
-    }
-
     /// Any menu on any screen has to be drawable, also while the mark is between two lines.
     #[test]
     fn draws_everywhere() {
         let (look, mut fonts) = (Look::default(), Fonts::load("").unwrap());
         for screen in [px(0, 0, 320, 200), screen()] {
-            for mut m in [Menu::power(screen, now()), Menu::settings(&Config::default(), screen, now()), menu(0), menu(3), menu(400)] {
+            for mut m in [Menu::power(screen, now()), menu(0), menu(3), menu(400)] {
                 for c in "İp".chars() {
                     m.key(Key::Type(c));
                     m.draw(&look, &mut fonts, Duration::ZERO);

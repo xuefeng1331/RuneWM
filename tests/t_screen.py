@@ -175,8 +175,10 @@ def test_set(n):
     assert "gaps = 20" in config(n).read_text()
     n.msg("do", "set", "gaps", "+4"), n.msg("do", "set", "snow", "toggle")
     assert "gaps = 24" in config(n).read_text() and "snow = off" in config(n).read_text()
+    n.msg("do", "set", "gaps", "+900")
+    assert "gaps = 40" in config(n).read_text(), "steps end where the setting does"
     before = config(n).read_text()
-    for bad in [("gaps", "many"), ("nonsense", "1"), ("gaps", "+900"), ("bind", "super+x = close"), ("theme", "toggle")]:
+    for bad in [("gaps", "many"), ("nonsense", "1"), ("gaps", "900"), ("bind", "super+x = close"), ("theme", "toggle")]:
         n.msg("do", "set", *bad)
         assert config(n).read_text() == before, bad
         n.state()

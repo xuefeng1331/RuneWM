@@ -11,7 +11,7 @@ use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
     canvas::{Canvas, Picture, Px, px},
-    config::Look,
+    config::{Corner, Look},
     motion::{Moves, Run},
     state::Rune,
     text::{CH, CW, Fonts, char_cols, fit, text_cols},
@@ -164,7 +164,7 @@ fn plain(text: &str) -> String {
 }
 
 /// Breaks text into lines, between words where it can.
-fn wrap(text: &str, cols: i32) -> Vec<String> {
+pub fn wrap(text: &str, cols: i32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let mut line = String::new();
@@ -313,27 +313,36 @@ fn close_button() -> Px {
     px(WIDTH - 36, 10, 26, 24)
 }
 
-/// Draws the cards and puts them under each other, from a corner of `room`; what doesn't fit waits below the edge.
-pub fn draw(notes: &mut [Note], room: Px, hot: Option<(u32, NotePart)>, look: &Look, fonts: &mut Fonts, now: Duration) {
+/// Draws the cards and puts them in a row from a corner of `room`; what doesn't fit waits beyond the edge.
+pub fn draw(notes: &mut [Note], room: Px, corner: Corner, hot: Option<(u32, NotePart)>, look: &Look, fonts: &mut Fonts, now: Duration) {
     let apart = look.gaps.max(8);
-    let mut y = room.loc.y + apart;
+    let low = matches!(corner, Corner::BottomLeft | Corner::BottomRight);
+    let left = matches!(corner, Corner::TopLeft | Corner::BottomLeft);
+    let mut used = apart;
     for note in notes {
         let id = note.id();
         note.draw(hot.and_then(|(at, part)| (at == id).then_some(part)), look, fonts);
-        note.rect.loc = ((room.loc.x + room.size.w - WIDTH - apart).max(0), y).into();
+        let x = room.loc.x + if left { apart } else { (room.size.w - WIDTH - apart).max(0) };
+        let y = room.loc.y + if low { room.size.h - used - note.rect.size.h } else { used };
+        note.rect.loc = (x, y).into();
         note.moves.go(note.rect, now, 200, look);
-        y += note.rect.size.h + apart;
+        used += note.rect.size.h + apart;
     }
 }
 
 impl Rune {
     fn add_note(&mut self, message: Message) {
+        // our own are answers to something the user just did
+        if self.config.quiet && !message.critical && ![u32::MAX, TRIAL].contains(&message.id) {
+            self.tell("NotificationClosed", (message.id, Gone::Expired as u32));
+            return;
+        }
         self.note_stamp += 1;
         let (id, stamp) = (message.id, self.note_stamp);
         let wait = match message.timeout {
             0 => None,
             _ if message.critical => None,
-            ms if ms < 0 => Some(6000),
+            ms if ms < 0 => Some(self.config.notes_time as u64 * 1000),
             ms => Some((ms as u64).max(1000)),
         };
         let note = Note {

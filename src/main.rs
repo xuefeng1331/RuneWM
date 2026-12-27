@@ -14,11 +14,15 @@ mod keys;
 mod layout;
 mod lock;
 mod menu;
+mod modules;
 mod motion;
 mod notes;
+mod panel;
 mod render;
+mod rules;
 mod screencopy;
 mod session;
+mod settings;
 mod share;
 mod shell;
 mod snap;
@@ -167,6 +171,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         tracing::warn!("changes to the settings need a restart: {err}");
     }
     let bus = session::begin(&mut state, session);
+    state.start_modules();
     // in a window, the desktop around it already does these
     if session != Session::Guest {
         notes::start(&handle, state.bus_address.clone());

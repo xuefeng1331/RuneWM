@@ -24,12 +24,44 @@ use crate::{
     canvas::{Canvas, Picture, Px},
     config::{Effect, Look},
     render::Elem,
-    text::{CH, CW, Fonts, runes},
+    text::{CH, CW, Fonts, char_cols},
 };
 
 /// Fast at first, then a soft landing.
 pub fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
+}
+
+/// How a movement spreads over its time: the soft landing, or a cubic bezier, which may swing too far and back.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Curve(Option<[f32; 4]>);
+
+impl Curve {
+    pub fn parse(text: &str) -> Option<Self> {
+        if text == "soft" {
+            return Some(Self(None));
+        }
+        let all: Vec<f32> = text.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()).map(|w| w.parse().ok()).collect::<Option<_>>()?;
+        let [a, b, c, d] = all[..] else { return None };
+        // time can't run backwards
+        let fine = [a, c].iter().all(|x| (0.0..=1.0).contains(x)) && [b, d].iter().all(|y| (-3.0..=4.0).contains(y));
+        fine.then_some(Self(Some([a, b, c, d])))
+    }
+
+    pub fn text(&self) -> String {
+        self.0.map_or("soft".into(), |[a, b, c, d]| format!("{a} {b} {c} {d}"))
+    }
+
+    pub fn at(&self, t: f32) -> f32 {
+        let Some([a, b, c, d]) = self.0.filter(|_| t > 0.0 && t < 1.0) else { return ease(t) };
+        let way = |p: f32, q: f32, s: f32| 3.0 * p * s * (1.0 - s).powi(2) + 3.0 * q * s * s * (1.0 - s) + s.powi(3);
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..20 {
+            let middle = (low + high) / 2.0;
+            if way(a, c, middle) < t { low = middle } else { high = middle }
+        }
+        way(b, d, (low + high) / 2.0)
+    }
 }
 
 pub fn lerp(a: f64, b: f64, t: f32) -> f64 {
@@ -41,11 +73,12 @@ pub fn lerp(a: f64, b: f64, t: f32) -> f64 {
 pub struct Run {
     start: Duration,
     seconds: f32,
+    curve: Curve,
 }
 
 impl Run {
     pub fn new(now: Duration, millis: u32, look: &Look) -> Self {
-        Self { start: now, seconds: if look.animations { millis as f32 / 1000.0 / look.speed } else { 0.0 } }
+        Self { start: now, seconds: if look.animations { millis as f32 / 1000.0 / look.speed } else { 0.0 }, curve: look.curve }
     }
 
     /// How far it has got, 0 to 1.
@@ -54,6 +87,11 @@ impl Run {
             return 1.0;
         }
         (now.saturating_sub(self.start).as_secs_f32() / self.seconds).min(1.0)
+    }
+
+    /// How far a movement has got along the curve; this can be a bit less than 0 or more than 1.
+    pub fn eased(&self, now: Duration) -> f32 {
+        self.curve.at(self.at(now))
     }
 
     pub fn over(&self, now: Duration) -> bool {
@@ -103,7 +141,7 @@ impl Moves {
     }
 
     pub fn progress(&self, now: Duration) -> f32 {
-        self.run.map_or(1.0, |run| ease(run.at(now)))
+        self.run.map_or(1.0, |run| run.eased(now))
     }
 
     pub fn moving(&self, now: Duration) -> bool {
@@ -115,14 +153,14 @@ impl Moves {
         if let Some(at) = self.held {
             to.loc = at;
         }
-        let t = self.progress(now);
-        if t >= 1.0 {
+        if !self.moving(now) {
             return to;
         }
+        let t = self.progress(now);
         let part = |a: i32, b: i32| lerp(a as f64, b as f64, t).round() as i32;
         crate::canvas::px(
             part(self.from.loc.x, to.loc.x), part(self.from.loc.y, to.loc.y),
-            part(self.from.size.w, to.size.w), part(self.from.size.h, to.size.h),
+            part(self.from.size.w, to.size.w).max(1), part(self.from.size.h, to.size.h).max(1),
         )
     }
 }
@@ -143,25 +181,36 @@ pub struct Fx {
     program: Option<GlesTexProgram>,
     /// all the letters it uses, in one row
     letters: Picture,
+    /// how many come after the shades
+    magic: usize,
     frame: usize,
 }
 
 impl Fx {
-    pub fn new(renderer: &mut GlesRenderer, fonts: &mut Fonts) -> Self {
+    pub fn new(renderer: &mut GlesRenderer, look: &Look, fonts: &mut Fonts) -> Self {
         let uniforms = ["full", "size", "origin"].map(|name| UniformName::new(name, UniformType::_2f)).into_iter()
             .chain(["amount", "time", "runes"].map(|name| UniformName::new(name, UniformType::_1f)))
             .chain([UniformName::new("ink", UniformType::_3f)]);
         let program = renderer.compile_custom_texture_shader(include_str!("runes.frag"), &uniforms.collect::<Vec<_>>())
             .inspect_err(|err| warn!("windows will fade instead: {err}")).ok();
         let mut letters = Picture::default();
-        let row: String = SHADES.chars().chain(runes()).collect();
+        let magic = look.magic();
         letters.show((), || {
             // the shader knows how big they are
-            let mut canvas = Canvas::zoomed(row.chars().count() as i32 * CW, CH, 1.0);
-            canvas.text(fonts, 0, 0, &row, 0xffffff, true);
+            let mut canvas = Canvas::zoomed((SHADES.len() + magic.len()) as i32 * CW, CH, 1.0);
+            canvas.text(fonts, 0, 0, SHADES, 0xffffff, true);
+            for (i, ch) in magic.iter().enumerate() {
+                let x = (SHADES.len() + i) as i32 * CW;
+                if char_cols(*ch) == 1 {
+                    canvas.text(fonts, x, 0, &ch.to_string(), 0xffffff, true);
+                } else {
+                    // a wide one is made to fit
+                    canvas.icon(fonts, *ch, (x + CW / 2, CH / 2), CW, 0xffffff);
+                }
+            }
             canvas
         });
-        Self { program, letters, frame: 0 }
+        Self { program, letters, magic: magic.len(), frame: 0 }
     }
 
     pub fn next_frame(&mut self) {
@@ -174,7 +223,7 @@ impl Fx {
         &self, renderer: &mut GlesRenderer, size: Size<i32, Logical>, elements: impl IntoIterator<Item = Elem>, back: Option<Color32F>, into: Option<Shot>,
     ) -> Option<Shot> {
         let size: Size<i32, Logical> = (size.w.max(1), size.h.max(1)).into();
-        let letters_wide = (SHADES.len() + runes().count()) as i32 * CW;
+        let letters_wide = (SHADES.len() + self.magic) as i32 * CW;
         let full = Size::<i32, Buffer>::from((size.w.max(letters_wide), size.h + CH));
         let mut shot = match into.filter(|s| s.size == size) {
             Some(shot) => shot,
@@ -204,8 +253,8 @@ impl Fx {
     }
 
     /// The picture in letters: `amount` 0 is nothing, 1 is the picture itself.
-    pub fn letters(&self, shot: &Shot, at: Px, amount: f32, look: &Look, time: Duration) -> Elem {
-        let Some(program) = &self.program else { return self.plain(shot, at, amount) };
+    pub fn letters(&self, shot: &Shot, at: Px, amount: f32, alpha: f32, look: &Look, time: Duration) -> Elem {
+        let Some(program) = &self.program else { return self.plain(shot, at, amount * alpha) };
         let pair = |w: i32, h: i32| UniformValue::_2f(w as f32, h as f32);
         let full = smithay::backend::renderer::Texture::size(&shot.texture);
         let ink = look.theme.accent;
@@ -217,10 +266,10 @@ impl Fx {
             Uniform::new("amount", UniformValue::_1f(amount)),
             // small numbers, or the shader runs out of digits
             Uniform::new("time", UniformValue::_1f((time.as_millis() % 60_000) as f32 / 1000.0 * look.speed)),
-            Uniform::new("runes", UniformValue::_1f(runes().count() as f32)),
+            Uniform::new("runes", UniformValue::_1f(self.magic as f32)),
             Uniform::new("ink", UniformValue::_3f(part(16), part(8), part(0))),
         ];
-        self.element(shot, at, 1.0, Some((program.clone(), uniforms)))
+        self.element(shot, at, alpha, Some((program.clone(), uniforms)))
     }
 
     /// The picture as it is, stretched to `at`.
@@ -229,7 +278,7 @@ impl Fx {
     }
 
     fn element(&self, shot: &Shot, at: Px, alpha: f32, program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>) -> Elem {
-        Glass { shot: shot.clone(), at: at.to_physical(1), alpha, program, commit: CommitCounter::from(self.frame) }.into()
+        Glass { shot: shot.clone(), at: at.to_physical(1), alpha: alpha.clamp(0.0, 1.0), program, commit: CommitCounter::from(self.frame) }.into()
     }
 }
 
@@ -302,6 +351,8 @@ pub struct Ghost {
     pub shot: Shot,
     /// its frame, piece by piece, and where each one was in the area
     pub frame: Vec<(MemoryRenderBuffer, Px)>,
+    /// how solid it was
+    pub alpha: f32,
     pub run: Run,
 }
 
@@ -320,6 +371,19 @@ mod tests {
         look.animations = false;
         assert!(Run::new(ms(0), 200, &look).over(ms(0)));
         assert_eq!((ease(0.0), ease(1.0), ease(7.0)), (0.0, 1.0, 1.0));
+    }
+
+    #[test]
+    fn curves() {
+        let soft = Curve::parse("soft").unwrap();
+        assert_eq!((soft, soft.at(0.3)), (Curve::default(), ease(0.3)));
+        let line = Curve::parse("0, 0, 1, 1").unwrap();
+        assert!((line.at(0.4) - 0.4).abs() < 0.001 && line.at(0.0) == 0.0 && line.at(1.0) == 1.0);
+        assert!(Curve::parse("0.34 1.56 0.64 1").unwrap().at(0.6) > 1.0, "it swings");
+        assert_eq!(Curve::parse("0.34 1.56 0.64 1").unwrap().text(), "0.34 1.56 0.64 1");
+        for bad in ["", "1 2 3", "2 0 1 1", "0 0 1 1 1", "a b c d", "0 9 1 1", "NaN 0 0 0"] {
+            assert_eq!(Curve::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

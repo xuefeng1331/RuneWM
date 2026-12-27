@@ -186,6 +186,15 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// What the monitor can do.
+    pub fn modes(&self) -> Vec<Mode> {
+        match &self.backend {
+            Backend::Headless(nowhere) => nowhere.modes(),
+            Backend::Drm(drm) => drm.modes.clone(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Every surface there is hears how big it should draw itself.
     pub fn tell_scale(&self) {
         let zoom = self.zoom();
@@ -245,7 +254,25 @@ impl Rune {
         });
     }
 
+    /// The mouse was moved or clicked, so its cursor is there again.
+    pub fn moved(&mut self) {
+        self.touched();
+        self.last_move = self.time();
+        if std::mem::take(&mut self.cursor_away) {
+            self.queue_redraw();
+        }
+    }
+
     fn check_idle(&mut self) {
+        // a clock with seconds in it; the others turn over on the minute
+        if ["%S", "%T", "%s", "%c", "%r", "%X"].iter().any(|s| self.config.look.clock.contains(s)) {
+            self.queue_redraw();
+        }
+        let hide = self.config.cursor_hide;
+        let away = hide > 0.0 && self.drag.is_none() && self.time().saturating_sub(self.last_move).as_secs_f32() >= hide;
+        if away != std::mem::replace(&mut self.cursor_away, away) {
+            self.queue_redraw();
+        }
         // a film is running
         if !self.awake.is_empty() {
             self.last_touch = self.time();

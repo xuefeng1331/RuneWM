@@ -9,7 +9,7 @@ use crate::{
     canvas::{Canvas, Picture, Px, px},
     config::{Bar, BarStyle, Look, Module},
     menu::Menu,
-    motion::{Run, Shot, ease, lerp},
+    motion::{Run, Shot, lerp},
     notes::{Note, Leaving},
     shell::{WORKSPACES, Wm},
     snow::Snow,
@@ -27,6 +27,8 @@ pub enum BarPart {
     Settings,
     Power,
     Sharing,
+    /// one of the user's own
+    Own(usize),
 }
 
 /// A new wallpaper on its way.
@@ -50,6 +52,8 @@ pub struct Ui {
     pub wallpaper: Panel,
     /// a picture turned into letters, once it is ready
     pub paper: Option<Grid>,
+    /// what that was made of, or is being made of
+    pub paper_of: Option<crate::art::Source>,
     /// what the wallpaper was made for, and the step of a moving one
     pub paper_key: Option<(PaperKey, u64)>,
     pub intro: Option<Intro>,
@@ -66,6 +70,8 @@ pub struct Ui {
     pub notes: Vec<Note>,
     pub notes_gone: Vec<Leaving>,
     pub stats: Stats,
+    /// what the user's own parts of the bar say
+    pub says: Vec<String>,
     /// somebody sees the screen, or a part of it
     pub sharing: bool,
 }
@@ -73,9 +79,9 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None,
+            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), sharing: false,
+            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), sharing: false,
         }
     }
 }
@@ -151,6 +157,10 @@ impl Ui {
             Module::Power => (vec![Icon('\u{f0425}', t.text)], Some(BarPart::Power)),
             Module::Sharing if self.sharing => (vec![Icon('\u{f0118}', t.alert), Space(8), Text("sharing".into(), t.alert, true)], Some(BarPart::Sharing)),
             Module::Sharing => return None,
+            Module::Own(i) => {
+                let says = &self.says.get(i).filter(|s| !s.is_empty())?;
+                (vec![Text(fit(says, 40), t.text, false)], (!look.own[i].click.is_empty()).then_some(BarPart::Own(i)))
+            }
         })
     }
 
@@ -290,6 +300,6 @@ impl Ui {
 
     fn chip_at(&self, now: Duration) -> f32 {
         let (from, to, run) = self.chip;
-        lerp(from as f64, to as f64, run.map_or(1.0, |run| ease(run.at(now)))) as f32
+        lerp(from as f64, to as f64, run.map_or(1.0, |run| run.eased(now))) as f32
     }
 }

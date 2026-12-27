@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use smithay::input::keyboard::XkbConfig;
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction,
     generic::Generic,
@@ -16,9 +17,13 @@ use smithay::reexports::calloop::{
 
 use crate::{
     display::{Night, Screen},
-    snap::{EDGES, Snap, Zone},
     keys::{Binds, DEFAULT_BINDS},
+    motion::Curve,
+    rules::Rule,
+    settings::{self, What},
+    snap::{Snap, Zone},
     state::Rune,
+    text::{Rgb, char_cols, text_cols},
     theme::{self, Theme},
 };
 
@@ -30,20 +35,22 @@ macro_rules! named {
         pub enum $name { $($(#[$note])* $var),* }
         impl $name {
             pub const NAMES: &[&str] = &[$($text),*];
-            fn named(text: &str) -> Option<Self> {
+        }
+        impl Field for $name {
+            fn read(text: &str) -> Option<Self> {
                 match text { $($text => Some(Self::$var),)* _ => None }
             }
-            fn name(self) -> &'static str {
-                match self { $(Self::$var => $text),* }
+            fn text(&self) -> String {
+                match self { $(Self::$var => $text),* }.into()
             }
         }
     };
 }
 
-named!(/// The lines around windows. Retro is brackets and double lines.
-    Frame { Round = "round", Square = "square", Double = "double", Retro = "retro" });
+named!(/// The lines around windows. Retro is brackets and double lines, own is whatever is in `frame_text`.
+    Frame { Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
 named!(Title { Left = "left", Center = "center", Off = "off" });
-named!(Buttons { Icons = "icons", Dots = "dots", Off = "off" });
+named!(Buttons { Icons = "icons", Dots = "dots", Text = "text", Off = "off" });
 named!(Side { Right = "right", Left = "left" });
 named!(Bar { Top = "top", Bottom = "bottom", Off = "off" });
 named!(BarStyle { Pills = "pills", Solid = "solid", Slim = "slim" });
@@ -51,13 +58,42 @@ named!(/// How windows come and go.
     Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Off = "off" });
 named!(/// How workspaces change.
     Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
-named!(/// The parts the bar can show.
-    Module {
-        Apps = "apps", Workspaces = "workspaces", Title = "title", Clock = "clock", Cpu = "cpu", Ram = "ram",
-        Volume = "volume", Settings = "settings", Power = "power",
-        /// only there while something is shared
-        Sharing = "sharing",
-    });
+named!(/// What becomes of a window that has no wish of its own.
+    NewWindows { Tile = "tile", Float = "float" });
+named!(/// Where notifications show up.
+    Corner { TopRight = "topright", TopLeft = "topleft", BottomRight = "bottomright", BottomLeft = "bottomleft" });
+
+impl Frame {
+    /// Whether it is written in letters, on the grid.
+    pub fn written(self) -> bool {
+        matches!(self, Self::Retro | Self::Own)
+    }
+}
+
+/// The parts the bar can show.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Module {
+    Apps, Workspaces, Title, Clock, Cpu, Ram, Volume, Settings, Power,
+    /// only there while something is shared
+    Sharing,
+    /// one of the user's, by its place in `own`
+    Own(usize),
+}
+
+const MODULES: [(&str, Module); 10] = [
+    ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
+    ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing),
+];
+
+/// A part of the bar that shows what a command prints.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnPart {
+    pub name: String,
+    /// seconds from one end of the command to its next start
+    pub every: u32,
+    pub command: String,
+    pub click: String,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
@@ -66,27 +102,57 @@ pub struct Look {
     pub theme_name: String,
     pub theme: Theme,
     pub font: String,
+    /// what things are made of on their way; empty is runes
+    pub letters: String,
     pub frame: Frame,
+    /// from the top left corner around, for a frame of the user's own
+    pub frame_text: String,
     /// pixels
     pub gaps: i32,
     pub border: i32,
     pub title: Title,
+    pub title_text: String,
     pub buttons: Buttons,
+    pub button_text: String,
     pub buttons_side: Side,
+    /// percent
+    pub opacity: i32,
+    pub opacity_inactive: i32,
+    pub dim: i32,
     pub bar: Bar,
     pub bar_style: BarStyle,
     /// left, centre, right
     pub modules: [Vec<Module>; 3],
+    pub own: Vec<OwnPart>,
     pub clock: String,
-    /// a name, or a picture file
+    /// a name, a picture, or art in a text file
     pub wallpaper: String,
+    pub wallpaper_letters: String,
     pub signature: String,
     pub snow: bool,
+    pub snow_letters: String,
+    pub snow_amount: i32,
+    pub snow_speed: f32,
     pub animations: bool,
     pub speed: f32,
     pub open: Effect,
     pub close: Effect,
     pub switch: Switch,
+    /// milliseconds
+    pub open_time: i32,
+    pub close_time: i32,
+    pub move_time: i32,
+    pub switch_time: i32,
+    pub curve: Curve,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mouse {
+    pub speed: f32,
+    pub accel: bool,
+    pub natural: bool,
+    pub scroll: f32,
+    pub left_handed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -96,8 +162,22 @@ pub struct Config {
     pub browser: String,
     pub lock: String,
     pub keyboard: String,
+    pub keyboard_options: String,
+    /// milliseconds, and how many a second after that
+    pub repeat_delay: i32,
+    pub repeat_rate: i32,
+    pub mouse: Mouse,
     pub cursor: String,
-    pub cursor_size: u32,
+    pub cursor_size: i32,
+    /// seconds without moving until it is gone; 0 is never
+    pub cursor_hide: f32,
+    pub new_windows: NewWindows,
+    pub follow_mouse: bool,
+    pub rules: Vec<Rule>,
+    pub notes: Corner,
+    /// seconds
+    pub notes_time: i32,
+    pub quiet: bool,
     /// set for every program that is started
     pub env: Vec<(String, String)>,
     /// commands run once at login
@@ -106,12 +186,28 @@ pub struct Config {
     pub screen: Screen,
     pub snap: Snap,
     pub look: Look,
+    /// what the file says about settings that can be there many times, word for word
+    lines: Vec<(&'static str, String)>,
 }
 
 impl Look {
     /// Whether things that go do so step by step.
     pub fn leaves(&self) -> bool {
         self.animations && self.close != Effect::Off
+    }
+
+    /// The letters of the animations and the rain.
+    pub fn magic(&self) -> Vec<char> {
+        // they have to fit in one picture beside each other
+        let own: Vec<char> = self.letters.chars().filter(|c| char_cols(*c) > 0 && !c.is_whitespace()).take(64).collect();
+        if own.is_empty() { crate::text::runes().collect() } else { own }
+    }
+
+    /// How far in the background a window without the keyboard is: its own part, and how dark it is.
+    pub fn seen(&self, focus: f32, own: Option<i32>) -> (f32, f32) {
+        let own = own.map(|o| o as f32);
+        let (front, back) = (own.unwrap_or(self.opacity as f32), own.unwrap_or(self.opacity_inactive as f32));
+        ((back + (front - back) * focus) / 100.0, self.dim as f32 / 100.0 * (1.0 - focus))
     }
 }
 
@@ -123,24 +219,41 @@ impl Default for Look {
             theme_name: "yuki".into(),
             theme: theme::THEMES[0].1,
             font: String::new(),
+            letters: String::new(),
             frame: Frame::Round,
+            frame_text: "╔═╗║╝═╚║".into(),
             gaps: 8,
             border: 2,
             title: Title::Left,
+            title_text: "{title}".into(),
             buttons: Buttons::Icons,
+            button_text: "_ + x".into(),
             buttons_side: Side::Right,
+            opacity: 100,
+            opacity_inactive: 100,
+            dim: 0,
             bar: Bar::Top,
             bar_style: BarStyle::Pills,
             modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![M::Cpu, M::Ram, M::Volume, M::Settings, M::Power]],
+            own: Vec::new(),
             clock: "%a %d %b  %H:%M".into(),
             wallpaper: "mountains".into(),
+            wallpaper_letters: " .:-=+*#%@".into(),
             signature: "雪風".into(),
             snow: true,
+            snow_letters: "· + *".into(),
+            snow_amount: 80,
+            snow_speed: 1.0,
             animations: true,
             speed: 1.0,
             open: Effect::Runes,
             close: Effect::Runes,
             switch: Switch::Slide,
+            open_time: 420,
+            close_time: 420,
+            move_time: 260,
+            switch_time: 420,
+            curve: Curve::default(),
         }
     }
 }
@@ -153,8 +266,19 @@ impl Default for Config {
             browser: "chromium".into(),
             lock: "hyprlock".into(),
             keyboard: "us".into(),
+            keyboard_options: String::new(),
+            repeat_delay: 250,
+            repeat_rate: 40,
+            mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false },
             cursor: "Chibi-Chisa-BLZ-x-VSThemesORG".into(),
             cursor_size: 48,
+            cursor_hide: 0.0,
+            new_windows: NewWindows::Tile,
+            follow_mouse: true,
+            rules: Vec::new(),
+            notes: Corner::TopRight,
+            notes_time: 6,
+            quiet: false,
             // what fcitx needs for apps that don't speak Wayland's own input method protocol
             env: [("XMODIFIERS", "@im=fcitx"), ("QT_IM_MODULE", "fcitx"), ("SDL_IM_MODULE", "fcitx"), ("GLFW_IM_MODULE", "ibus"), ("QT_QPA_PLATFORMTHEME", "qt6ct")]
                 .map(|(k, v)| (k.into(), v.into())).into(),
@@ -164,61 +288,177 @@ impl Default for Config {
             screen: Screen::default(),
             snap: Snap::default(),
             look: Look::default(),
+            lines: Vec::new(),
         }
     }
 }
 
-/// What the settings menu offers: the key, what it is called there, and the values to go through.
-pub const SETTINGS: &[(&str, &str, &[&str])] = &[
-    ("theme", "Theme", &["yuki", "mocha", "nord", "tokyo", "gruvbox", "rose", "sakura", "matrix", "amber", "paper"]),
-    ("wallpaper", "Wallpaper", &["mountains", "stars", "runes", "plain"]),
-    ("snow", "Falling snow", ON),
-    ("frame", "Window frame", Frame::NAMES),
-    ("border", "Frame width", &["1", "2", "3", "4"]),
-    ("gaps", "Gaps", &["0", "4", "8", "12", "16", "24", "32"]),
-    ("title", "Window title", Title::NAMES),
-    ("buttons", "Window buttons", Buttons::NAMES),
-    ("buttons_side", "Buttons side", Side::NAMES),
-    ("bar", "Bar", Bar::NAMES),
-    ("bar_style", "Bar style", BarStyle::NAMES),
-    ("animations", "Animations", ON),
-    ("speed", "Animation speed", &["0.5", "0.75", "1", "1.5", "2"]),
-    ("open", "Windows open", Effect::NAMES),
-    ("close", "Windows close", Effect::NAMES),
-    ("switch", "Workspaces change", Switch::NAMES),
-];
-const ON: &[&str] = &["on", "off"];
-
-fn on(value: &str) -> Option<bool> {
-    match value { "on" | "true" | "yes" => Some(true), "off" | "false" | "no" => Some(false), _ => None }
+/// Something that can stand behind the `=`.
+pub trait Field {
+    fn read(text: &str) -> Option<Self> where Self: Sized;
+    fn text(&self) -> String;
 }
+
+/// A [`Field`] whose kind doesn't matter any more.
+trait AnyField {
+    fn put(&mut self, text: &str) -> bool;
+    fn get(&self) -> String;
+}
+
+impl<T: Field> AnyField for T {
+    fn put(&mut self, text: &str) -> bool {
+        T::read(text).map(|new| *self = new).is_some()
+    }
+    fn get(&self) -> String {
+        self.text()
+    }
+}
+
+impl Field for String {
+    fn read(text: &str) -> Option<Self> { Some(text.into()) }
+    fn text(&self) -> String { self.clone() }
+}
+
+impl Field for bool {
+    fn read(text: &str) -> Option<Self> {
+        match text { "on" | "true" | "yes" => Some(true), "off" | "false" | "no" => Some(false), _ => None }
+    }
+    fn text(&self) -> String { if *self { "on" } else { "off" }.into() }
+}
+
+impl Field for i32 {
+    fn read(text: &str) -> Option<Self> { text.parse::<f32>().ok().map(|n| n.round() as i32) }
+    fn text(&self) -> String { self.to_string() }
+}
+
+impl Field for f32 {
+    fn read(text: &str) -> Option<Self> { text.parse().ok() }
+    fn text(&self) -> String { self.to_string() }
+}
+
+impl Field for Rgb {
+    fn read(text: &str) -> Option<Self> { theme::parse(text) }
+    fn text(&self) -> String { format!("#{self:06x}") }
+}
+
+impl Field for Night {
+    fn read(text: &str) -> Option<Self> { Self::parse(text) }
+    fn text(&self) -> String { Self::text(*self) }
+}
+
+impl Field for Zone {
+    fn read(text: &str) -> Option<Self> { Self::parse(text) }
+    fn text(&self) -> String { Self::text(*self) }
+}
+
+impl Field for Curve {
+    fn read(text: &str) -> Option<Self> { Self::parse(text) }
+    fn text(&self) -> String { self.text() }
+}
+
+/// a resolution; nothing is the best one
+impl Field for Option<(i32, i32)> {
+    fn read(text: &str) -> Option<Self> {
+        let side = |n: &str| n.parse().ok().filter(|n| (1..=20_000).contains(n));
+        if text == "best" { Some(None) } else { text.split_once('x').and_then(|(w, h)| Some(Some((side(w)?, side(h)?)))) }
+    }
+    fn text(&self) -> String { self.map_or("best".into(), |(w, h)| format!("{w}x{h}")) }
+}
+
+/// a refresh rate; nothing is the best one
+impl Field for Option<f32> {
+    fn read(text: &str) -> Option<Self> {
+        if text == "best" { Some(None) } else { text.parse().ok().filter(|n| (1.0..=1000.0).contains(n)).map(Some) }
+    }
+    fn text(&self) -> String { self.map_or("best".into(), |hz| hz.to_string()) }
+}
+
+/// Which setting is kept where.
+macro_rules! fields {
+    ($($key:literal => $($place:tt).+),* $(,)?) => {
+        impl Config {
+            fn field(&self, key: &str) -> Option<&dyn AnyField> {
+                Some(match key { $($key => &self.$($place).+,)* _ => return None })
+            }
+            fn field_mut(&mut self, key: &str) -> Option<&mut dyn AnyField> {
+                Some(match key { $($key => &mut self.$($place).+,)* _ => return None })
+            }
+        }
+    };
+}
+
+fields! {
+    "background" => look.theme.background, "surface" => look.theme.surface, "raised" => look.theme.raised, "line" => look.theme.line,
+    "text" => look.theme.text, "dim" => look.theme.dim, "accent" => look.theme.accent, "accent2" => look.theme.accent2, "alert" => look.theme.alert,
+    "font" => look.font, "letters" => look.letters,
+    "wallpaper" => look.wallpaper, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
+    "snow" => look.snow, "snow_letters" => look.snow_letters, "snow_amount" => look.snow_amount, "snow_speed" => look.snow_speed,
+    "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps,
+    "title" => look.title, "title_text" => look.title_text,
+    "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
+    "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
+    "new_windows" => new_windows, "follow_mouse" => follow_mouse,
+    "snap" => snap.on, "snap_distance" => snap.reach,
+    "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
+    "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
+    "curve" => look.curve,
+    "bar" => look.bar, "bar_style" => look.bar_style, "clock" => look.clock,
+    "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
+    "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
+    "screen_off" => screen.screen_off, "lock_after" => screen.lock_after,
+    "notes" => notes, "notes_time" => notes_time, "quiet" => quiet,
+    "mouse_speed" => mouse.speed, "mouse_accel" => mouse.accel, "natural_scroll" => mouse.natural, "scroll_speed" => mouse.scroll,
+    "left_handed" => mouse.left_handed, "cursor" => cursor, "cursor_size" => cursor_size, "cursor_hide" => cursor_hide,
+    "keyboard" => keyboard, "keyboard_options" => keyboard_options, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
+    "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
+}
+
+const COLOURS: [&str; 9] = ["background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert"];
+const SIDES: [&str; 3] = ["bar_left", "bar_center", "bar_right"];
 
 /// `snap_left` and its like
 fn zone_of(key: &str) -> Option<usize> {
     let edge = key.strip_prefix("snap_")?;
-    EDGES.iter().position(|e| *e == edge)
+    crate::snap::EDGES.iter().position(|e| *e == edge)
 }
 
-fn number(value: &str, from: i32, to: i32) -> Option<i32> {
-    value.parse().ok().filter(|n| (from..=to).contains(n))
+/// What is wrong with letters the user typed, if something is.
+fn misfit(key: &str, value: &str) -> Option<&'static str> {
+    let narrow = value.chars().all(|c| char_cols(c) == 1);
+    let words: Vec<&str> = value.split_whitespace().collect();
+    match key {
+        "frame_text" if !narrow || value.chars().count() != 8 => Some("needs eight narrow letters, from the top left corner around"),
+        "button_text" if words.len() != 3 || words.iter().any(|w| !(1..=5).contains(&text_cols(w))) => {
+            Some("needs three short words: minimize, maximize and close")
+        }
+        "wallpaper_letters" if !narrow || value.is_empty() => Some("needs narrow letters, from dark to light"),
+        "snow_letters" if words.is_empty() => Some("needs a letter or more"),
+        _ => None,
+    }
 }
 
 impl Config {
-    pub fn path() -> PathBuf {
+    pub fn dir() -> PathBuf {
         let dir = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
         });
-        dir.join("runewm/config")
+        dir.join("runewm")
+    }
+
+    pub fn path() -> PathBuf {
+        Self::dir().join("config")
     }
 
     /// The settings at the start, and what is wrong with them. Without a file, it makes one with everything in it.
     pub fn first() -> (Self, Vec<String>) {
         let path = Self::path();
+        if let Err(err) = std::fs::create_dir_all(theme::folder()) {
+            tracing::warn!("{}: {err}", theme::folder().display());
+        }
         if let Some(config) = Self::again() {
             return config;
         }
-        let made = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, template()));
-        if let Err(err) = made {
+        if let Err(err) = std::fs::write(&path, template()) {
             tracing::warn!("{}: {err}", path.display());
         }
         Self::parse("")
@@ -246,7 +486,8 @@ impl Config {
         // the folders, because many editors put a new file in place of the old; and the real one behind a link
         let path = Self::path();
         let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        for dir in [path.parent(), real.parent()].into_iter().flatten() {
+        let themes = Some(theme::folder()).filter(|t| t.is_dir());
+        for dir in [path.parent(), real.parent(), themes.as_deref()].into_iter().flatten() {
             let Ok(dir) = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()) else { continue };
             // SAFETY: the string outlives the call
             if unsafe { libc::inotify_add_watch(watch.as_raw_fd(), dir.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) } < 0 {
@@ -273,128 +514,123 @@ impl Config {
     fn parse(text: &str) -> (Self, Vec<String>) {
         let mut config = Self::default();
         let mut wrong = Vec::new();
-        let mut start = Vec::new();
-        let mut has_start = false;
-        // colours count on top of the theme, wherever they stand in the file
-        let mut colours = Vec::new();
+        let mut lines = Vec::new();
         for (i, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
-            let mut bad = |why: String| wrong.push(format!("line {}: {why}", i + 1));
-            let Some((key, value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) else {
-                bad(format!("no '=' in {line:?}"));
-                continue;
-            };
-            match key {
-                // `env = NAME=value`, on top of the usual ones
-                "env" => match value.split_once('=') {
-                    Some((name, value)) if !name.trim().is_empty() => {
-                        config.env.retain(|(k, _)| k != name.trim());
-                        config.env.push((name.trim().into(), value.trim().into()));
-                    }
-                    _ => bad(format!("env needs NAME=value, got {value:?}")),
-                },
-                // an empty `start =` means nothing starts
-                "start" => {
-                    has_start = true;
-                    if !value.is_empty() {
-                        start.push(value.into());
-                    }
-                }
-                "bind" => if let Err(why) = config.binds.add(value) { bad(why) },
-                "background" | "surface" | "raised" | "line" | "text" | "dim" | "accent" | "accent2" | "alert" => {
-                    match theme::parse(value) {
-                        Some(c) => colours.push((key.to_string(), c)),
-                        None => bad(format!("{key} needs a colour such as #9fd8ff, got {value:?}")),
-                    }
-                }
-                _ => if let Err(why) = config.set(key, value) { bad(why) },
+            match line.split_once('=') {
+                Some((key, value)) => lines.push((i, key.trim(), value.trim())),
+                None => wrong.push((i, format!("no '=' in {line:?}"))),
             }
         }
-        if has_start {
-            config.start = start;
+        // the first `start` takes the place of the usual ones
+        if lines.iter().any(|(_, key, _)| *key == "start") {
+            config.start.clear();
         }
-        let t = &mut config.look.theme;
-        for (key, c) in colours {
-            *match key.as_str() {
-                "background" => &mut t.background,
-                "surface" => &mut t.surface,
-                "raised" => &mut t.raised,
-                "line" => &mut t.line,
-                "text" => &mut t.text,
-                "dim" => &mut t.dim,
-                "accent" => &mut t.accent,
-                "accent2" => &mut t.accent2,
-                _ => &mut t.alert,
-            } = c;
+        // others build on these, wherever they stand in the file
+        lines.sort_by_key(|(_, key, _)| !["theme", "module"].contains(key));
+        for (i, key, value) in lines {
+            if let Err(why) = config.set(key, value) {
+                wrong.push((i, why));
+            }
         }
-        (config, wrong)
+        wrong.sort_by_key(|(i, _)| *i);
+        (config, wrong.into_iter().map(|(i, why)| format!("line {}: {why}", i + 1)).collect())
     }
 
+    /// Does what one line of the file says.
     fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
-        let look = &mut self.look;
-        let one_of = |names: &[&str]| format!("{key} is one of {}, not {value:?}", names.join(", "));
-        macro_rules! pick {
-            ($to:expr, $kind:ident) => { $to = $kind::named(value).ok_or_else(|| one_of($kind::NAMES))? };
-        }
-        let modules = || value.split_whitespace().map(|m| Module::named(m).ok_or_else(|| {
-            format!("the bar can show {}, not {m:?}", Module::NAMES.join(", "))
-        })).collect::<Result<Vec<_>, _>>();
-        let numbers = |from: i32, to: i32| number(value, from, to).ok_or(format!("{key} must be {from} to {to}, got {value:?}"));
-        let real = |from: f32, to: f32| value.parse::<f32>().ok().filter(|n| (from..=to).contains(n))
-            .ok_or(format!("{key} must be {from} to {to}, got {value:?}"));
-        match key {
-            "terminal" => self.terminal = value.into(),
-            "files" => self.files = value.into(),
-            "browser" => self.browser = value.into(),
-            "lock" => self.lock = value.into(),
-            "keyboard" => self.keyboard = value.into(),
-            "cursor" => self.cursor = value.into(),
-            "cursor_size" => self.cursor_size = numbers(8, 256)? as u32,
-            "theme" => {
-                look.theme = theme::named(value).ok_or_else(|| one_of(&theme::THEMES.iter().map(|t| t.0).collect::<Vec<_>>()))?;
-                look.theme_name = value.into();
+        let setting = settings::find(key).ok_or(format!("unknown key {key:?}"))?;
+        let one_of = |names: &[&str]| Err(format!("{key} is one of {}, not {value:?}", names.join(", ")));
+        match setting.what {
+            What::Lines => return self.add_line(setting.key, value),
+            What::Theme => {
+                (self.look.theme, self.look.theme_name) = (theme::load(value)?, value.into());
+                return Ok(());
             }
-            "font" => look.font = value.into(),
-            "frame" => pick!(look.frame, Frame),
-            "gaps" => look.gaps = numbers(0, 40)?,
-            "border" => look.border = numbers(1, 4)?,
-            "title" => pick!(look.title, Title),
-            "buttons" => pick!(look.buttons, Buttons),
-            "buttons_side" => pick!(look.buttons_side, Side),
-            "bar" => pick!(look.bar, Bar),
-            "bar_style" => pick!(look.bar_style, BarStyle),
-            "bar_left" => look.modules[0] = modules()?,
-            "bar_center" => look.modules[1] = modules()?,
-            "bar_right" => look.modules[2] = modules()?,
-            "clock" => look.clock = value.into(),
-            "wallpaper" => look.wallpaper = value.into(),
-            "signature" => look.signature = value.into(),
-            "snow" => look.snow = on(value).ok_or_else(|| one_of(ON))?,
-            "animations" => look.animations = on(value).ok_or_else(|| one_of(ON))?,
-            "speed" => look.speed = real(0.1, 10.0)?,
-            "open" => pick!(look.open, Effect),
-            "close" => pick!(look.close, Effect),
-            "switch" => pick!(look.switch, Switch),
-            "resolution" => self.screen.resolution = match value {
-                "best" => None,
-                _ => Some(value.split_once('x').and_then(|(w, h)| Some((number(w, 1, 20_000)?, number(h, 1, 20_000)?)))
-                    .ok_or(format!("resolution is best, or a size such as 1920x1080, not {value:?}"))?),
-            },
-            "refresh" => self.screen.refresh = if value == "best" { None } else { Some(real(1.0, 1000.0)?) },
-            "scale" => self.screen.scale = real(0.5, 4.0)?,
-            "rotate" => self.screen.rotate = number(value, 0, 270).filter(|n| n % 90 == 0).ok_or("rotate is 0, 90, 180 or 270")?,
-            "brightness" => self.screen.brightness = numbers(10, 100)?,
-            "night" => self.screen.night = Night::parse(value).ok_or(format!("night is on, off, or a time such as 20:00-07:00, not {value:?}"))?,
-            "warmth" => self.screen.warmth = numbers(1000, 6500)?,
-            "screen_off" => self.screen.screen_off = real(0.0, 1440.0)?,
-            "lock_after" => self.screen.lock_after = real(0.0, 1440.0)?,
-            "snap" => self.snap.on = on(value).ok_or_else(|| one_of(ON))?,
-            "snap_distance" => self.snap.reach = numbers(0, 200)?,
-            _ if let Some(i) = zone_of(key) => self.snap.zones[i] = Zone::parse(value).ok_or(format!(
-                "{key} is maximize, off, or left, top, width and height in percent such as 0 0 50 100, not {value:?}"
-            ))?,
-            _ => return Err(format!("unknown key {key:?}")),
+            // back to what the theme says
+            What::Colour if value.is_empty() => return Ok(()),
+            What::Names(names) if !names.contains(&value) => return one_of(names),
+            What::Number(from, to, ..) if !value.parse::<f32>().is_ok_and(|n| (from..=to).contains(&n)) => {
+                return Err(format!("{key} must be {from} to {to}, got {value:?}"));
+            }
+            _ => {}
         }
+        if let Some(side) = SIDES.iter().position(|s| *s == key) {
+            let own = &self.look.own;
+            let named = |word: &str| MODULES.iter().find(|(n, _)| *n == word).map(|(_, m)| *m)
+                .or_else(|| own.iter().position(|o| o.name == word).map(Module::Own));
+            let found: Result<Vec<_>, String> = value.split_whitespace().map(|word| named(word).ok_or_else(|| {
+                let all: Vec<&str> = MODULES.iter().map(|m| m.0).chain(own.iter().map(|o| o.name.as_str())).collect();
+                format!("the bar can show {}, not {word:?}", all.join(", "))
+            })).collect();
+            self.look.modules[side] = found?;
+            return Ok(());
+        }
+        // spaces at the ends count between quotes
+        let inner = matches!(setting.what, What::Ideas(_)).then(|| value.strip_prefix('"')?.strip_suffix('"')).flatten().unwrap_or(value);
+        if let Some(why) = misfit(key, inner) {
+            return Err(format!("{key} {why}, got {inner:?}"));
+        }
+        let field = match zone_of(key) {
+            Some(i) => &mut self.snap.zones[i],
+            None => self.field_mut(key).ok_or(format!("unknown key {key:?}"))?,
+        };
+        if field.put(inner) {
+            return Ok(());
+        }
+        Err(match setting.what {
+            What::Switch => format!("{key} is on or off, not {value:?}"),
+            What::Colour => format!("{key} needs a colour such as #9fd8ff, got {value:?}"),
+            _ if zone_of(key).is_some() => format!("{key} is maximize, off, or left, top, width and height in percent such as 0 0 50 100, not {value:?}"),
+            _ => format!("{key} is {}, not {value:?}", setting.note),
+        })
+    }
+
+    /// One more of something there can be many of.
+    fn add_line(&mut self, key: &'static str, value: &str) -> Result<(), String> {
+        match key {
+            "bind" => self.binds.add(value)?,
+            "rule" => self.rules.push(Rule::parse(value)?),
+            // an empty `start =` means nothing starts
+            "start" => if !value.is_empty() { self.start.push(value.into()) },
+            // on top of the usual ones
+            "env" => {
+                let (name, to) = value.split_once('=').map(|(n, v)| (n.trim(), v.trim())).filter(|(n, _)| !n.is_empty())
+                    .ok_or(format!("env needs NAME=value, got {value:?}"))?;
+                match self.env.iter_mut().find(|(k, _)| k == name) {
+                    Some(old) => old.1 = to.into(),
+                    None => self.env.push((name.into(), to.into())),
+                }
+            }
+            "module" => {
+                let mut words = value.splitn(3, char::is_whitespace);
+                let (name, every, command) = (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or("").trim());
+                let every = every.parse().ok().filter(|n| (1..=86_400).contains(n));
+                let (Some(every), false) = (every, command.is_empty()) else {
+                    return Err(format!("module needs a name, seconds and a command, such as disk 60 df -h /; got {value:?}"));
+                };
+                if MODULES.iter().any(|(n, _)| *n == name) {
+                    return Err(format!("the bar has a part called {name:?} already"));
+                }
+                let part = OwnPart { name: name.into(), every, command: command.into(), click: String::new() };
+                match self.look.own.iter_mut().find(|o| o.name == name) {
+                    Some(old) => *old = part,
+                    None => self.look.own.push(part),
+                }
+            }
+            _ => {
+                let (name, command) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                let own = self.look.own.iter_mut().find(|o| o.name == name)
+                    .ok_or(format!("module_click needs the name of a module and a command, got {value:?}"))?;
+                own.click = command.trim().into();
+            }
+        }
+        self.lines.push((key, value.into()));
         Ok(())
+    }
+
+    pub fn xkb(&self) -> XkbConfig<'_> {
+        let options = Some(self.keyboard_options.clone()).filter(|o| !o.is_empty());
+        XkbConfig { layout: &self.keyboard, options, ..Default::default() }
     }
 
     /// How big the cursor is on the monitor.
@@ -404,77 +640,125 @@ impl Config {
 
     /// A setting as it would stand in the file.
     pub fn value(&self, key: &str) -> String {
-        let look = &self.look;
-        let yes = |on: bool| if on { "on" } else { "off" }.to_string();
-        let modules = |i: usize| look.modules[i].iter().map(|m| m.name()).collect::<Vec<_>>().join(" ");
+        if key == "theme" {
+            return self.look.theme_name.clone();
+        }
+        if let Some(side) = SIDES.iter().position(|s| *s == key) {
+            let name = |m: &Module| match m {
+                Module::Own(i) => self.look.own[*i].name.as_str(),
+                m => MODULES.iter().find(|(_, o)| o == m).map_or("", |(n, _)| n),
+            };
+            return self.look.modules[side].iter().map(name).collect::<Vec<_>>().join(" ");
+        }
+        let text = match zone_of(key) {
+            Some(i) => self.snap.zones[i].text(),
+            None => self.field(key).map(AnyField::get).unwrap_or_default(),
+        };
+        if text.trim() == text { text } else { format!("\"{text}\"") }
+    }
+
+    /// All of a setting that can be there many times, as in the file.
+    pub fn values(&self, key: &str) -> Vec<String> {
         match key {
-            "terminal" => self.terminal.clone(),
-            "files" => self.files.clone(),
-            "browser" => self.browser.clone(),
-            "lock" => self.lock.clone(),
-            "keyboard" => self.keyboard.clone(),
-            "cursor" => self.cursor.clone(),
-            "cursor_size" => self.cursor_size.to_string(),
-            "theme" => look.theme_name.clone(),
-            "font" => look.font.clone(),
-            "frame" => look.frame.name().into(),
-            "gaps" => look.gaps.to_string(),
-            "border" => look.border.to_string(),
-            "title" => look.title.name().into(),
-            "buttons" => look.buttons.name().into(),
-            "buttons_side" => look.buttons_side.name().into(),
-            "bar" => look.bar.name().into(),
-            "bar_style" => look.bar_style.name().into(),
-            "bar_left" => modules(0),
-            "bar_center" => modules(1),
-            "bar_right" => modules(2),
-            "clock" => look.clock.clone(),
-            "wallpaper" => look.wallpaper.clone(),
-            "signature" => look.signature.clone(),
-            "snow" => yes(look.snow),
-            "animations" => yes(look.animations),
-            "speed" => look.speed.to_string(),
-            "open" => look.open.name().into(),
-            "close" => look.close.name().into(),
-            "switch" => look.switch.name().into(),
-            "resolution" => self.screen.resolution.map_or("best".into(), |(w, h)| format!("{w}x{h}")),
-            "refresh" => self.screen.refresh.map_or("best".into(), |hz| hz.to_string()),
-            "scale" => self.screen.scale.to_string(),
-            "rotate" => self.screen.rotate.to_string(),
-            "brightness" => self.screen.brightness.to_string(),
-            "night" => self.screen.night.text(),
-            "warmth" => self.screen.warmth.to_string(),
-            "screen_off" => self.screen.screen_off.to_string(),
-            "lock_after" => self.screen.lock_after.to_string(),
-            "snap" => yes(self.snap.on),
-            "snap_distance" => self.snap.reach.to_string(),
-            _ if let Some(i) = zone_of(key) => self.snap.zones[i].text(),
-            _ => String::new(),
+            "start" => self.start.clone(),
+            _ => self.lines.iter().filter(|(k, _)| *k == key).map(|(_, v)| v.clone()).collect(),
         }
     }
 
     /// What a setting would become with `+2`, `-2`, `toggle` or a new value, if it can be that.
     pub fn changed(&self, key: &str, value: &str) -> Result<String, String> {
-        if ["bind", "env", "start"].contains(&key) {
+        let setting = settings::find(key).ok_or(format!("unknown key {key:?}"))?;
+        if setting.what == What::Lines {
             return Err(format!("{key} can be there many times, so it is changed in the file"));
         }
         let old = self.value(key);
-        let new = match (value, on(&old)) {
-            ("toggle", Some(was)) => if was { "off" } else { "on" }.into(),
-            _ if value.starts_with(['+', '-']) && let (Ok(old), Ok(by)) = (old.parse::<f32>(), value.parse::<f32>()) => {
-                (((old + by) * 1000.0).round() / 1000.0).to_string()
+        let new = match (value, setting.what) {
+            ("toggle", What::Switch) => if old == "on" { "off" } else { "on" }.into(),
+            (_, What::Number(from, to, ..)) if value.starts_with(['+', '-']) && let (Ok(old), Ok(by)) = (old.parse::<f32>(), value.parse::<f32>())
+                // a negative number of its own, not a step
+                && !(from < 0.0 && value.starts_with('-')) =>
+            {
+                (((old + by) * 1000.0).round() / 1000.0).clamp(from, to).to_string()
             }
-            _ => value.to_string(),
+            _ => value.into(),
         };
-        // read it as if it stood in the file
-        match Self::parse(&format!("{key} = {new}")).1.pop() {
-            Some(why) => Err(why.trim_start_matches("line 1: ").into()),
-            None => Ok(new),
+        self.checked(key, &new)
+    }
+
+    /// A value as it would stand in the file, if the setting can have it.
+    pub fn checked(&self, key: &str, value: &str) -> Result<String, String> {
+        let value = value.replace(['\n', '\r'], " ").trim().to_string();
+        let mut then = self.clone();
+        then.set(key, &value)?;
+        // a colour goes back to the theme's with nothing
+        Ok(if value.is_empty() { value } else { then.value(key) })
+    }
+
+    /// What would be wrong with these lines in place of the ones there are.
+    pub fn check_lines(&self, key: &'static str, lines: &[String]) -> Result<(), String> {
+        let mut then = self.clone();
+        match key {
+            "bind" => then.binds = Binds::default(),
+            "rule" => then.rules.clear(),
+            "start" => then.start.clear(),
+            "module" => then.look.own.clear(),
+            _ => {}
         }
+        lines.iter().try_for_each(|line| then.add_line(key, line))
     }
 
     /// Changes one setting in the file and leaves everything else in it alone.
     pub fn save(key: &str, value: &str) -> std::io::Result<()> {
+        Self::rewrite(|text| with(text, key, value))
+    }
+
+    /// The same for all lines of a setting that can be there many times. A new part goes into the bar, one that is gone out of it.
+    pub fn save_lines(&self, key: &str, lines: &[String]) -> std::io::Result<()> {
+        let name = |line: &String| line.split_whitespace().next().unwrap_or("").to_string();
+        let names: Vec<String> = lines.iter().map(name).collect();
+        Self::rewrite(|text| {
+            let mut text = with_all(text, key, lines);
+            if key != "module" {
+                return text;
+            }
+            let mut new: Vec<&str> = names.iter().map(String::as_str).filter(|n| !self.look.own.iter().any(|o| o.name == *n)).collect();
+            for side in SIDES {
+                let old = self.value(side);
+                let mut words: Vec<&str> = old.split_whitespace().filter(|w| MODULES.iter().any(|(m, _)| m == w) || names.iter().any(|n| n == w)).collect();
+                if side == "bar_right" {
+                    words.splice(0..0, new.drain(..));
+                }
+                if words.join(" ") != old {
+                    text = with(&text, side, &words.join(" "));
+                }
+            }
+            let clicks: Vec<String> = self.values("module_click").into_iter().filter(|c| names.contains(&name(c))).collect();
+            if clicks.len() < self.values("module_click").len() { with_all(&text, "module_click", &clicks) } else { text }
+        })
+    }
+
+    /// Makes a theme of the colours there are now, and uses it.
+    pub fn save_theme(&self, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() || name.starts_with(['.', '#', '"']) || name.contains(['/', '\n', '\r']) {
+            return Err(format!("a theme can't be called {name:?}"));
+        }
+        if theme::named(name).is_some() {
+            return Err(format!("{name} is one of RuneWM's own, please take another name"));
+        }
+        let path = theme::folder().join(name);
+        let text: String = COLOURS.iter().map(|key| format!("{key} = {}\n", self.value(key))).collect();
+        let saved = std::fs::create_dir_all(theme::folder()).and_then(|()| std::fs::write(&path, text)).and_then(|()| {
+            Self::rewrite(|text| {
+                // they are in the theme now
+                let text = COLOURS.iter().fold(text.to_string(), |text, key| with_all(&text, key, &[]));
+                with(&text, "theme", name)
+            })
+        });
+        saved.map_err(|err| format!("{}: {err}", path.display()))
+    }
+
+    fn rewrite(change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
         // through a link, for people who keep their settings somewhere else
         let path = Self::path();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
@@ -487,110 +771,59 @@ impl Config {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&new, with(&old, key, value))?;
+        std::fs::write(&new, change(&old))?;
         std::fs::rename(new, path)
     }
 }
 
+/// Whether a line sets `key`.
+fn sets(line: &str, key: &str) -> bool {
+    line.split_once('=').is_some_and(|(k, _)| k.trim() == key)
+}
+
+/// Whether a line would set `key` without the `#`.
+fn mentions(line: &str, key: &str) -> bool {
+    line.strip_prefix('#').is_some_and(|l| sets(l, key))
+}
+
 /// `text` with one setting changed: where it is set, else where it is mentioned in a comment, else at the end.
 fn with(text: &str, key: &str, value: &str) -> String {
-    let set = |line: &str| line.split_once('=').is_some_and(|(k, _)| k.trim() == key);
     let mut lines: Vec<&str> = text.lines().collect();
     let line = format!("{key} = {value}");
+    let line = line.trim_end();
     // the last one counts
-    let at = lines.iter().rposition(|l| set(l)).or_else(|| lines.iter().position(|l| l.strip_prefix('#').is_some_and(set)));
+    let at = lines.iter().rposition(|l| sets(l, key)).or_else(|| lines.iter().position(|l| mentions(l, key)));
     match at {
-        Some(i) => lines[i] = &line,
-        None => lines.push(&line),
+        Some(i) => lines[i] = line,
+        None => lines.push(line),
     }
+    lines.join("\n") + "\n"
+}
+
+/// `text` with these lines for `key` and no others: where the first one was, else below where it is mentioned, else at the end.
+fn with_all(text: &str, key: &str, values: &[String]) -> String {
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    let at = lines.iter().position(|l| sets(l, key)).or_else(|| lines.iter().rposition(|l| mentions(l, key)).map(|i| i + 1)).unwrap_or(lines.len());
+    lines.retain(|l| !sets(l, key));
+    let mut new: Vec<String> = values.iter().map(|v| format!("{key} = {v}")).collect();
+    // none at all is something else than the usual ones
+    if key == "start" && new.is_empty() {
+        new.push("start =".into());
+    }
+    lines.splice(at..at, new);
     lines.join("\n") + "\n"
 }
 
 /// Every setting with its default, commented out.
 fn template() -> String {
-    let c = Config::default();
-    let mut out = String::from("# RuneWM. Take the # away in front of a line to change it. Saving is enough, it shows right away.\n");
-    let mut part = |title: &str, lines: &[(&str, &str)]| {
-        out += &format!("\n# ---- {title}\n");
-        for (key, note) in lines {
-            if !note.is_empty() {
-                out += &format!("# {note}\n");
-            }
-            out += &format!("#{key} = {}\n", c.value(key));
-        }
-    };
-    let names = |names: &[&str]| names.join(", ");
-    let themes = names(&theme::THEMES.iter().map(|t| t.0).collect::<Vec<_>>());
-    part("Programs", &[("terminal", ""), ("files", ""), ("browser", ""), ("lock", "")]);
-    part("Look", &[
-        ("theme", &themes),
-        ("font", "a monospace font; empty is JetBrains Mono"),
-        ("wallpaper", "mountains, stars, runes, plain, or a picture file: it is turned into letters (needs ImageMagick)"),
-        ("signature", "the name in the corner of the wallpaper"),
-        ("snow", ""),
-        ("frame", &names(Frame::NAMES)),
-        ("border", "1 to 4"),
-        ("gaps", "0 to 40"),
-        ("title", &names(Title::NAMES)),
-        ("buttons", &names(Buttons::NAMES)),
-        ("buttons_side", &names(Side::NAMES)),
-        ("cursor", ""),
-        ("cursor_size", ""),
-    ]);
-    out += "# your own colours, on top of the theme\n";
-    let t = c.look.theme;
-    for (key, colour) in [("background", t.background), ("surface", t.surface), ("raised", t.raised), ("line", t.line), ("text", t.text), ("dim", t.dim), ("accent", t.accent), ("accent2", t.accent2), ("alert", t.alert)] {
-        out += &format!("#{key} = #{colour:06x}\n");
-    }
-    let mut part = |title: &str, lines: &[(&str, &str)]| {
-        out += &format!("\n# ---- {title}\n");
-        for (key, note) in lines {
-            if !note.is_empty() {
-                out += &format!("# {note}\n");
-            }
-            out += &format!("#{key} = {}\n", c.value(key));
-        }
-    };
-    part("Bar", &[
-        ("bar", &names(Bar::NAMES)),
-        ("bar_style", &names(BarStyle::NAMES)),
-        ("bar_left", &names(Module::NAMES)),
-        ("bar_center", ""),
-        ("bar_right", ""),
-        ("clock", "the same letters as `date` uses"),
-    ]);
-    part("Motion", &[
-        ("animations", ""),
-        ("speed", "2 is twice as fast"),
-        ("open", &names(Effect::NAMES)),
-        ("close", &names(Effect::NAMES)),
-        ("switch", &names(Switch::NAMES)),
-    ]);
-    part("Screen", &[
-        ("resolution", "best, or a size such as 1920x1080"),
-        ("refresh", "best, or a number of hertz"),
-        ("scale", "2 makes everything twice as big"),
-        ("rotate", "0, 90, 180, 270"),
-        ("brightness", "10 to 100"),
-        ("night", "warm light: on, off, or a time such as 20:00-07:00"),
-        ("warmth", "1000 to 6500, less is warmer"),
-        ("screen_off", "minutes without a key or the mouse until the screen goes off; 0 is never"),
-        ("lock_after", "the same for the lock"),
-    ]);
-    part("Dragging windows", &[
-        ("snap", "windows stick to edges, and take a part of the screen when they are thrown at one"),
-        ("snap_distance", "from how many pixels; 0 is not at all"),
-        ("snap_left", "left, top, width and height in percent; or maximize, or off"),
-        ("snap_right", ""), ("snap_top", ""), ("snap_bottom", ""),
-        ("snap_topleft", ""), ("snap_topright", ""), ("snap_bottomleft", ""), ("snap_bottomright", ""),
-    ]);
-    part("Keyboard", &[("keyboard", "")]);
-    out += "# bind = keys = what to do. `run` starts any command, nothing after the = takes a shortcut away.\n# bind = super+g = run steam\n";
-    for line in DEFAULT_BINDS.lines() {
-        out += &format!("#bind = {line}\n");
-    }
-    out += "\n# ---- When it starts\n# as many as you like\n#start = fcitx5 -d\n#start = /usr/lib/polkit-kde-authentication-agent-1\n#env = NAME=value\n";
-    out
+    let usual = Config::default();
+    settings::template(|key| match key {
+        "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
+        "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
+        "start" => usual.start.clone(),
+        "rule" | "module" | "module_click" => Vec::new(),
+        _ => vec![usual.value(key)],
+    })
 }
 
 #[cfg(test)]
@@ -608,6 +841,7 @@ mod tests {
         assert_eq!(c.terminal, "foot -e x=1");
         assert_eq!(c.start, ["a", "b --c"]);
         assert_eq!((c.cursor_size, &c.look), (48, &Look::default()));
+        assert_eq!(c.values("start"), ["a", "b --c"]);
         assert_eq!(wrong.len(), 8, "{wrong:?}");
         assert!(wrong[0].starts_with("line 5: "), "{wrong:?}");
         assert!(read("start =").start.is_empty());
@@ -627,21 +861,72 @@ mod tests {
     fn the_first_file_is_the_defaults() {
         assert_eq!(Config::parse(&template()), (Config::default(), vec![]));
         let on: String = template().lines().map(|l| match l.strip_prefix('#') {
-            Some(rest) if !rest.starts_with(' ') && !rest.starts_with("env") => format!("{rest}\n"),
+            Some(rest) if !rest.starts_with(' ') => format!("{rest}\n"),
             _ => format!("{l}\n"),
         }).collect();
-        assert_eq!(Config::parse(&on), (Config::default(), vec![]));
+        let (mut config, wrong) = Config::parse(&on);
+        assert!(config.lines.len() > 80);
+        config.lines.clear();
+        assert_eq!((config, wrong), (Config::default(), vec![]));
+    }
+
+    /// Everything the settings window can turn a value to has to work, and come back as it was written.
+    #[test]
+    fn every_setting_works() {
+        for s in settings::PAGES.iter().flat_map(|p| p.all) {
+            let quote = |v: &str| if v.trim() == v { v.to_string() } else { format!("\"{v}\"") };
+            let values: Vec<String> = match s.what {
+                What::Switch => vec!["on".into(), "off".into()],
+                What::Names(names) => names.iter().map(|n| n.to_string()).collect(),
+                What::Ideas(ideas) => ideas.iter().map(|i| quote(i)).collect(),
+                What::Number(from, to, step, _) => vec![from.to_string(), to.to_string(), (from + step).to_string()],
+                What::Colour => vec!["#123456".into()],
+                What::Theme => theme::THEMES.iter().map(|t| t.0.to_string()).collect(),
+                What::Resolution => vec!["best".into(), "1280x720".into()],
+                What::Refresh => vec!["best".into(), "60".into(), "59.94".into()],
+                What::Text => vec![Config::default().value(s.key)],
+                What::Lines => continue,
+            };
+            for value in values {
+                let (c, wrong) = Config::parse(&format!("{} = {value}", s.key));
+                assert!(wrong.is_empty() && c.value(s.key) == value, "{} = {value}: {wrong:?} {:?}", s.key, c.value(s.key));
+            }
+            for bad in ["", "dance", "-900000"] {
+                let free = matches!(s.what, What::Text | What::Ideas(_) | What::Colour) && Config::default().checked(s.key, bad).is_ok();
+                assert!(free || Config::default().checked(s.key, bad).is_err(), "{} = {bad:?}", s.key);
+            }
+        }
     }
 
     #[test]
-    fn the_menu_offers_only_what_works() {
-        for (key, _, values) in SETTINGS {
-            for value in *values {
-                let (c, wrong) = Config::parse(&format!("{key} = {value}"));
-                assert!(wrong.is_empty() && c.value(key) == *value, "{key} = {value}: {wrong:?}");
-            }
-            assert!(values.contains(&Config::default().value(key).as_str()), "{key}: the default isn't on offer");
+    fn steps_and_letters() {
+        let c = read("gaps = 38\nmouse_speed = 0.5");
+        assert_eq!(c.changed("gaps", "+8").as_deref(), Ok("40"));
+        assert_eq!(c.changed("gaps", "-90").as_deref(), Ok("0"));
+        assert_eq!(c.changed("mouse_speed", "-0.25").as_deref(), Ok("-0.25"));
+        assert_eq!(c.changed("snow", "toggle").as_deref(), Ok("off"));
+        assert!(c.changed("gaps", "toggle").is_err() && c.changed("bind", "super+x = close").is_err() && c.changed("nope", "1").is_err());
+        assert_eq!(c.checked("signature", "a\nstart = evil").as_deref(), Ok("a start = evil"));
+        for (key, bad) in [("frame_text", "╔═╗"), ("frame_text", "雪═╗║╝═╚║"), ("button_text", "a b"), ("button_text", "a b much_too_long"), ("wallpaper_letters", "雪風"), ("snow_letters", "")] {
+            assert!(c.checked(key, bad).is_err(), "{key} = {bad}");
         }
+        // the darkest letter is a space
+        assert_eq!(read("wallpaper_letters = \" .#\"").look.wallpaper_letters, " .#");
+        assert_eq!(read("letters = 雪 風").look.magic(), ['雪', '風']);
+        assert!(read("").look.magic().len() > 10);
+    }
+
+    #[test]
+    fn parts_of_your_own() {
+        let (c, wrong) = Config::parse("bar_right = disk clock\nmodule_click = disk dolphin /\nmodule = disk 60 df -h / | tail -1");
+        assert!(wrong.is_empty(), "{wrong:?}");
+        assert_eq!(c.look.own, [OwnPart { name: "disk".into(), every: 60, command: "df -h / | tail -1".into(), click: "dolphin /".into() }]);
+        assert_eq!((c.look.modules[2].as_slice(), c.value("bar_right")), (&[Module::Own(0), Module::Clock][..], "disk clock".into()));
+        assert_eq!(c.values("module"), ["disk 60 df -h / | tail -1"]);
+        for bad in ["module = disk", "module = disk 0 ls", "module = clock 5 date", "module = x five ls", "module_click = disk ls", "bar_left = disk", "rule = app:x", "env = x"] {
+            assert_eq!(Config::parse(bad).1.len(), 1, "{bad}");
+        }
+        assert!(c.check_lines("module", &["a 1 ls".into(), "b x ls".into()]).is_err() && c.check_lines("rule", &["app:x float".into()]).is_ok());
     }
 
     #[test]
@@ -651,5 +936,11 @@ mod tests {
         assert_eq!(with("gaps = 1\ngaps = 2", "gaps", "9"), "gaps = 1\ngaps = 9\n");
         assert_eq!(with("", "gaps", "9"), "gaps = 9\n");
         assert_eq!(read(&with(&template(), "theme", "rose")).look.theme_name, "rose");
+        let all = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
+        assert_eq!(with_all("x = 1\nrule = a\n# note\nrule = b\n", "rule", &all(&["c", "d"])), "x = 1\nrule = c\nrule = d\n# note\n");
+        assert_eq!(with_all("#bind = a\n#bind = b\ny = 1\n", "bind", &all(&["c"])), "#bind = a\n#bind = b\nbind = c\ny = 1\n");
+        assert_eq!(with_all("start = a\n", "start", &[]), "start =\n");
+        assert!(read(&with_all(&template(), "start", &[])).start.is_empty());
+        assert_eq!(read(&with_all(&template(), "rule", &all(&["app:x float", "app:y tile"]))).rules.len(), 2);
     }
 }

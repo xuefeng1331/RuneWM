@@ -24,11 +24,12 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Effect, Look, Switch},
+    config::{Effect, Look, NewWindows, Switch},
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
-    motion::{Moves, Run, Shot, ease, lerp},
+    motion::{Moves, Run, Shot, lerp},
+    rules::{self, Rule},
     state::Rune,
     text::{CH, CW},
 };
@@ -43,8 +44,12 @@ pub struct Win {
     pub maximized: bool,
     pub fullscreen: bool,
     pub minimized: bool,
-    /// a dialog, a warning, or a window the user wants there: over everything else
+    /// a dialog or a warning: over everything else
     pub above: bool,
+    /// the user wants it over everything else, whatever it is
+    pub top: bool,
+    /// percent, if a rule has its own idea of it
+    pub opacity: Option<i32>,
     /// Where it is, frame included. Set by `arrange`.
     pub rect: Rect,
     /// Where it was, or would be, when floating.
@@ -60,8 +65,9 @@ pub struct Win {
     pub frame: [Picture; 4],
     /// where in its area each piece of the frame was last put
     pub places: [(i32, i32); 4],
-    /// fills what the app leaves empty
+    /// fills what the app leaves empty, and what makes it darker
     pub back: Id,
+    pub shade: Id,
     pub moves: Moves,
     /// it changes size on the way, and is pulled along until the app has caught up
     pub stretch: bool,
@@ -79,18 +85,21 @@ pub struct Win {
 
 impl Win {
     pub fn title(&self) -> String {
-        let (title, name) = match self.window.underlying_surface() {
-            WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
-                let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap();
-                (data.title.clone().unwrap_or_default(), data.app_id.clone().unwrap_or_default())
-            }),
-            WindowSurface::X11(x) => (x.title(), x.class()),
-        };
-        [title, name].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
+        [title(&self.window), self.app_id()].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
     }
 
     pub fn app_id(&self) -> String {
         app_id(&self.window)
+    }
+
+    /// What its frame says.
+    pub fn headline(&self, look: &Look) -> String {
+        if look.title_text == "{title}" {
+            return self.title();
+        }
+        // the title last: what an app calls itself is not ours to fill in
+        let ws = (self.ws + 1).to_string();
+        look.title_text.replace("{ws}", &ws).replace("{app}", &self.app_id()).replace("{title}", &self.title())
     }
 
     /// The app's own area, in pixels.
@@ -215,12 +224,12 @@ impl Wm {
         let here = |w: &&Win| w.ws == ws && !w.minimized;
         let full = self.wins.iter().position(|w| here(&w) && w.fullscreen).filter(|_| !all);
         let over = |i: usize, w: &Win, f: usize| {
-            i == f || (i > f && (w.floating || w.maximized)) || (w.above && self.root(w.id) == self.root(self.wins[f].id))
+            i == f || w.top || (i > f && (w.floating || w.maximized)) || (w.above && self.root(w.id) == self.root(self.wins[f].id))
         };
         let mut out: Vec<_> =
             self.wins.iter().enumerate().filter(|(i, w)| here(w) && full.is_none_or(|f| over(*i, w, f))).map(|(_, w)| w).collect();
         // bottom to top: tiles, then the fullscreen one, then the rest as they are stacked, and dialogs
-        out.sort_by_key(|w| if w.fullscreen { 1 } else if w.above { 3 } else if w.floating || w.maximized { 2 } else { 0 });
+        out.sort_by_key(|w| if w.fullscreen { 1 } else if w.above || w.top { 3 } else if w.floating || w.maximized { 2 } else { 0 });
         out.reverse();
         out
     }
@@ -257,12 +266,12 @@ impl Wm {
     }
 
     fn camera_at(&self, now: Duration) -> f32 {
-        self.camera.map_or(self.ws as f32, |(from, run)| lerp(from as f64, self.ws as f64, ease(run.at(now))) as f32)
+        self.camera.map_or(self.ws as f32, |(from, run)| lerp(from as f64, self.ws as f64, run.eased(now)) as f32)
     }
 
     fn lift_at(&self, now: Duration) -> f32 {
         let to = self.bare as u8 as f64;
-        self.lift.map_or(to, |(from, run)| lerp(from as f64, to, ease(run.at(now)))) as f32
+        self.lift.map_or(to, |(from, run)| lerp(from as f64, to, run.eased(now).clamp(0.0, 1.0))) as f32
     }
 
     /// Whether workspaces are on the move.
@@ -327,6 +336,15 @@ fn app_id(window: &Window) -> String {
             states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().app_id.clone().unwrap_or_default()
         }),
         WindowSurface::X11(x) => x.class(),
+    }
+}
+
+fn title(window: &Window) -> String {
+    match window.underlying_surface() {
+        WindowSurface::Wayland(t) => with_states(t.wl_surface(), |states| {
+            states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap().title.clone().unwrap_or_default()
+        }),
+        WindowSurface::X11(x) => x.title(),
     }
 }
 
@@ -421,14 +439,19 @@ impl Rune {
     /// Tells a new window the size it is about to get, so it draws right the first time.
     pub fn configure_waiting(&mut self, i: usize) {
         let Waiting { window, fullscreen, maximized } = &self.wm.waiting[i];
-        let (window, fullscreen, maximized) = (window.clone(), *fullscreen, *maximized);
+        let window = window.clone();
+        let rule = self.rule_for(&window);
+        let (fullscreen, maximized) = (*fullscreen || rule.fullscreen, *maximized || rule.maximize);
         let (area, geo) = (self.usable(), Geo::of(&self.config.look));
+        let ws = rule.workspace.unwrap_or(self.wm.ws);
         let size = if fullscreen {
             Some(self.output_size())
         } else {
-            let mut tree = self.wm.trees[self.wm.ws].clone();
-            let tiled = !wants_float(&window) && tree.insert(0, self.split_target(), None, area);
-            let rect = if maximized { Some(area) } else { tiled.then(|| tree.arrange(area)).and_then(|t| t.into_iter().find(|(id, _)| *id == 0)).map(|(_, r)| r) };
+            let mut tree = self.wm.trees[ws].clone();
+            let floats = self.floats(&window, &rule);
+            let tiled = !floats && tree.insert(0, self.split_target(ws), None, area);
+            let asked = rule.size.filter(|_| !tiled && fixed_size(&window).is_none()).map(|_| rule.place(area, area, (CW, CH)));
+            let rect = if maximized { Some(area) } else if asked.is_some() { asked } else { tiled.then(|| tree.arrange(area)).and_then(|t| t.into_iter().find(|(id, _)| *id == 0)).map(|(_, r)| r) };
             rect.map(|r| geo.content(px(0, 0, r.w * CW, r.h * CH)).size)
         };
         let toplevel = window.toplevel().unwrap();
@@ -445,23 +468,35 @@ impl Rune {
         toplevel.send_configure();
     }
 
+    /// What the user's rules say about a window.
+    fn rule_for(&self, window: &Window) -> Rule {
+        rules::about(&self.config.rules, &app_id(window), &title(window))
+    }
+
+    fn floats(&self, window: &Window, rule: &Rule) -> bool {
+        let all = self.config.new_windows == NewWindows::Float;
+        rule.float.unwrap_or(all || rule.top || rule.size.is_some() || rule.at.is_some() || wants_float(window))
+    }
+
     /// The tile a new window should share space with.
-    fn split_target(&self) -> Option<u64> {
-        let tree = &self.wm.trees[self.wm.ws];
+    fn split_target(&self, ws: usize) -> Option<u64> {
+        let tree = &self.wm.trees[ws];
         self.wm.recent.iter().rev().copied().find(|id| tree.has(*id))
     }
 
     /// Puts a window on screen for the first time.
     pub fn map(&mut self, waiting: Waiting) {
         let Waiting { window, fullscreen, maximized } = waiting;
+        let rule = self.rule_for(&window);
+        let (fullscreen, maximized) = (fullscreen || rule.fullscreen, maximized || rule.maximize);
         self.wm.last_id += 1;
         let id = self.wm.last_id;
         let parent = self.wm.parent_of(&window);
-        let ws = parent.and_then(|p| self.wm.get(p)).map_or(self.wm.ws, |p| p.ws);
+        let ws = rule.workspace.or(parent.and_then(|p| self.wm.get(p)).map(|p| p.ws)).unwrap_or(self.wm.ws);
         let area = self.usable();
-        let mut floating = wants_float(&window);
+        let mut floating = self.floats(&window, &rule);
         if !floating {
-            let target = if ws == self.wm.ws { self.split_target() } else { None };
+            let target = self.split_target(ws);
             // no room for another tile
             floating = !self.wm.trees[ws].insert(id, target, None, area);
         }
@@ -471,15 +506,20 @@ impl Rune {
         let hidden = ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
         let (now, look) = (self.time(), &self.config.look);
         let mut win = Win {
-            above: is_dialog(&window), id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
+            above: is_dialog(&window), top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo: Geo::of(look),
-            frame: Default::default(), places: Default::default(), back: Id::new(), moves: Moves::default(), stretch: false,
-            open: (look.open != Effect::Off).then(|| Run::new(now, 420, look)),
+            frame: Default::default(), places: Default::default(), back: Id::new(), shade: Id::new(), moves: Moves::default(), stretch: false,
+            open: (look.open != Effect::Off).then(|| Run::new(now, look.open_time as u32, look)),
             had_focus: false, lit: None, old: None, live: None, last: None,
         };
         if floating {
             let (w, h) = cells(look, drawn).0;
             win.fit(look, drawn, (around.x + (around.w - w) / 2, around.y + (around.h - h) / 2), area);
+            if let Some(at) = win.float_rect {
+                let place = rule.place(at, area, (CW, CH));
+                // an app that doesn't do as it is told keeps its size
+                win.float_rect = Some(Rect::new(place.x, place.y, at.w, at.h).clamp_to(area));
+            }
             win.rect = win.float_rect.unwrap_or(area);
         }
         self.wm.wins.push(win);
@@ -498,6 +538,10 @@ impl Rune {
         }
         self.arrange();
         self.refocus();
+        // it was sent to another workspace: go there with it, unless the rule says no
+        if rule.workspace.is_some_and(|ws| ws != self.wm.ws) && !rule.stay {
+            self.show(id);
+        }
     }
 
     /// Takes a window off the screen for good.
@@ -575,7 +619,7 @@ impl Rune {
             let (place, content) = (win.area(screen), win.content(screen));
             if jump || win.open.is_some_and(|run| !run.over(now)) {
                 win.moves.jump(place);
-            } else if win.moves.go(place, now, if resizing { 70 } else { 260 }, look) {
+            } else if win.moves.go(place, now, if resizing { 70 } else { look.move_time as u32 }, look) {
                 // the next frame takes a picture of the old size
                 win.old = None;
                 win.stretch = !resizing;
@@ -732,7 +776,7 @@ impl Rune {
     fn show_one(&mut self, id: u64) {
         let Some(win) = self.wm.get_mut(id) else { return };
         if std::mem::take(&mut win.minimized) && self.config.look.open != Effect::Off {
-            win.open = Some(Run::new(self.clock.now().into(), 420, &self.config.look));
+            win.open = Some(Run::new(self.clock.now().into(), self.config.look.open_time as u32, &self.config.look));
         }
         let ws = win.ws;
         if !win.floating && !self.wm.trees[ws].has(id) {
@@ -784,9 +828,9 @@ impl Rune {
         let camera = self.wm.camera_at(now);
         (self.wm.camera, self.wm.leaving, self.wm.jump) = (None, None, true);
         match look.switch {
-            Switch::Slide => self.wm.camera = Some((camera, Run::new(now, 420, look))),
-            Switch::Runes => self.wm.leaving = Some((self.wm.ws, Run::new(now, 480, look))),
-            Switch::Fade => self.wm.leaving = Some((self.wm.ws, Run::new(now, 220, look))),
+            Switch::Slide => self.wm.camera = Some((camera, Run::new(now, look.switch_time as u32, look))),
+            Switch::Runes => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32, look))),
+            Switch::Fade => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32 / 2, look))),
             Switch::Off => {}
         }
         self.wm.before = std::mem::replace(&mut self.wm.ws, ws);
@@ -889,10 +933,23 @@ impl Rune {
             win.float_rect = Some(rect.clamp_to(area));
             self.wm.trees[ws].remove(id);
         } else {
+            // a tile lies beside the others, not over them
+            win.top = false;
             self.retile(id);
         }
         self.focus(id);
         self.arrange();
+    }
+
+    /// Keeps a window over all others, or no longer. A tile comes out of the others first.
+    pub fn toggle_top(&mut self, id: u64) {
+        let Some(win) = self.wm.get_mut(id) else { return };
+        win.top = !win.top;
+        if win.top && !win.floating && !win.maximized && !win.fullscreen {
+            self.toggle_float(id);
+        }
+        self.queue_redraw();
+        self.pointer_moved();
     }
 
     /// Out of sight, with its dialogs: a window that waits for a hidden answer looks dead.

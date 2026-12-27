@@ -1,7 +1,5 @@
 //! Which keys do what.
 
-use std::collections::HashMap;
-
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms, xkb};
 
 use crate::{
@@ -28,6 +26,7 @@ super+f = fullscreen
 super+shift+f = maximize
 super+alt+space = float
 super+j = flip
+super+t = top
 super+c = center
 super+ctrl+alt+left = snap left
 super+ctrl+alt+right = snap right
@@ -106,11 +105,19 @@ struct Mods {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Binds(HashMap<(Mods, Keysym), Action>);
+struct Bind {
+    on: (Mods, Keysym),
+    action: Action,
+    /// in the words it was written with
+    what: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Binds(Vec<Bind>);
 
 impl Default for Binds {
     fn default() -> Self {
-        let mut binds = Self(HashMap::new());
+        let mut binds = Self(Vec::new());
         for line in DEFAULT_BINDS.lines() {
             if let Err(why) = binds.add(line) {
                 tracing::error!("{line}: {why}");
@@ -124,22 +131,71 @@ impl Binds {
     /// `super+shift+t = run something`; nothing after the `=` takes the shortcut away.
     pub fn add(&mut self, line: &str) -> Result<(), String> {
         let (keys, what) = line.split_once('=').ok_or(format!("bind needs keys = something to do, got {line:?}"))?;
-        let keys = combo(keys)?;
-        if what.trim().is_empty() {
-            self.0.remove(&keys);
-        } else {
-            self.0.insert(keys, action(what.trim())?);
+        let (on, what) = (combo(keys)?, what.trim());
+        let at = self.0.iter().position(|b| b.on == on);
+        if what.is_empty() {
+            at.map(|i| self.0.remove(i));
+            return Ok(());
+        }
+        let new = Bind { on, action: action(what)?, what: what.into() };
+        match at {
+            Some(i) => self.0[i] = new,
+            None => self.0.push(new),
         }
         Ok(())
     }
 
+    /// All of them: the keys, and what they do.
+    pub fn list(&self) -> impl Iterator<Item = (String, &str)> {
+        self.0.iter().map(|b| (keys_of(b.on), b.what.as_str()))
+    }
+
+    /// What some keys do now.
+    pub fn what(&self, keys: &str) -> Option<&str> {
+        let on = combo(keys).ok()?;
+        self.0.iter().find(|b| b.on == on).map(|b| b.what.as_str())
+    }
+
     pub fn find(&self, mods: ModifiersState, sym: Keysym) -> Option<Action> {
         let mods = Mods { logo: mods.logo, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt };
-        self.0.get(&(mods, sym)).or_else(|| {
-            // the volume keys and their like work whatever else is held down
-            (sym.raw() >= 0x1008_0000).then(|| self.0.get(&(Mods::default(), sym)))?
-        }).cloned()
+        let on = |mods| self.0.iter().find(|b| b.on == (mods, sym)).map(|b| b.action.clone());
+        // the volume keys and their like work whatever else is held down
+        on(mods).or_else(|| (sym.raw() >= 0x1008_0000).then(|| on(Mods::default()))?)
     }
+}
+
+/// The `bind` lines of the file with one shortcut changed: `old` are the keys that lose what they do, `new` the keys and
+/// what they do from now on.
+pub fn edited(lines: Vec<String>, old: Option<&str>, new: Option<(&str, &str)>) -> Vec<String> {
+    let on = |line: &str| combo(line.split('=').next().unwrap_or("")).ok();
+    let gone: Vec<_> = [old, new.map(|n| n.0)].into_iter().flatten().filter_map(|keys| combo(keys).ok()).collect();
+    let mut lines: Vec<String> = lines.into_iter().filter(|l| on(l).is_none_or(|o| !gone.contains(&o))).collect();
+    let usual = Binds::default();
+    if let Some(old) = old.filter(|old| new.is_none_or(|n| combo(n.0) != combo(old)) && usual.what(old).is_some()) {
+        lines.push(format!("{old} ="));
+    }
+    if let Some((keys, what)) = new.filter(|(keys, what)| usual.what(keys) != Some(what)) {
+        lines.push(format!("{keys} = {what}"));
+    }
+    lines
+}
+
+/// Keys in the words of the file; nothing for a key that only goes with others, such as Shift.
+pub fn pressed(mods: ModifiersState, sym: Keysym) -> Option<String> {
+    let on = (Mods { logo: mods.logo, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt }, sym);
+    // it has to mean the same when it is read again
+    if sym.is_modifier_key() || sym.raw() == keysyms::KEY_NoSymbol {
+        return None;
+    }
+    let text = keys_of(on);
+    (combo(&text) == Ok(on)).then_some(text)
+}
+
+fn keys_of((mods, sym): (Mods, Keysym)) -> String {
+    let name = xkb::keysym_get_name(sym);
+    let known = NAMES.iter().find(|(_, real)| *real == name).map_or(name.to_lowercase(), |(ours, _)| ours.to_string());
+    let mods = [(mods.logo, "super+"), (mods.ctrl, "ctrl+"), (mods.alt, "alt+"), (mods.shift, "shift+")];
+    mods.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).chain([known.as_str()]).collect()
 }
 
 fn combo(text: &str) -> Result<(Mods, Keysym), String> {
@@ -158,25 +214,16 @@ fn combo(text: &str) -> Result<(Mods, Keysym), String> {
     key.map(|key| (mods, key)).ok_or(format!("a key is missing in {:?}", text.trim()))
 }
 
+const NAMES: [(&str, &str); 15] = [
+    ("enter", "Return"), ("esc", "Escape"), ("pageup", "Prior"), ("pagedown", "Next"),
+    ("volumeup", "XF86AudioRaiseVolume"), ("volumedown", "XF86AudioLowerVolume"),
+    ("brightnessup", "XF86MonBrightnessUp"), ("brightnessdown", "XF86MonBrightnessDown"),
+    ("mute", "XF86AudioMute"), ("micmute", "XF86AudioMicMute"), ("play", "XF86AudioPlay"), ("pause", "XF86AudioPause"),
+    ("next", "XF86AudioNext"), ("previous", "XF86AudioPrev"), ("stop", "XF86AudioStop"),
+];
+
 fn sym(name: &str) -> Option<Keysym> {
-    let known = match name {
-        "enter" => "Return",
-        "esc" => "Escape",
-        "pageup" => "Prior",
-        "pagedown" => "Next",
-        "volumeup" => "XF86AudioRaiseVolume",
-        "volumedown" => "XF86AudioLowerVolume",
-        "brightnessup" => "XF86MonBrightnessUp",
-        "brightnessdown" => "XF86MonBrightnessDown",
-        "mute" => "XF86AudioMute",
-        "micmute" => "XF86AudioMicMute",
-        "play" => "XF86AudioPlay",
-        "pause" => "XF86AudioPause",
-        "next" => "XF86AudioNext",
-        "previous" => "XF86AudioPrev",
-        "stop" => "XF86AudioStop",
-        other => other,
-    };
+    let known = NAMES.iter().find(|(ours, _)| *ours == name).map_or(name, |(_, real)| real);
     // the exact name first: without looking at the case, `q` could be `Q`
     [xkb::KEYSYM_NO_FLAGS, xkb::KEYSYM_CASE_INSENSITIVE].into_iter()
         .map(|flags| xkb::keysym_from_name(known, flags))
@@ -234,6 +281,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "minimize" => A::Minimize,
         "restore" => A::RestoreAll,
         "desktop" => A::Desktop,
+        "top" => A::Top,
+        "quiet" => A::Set("quiet".into(), "toggle".into()),
         "apps" => A::Apps,
         "windows" => A::Windows,
         "power" => A::Power,
@@ -271,6 +320,37 @@ mod tests {
         assert_eq!(find(shift, Keysym::XF86_AudioMute), Some(Action::Mute));
         // apps' own Ctrl+Super shortcuts are left alone
         assert_eq!(find(ModifiersState { ctrl: true, ..logo }, Keysym::q), None);
+    }
+
+    /// Every shortcut can be written down, read again and changed.
+    #[test]
+    fn listed_and_edited() {
+        let usual = Binds::default();
+        let mut again = Binds(Vec::new());
+        for (keys, what) in usual.list() {
+            again.add(&format!("{keys} = {what}")).unwrap();
+        }
+        assert_eq!(again, usual);
+        let logo = ModifiersState { logo: true, ..Default::default() };
+        assert_eq!(pressed(logo, Keysym::Return).as_deref(), Some("super+enter"));
+        assert_eq!(pressed(logo, Keysym::Super_L), None);
+        assert_eq!(pressed(ModifiersState { shift: true, ctrl: true, ..logo }, Keysym::F5).as_deref(), Some("super+ctrl+shift+f5"));
+
+        let then = |lines: &[String]| {
+            let mut binds = Binds::default();
+            lines.iter().for_each(|l| binds.add(l).unwrap());
+            binds
+        };
+        // other keys for something usual, and back
+        let moved = edited(vec!["super+g = run steam".into()], Some("super+q"), Some(("super+x", "close")));
+        assert_eq!(moved, ["super+g = run steam", "super+q =", "super+x = close"]);
+        assert_eq!((then(&moved).what("super+q"), then(&moved).what("super+x")), (None, Some("close")));
+        assert_eq!(edited(moved, Some("super+x"), Some(("super+q", "close"))), ["super+g = run steam"]);
+        // one of your own goes without a trace, a usual one doesn't
+        assert_eq!(edited(vec!["Super + G = run steam".into()], Some("super+g"), None), Vec::<String>::new());
+        assert_eq!(edited(vec![], Some("super+q"), None), ["super+q ="]);
+        // the same keys, something else to do
+        assert_eq!(edited(vec![], Some("super+q"), Some(("super+q", "kill"))), ["super+q = kill"]);
     }
 
     #[test]

@@ -36,6 +36,8 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 | Super+Alt+Space | float or tile |
 | Super+J | flip the split |
 | Super+C | centre a floating window |
+| Super+T | keep a window over all others, or stop that |
+| Super+Ctrl+Alt+arrows | put the window on that side of the screen |
 | Super+arrows | go to the window over there. With Shift: swap with it |
 | Super+1 to 0 | workspace. With Shift: take the window along. With Alt: send it there |
 | Super+Tab | the workspace from before |
@@ -49,34 +51,94 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 With the mouse: drag a title to move, an edge to resize. Super+drag works anywhere in a window,
 left button to move, right button to resize. Super+wheel goes through the workspaces.
 
+While you drag, a picture of the place shows where the window will land. Throw it at an edge for half the screen,
+at a corner for a quarter, at the top for all of it. Drop a tiled window on another one to choose its side.
+Floating windows stick to edges and to each other when they get close.
+
+Dialogs and warnings stay on top of the window they belong to. They can't hide behind it anymore.
+
+## Record or share the screen
+
+In OBS, add the source **Screen Capture (PipeWire)**. In a call, share your screen as usual.
+RuneWM asks what the app may see: the screen or one window. A red sign in the bar shows that someone is watching.
+Click it to stop.
+
 ## Make it yours
 
-Press Super+comma, or click the gear in the bar. Left and right change a value, and you see it at once.
+Press Super+comma, or click the gear in the bar. There are thirteen pages, and everything shows at once.
 
-Everything else is in `~/.config/runewm/config`. The first start writes it, with every setting in it and what it can be.
-Take the `#` away in front of a line, change it, save. No restart.
+- Type to search. All pages, all settings, even your shortcuts.
+- Left and right change a value. Enter lets you type your own. Delete goes back to the usual one.
+- Tab goes to the next page. Escape goes one step back.
+- On **Shortcuts**, press Enter on a line, then the new keys.
+- A new screen size, rate, scale or rotation asks if you can still see it. No answer in 12 seconds, and it goes back.
+
+It all ends up in `~/.config/runewm/config`, a plain text file with every setting in it. Edit it there if you like that more.
+Saving is enough, no restart. A line it doesn't understand gets a message on the screen, and the rest still counts.
+
+### Things nobody picked for you
+
+The lists in the settings are only ideas. All of this can be your own:
 
 ```
-theme = sakura
-accent = #ff8fc7
-wallpaper = ~/Pictures/cat.jpg
-frame = double
-gaps = 16
-bar = bottom
-clock = %H:%M
-open = pop
+frame = own
+frame_text = /~\|/~\|
+buttons = text
+button_text = [_] [+] [x]
+title_text = « {app} ᛫ {title} »
+letters = 雪風月花
+snow_letters = ♥ ♡ ·
+wallpaper = ~/art/cat.txt
+curve = 0.34 1.56 0.64 1
+snap_left = 0 0 33 100
+```
+
+- **Frames** are eight letters: top left, top, top right, right, bottom right, bottom, bottom left, left.
+- **letters** are what windows and menus are made of while they open and close.
+- **Wallpaper** can be mountains, stars, runes, plain, a picture that gets turned into letters (cats included), or your own text art.
+- **Curve** is how things move, the same four numbers as in CSS. Above 1 it swings.
+- **Snap zones** are left, top, width and height in percent.
+
+### Themes
+
+Yuki, mocha, nord, tokyo, gruvbox, rose, sakura, matrix, amber, paper. Or change the colours in the settings and pick
+**Save the colours as a theme**. It becomes a file in `~/.config/runewm/themes/`, ready to give to a friend.
+
+### Your own parts of the bar
+
+A name, a number of seconds, and a command. Whatever it prints is in the bar.
+
+```
+module = disk 60 df -h --output=avail / | tail -1
+module_click = disk dolphin /
+bar_right = disk cpu ram volume settings power
+```
+
+A command that keeps running can print a new line whenever it likes.
+
+### Rules for windows
+
+Whose window it is, then what happens to it when it opens.
+
+```
+rule = app:mpv float top size 40% 40% at 58% 56%
+rule = title:"my film" opacity 90
+rule = app:steam workspace 5 stay
+```
+
+They know `float`, `tile`, `top`, `maximize`, `fullscreen`, `workspace`, `stay`, `size`, `at` and `opacity`.
+
+### Shortcuts
+
+```
 bind = super+g = run steam
+bind = super+f7 = set gaps +4
+bind = super+f8 = set snow toggle
 bind = super+q =
 ```
 
-- **Themes:** yuki, mocha, nord, tokyo, gruvbox, rose, sakura, matrix, amber, paper. Any colour can be changed on top.
-- **Wallpaper:** mountains, stars, runes, plain, or any picture. A picture gets turned into letters, cats included.
-- **Frames:** round, square, double, or retro, which is how it looked in the beginning.
-- **Bar:** top, bottom or off, as pills, solid or slim. You pick what is in it, and where.
-- **Motion:** how windows open and close and how workspaces change, how fast, or `animations = off`.
-- **Keys:** `bind = keys = what to do`. `run` starts any command. Nothing after the `=` takes a shortcut away.
-
-A line it doesn't understand gets a message on the screen, and the rest still counts.
+`run` starts any command, `set` changes any setting, and nothing after the `=` takes a shortcut away.
+From a terminal or a script, `runewm msg do set theme sakura` does the same.
 
 `start` and `env` can be there more than once. An empty `start =` starts nothing.
 

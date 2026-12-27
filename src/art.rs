@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 
 use crate::{
     config::Look,
-    text::{Grid, Rgb, Style, runes, text_cols},
+    text::{Grid, Rgb, Style, text_cols},
     theme::{Theme, mix},
 };
 
@@ -19,7 +19,7 @@ pub fn paper(look: &Look, cols: i32, rows: i32, tick: u64) -> Grid {
     let mut g = match look.wallpaper.as_str() {
         "mountains" => landscape(t, cols, rows),
         "stars" => space(t, cols, rows),
-        "runes" => rain(t, cols, rows, tick),
+        "runes" => rain(t, &look.magic(), cols, rows, tick),
         _ => Grid::new(cols, rows, Style::new(t.dim, t.background)),
     };
     sign(&mut g, look);
@@ -33,14 +33,53 @@ fn sign(g: &mut Grid, look: &Look) {
     g.text(g.w - text_cols(name) - 3, g.h - up, name, Style::new(t.accent, t.background).bold());
 }
 
-/// A picture file in letters: light places get dense ones, each in the colour of its place.
-pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Grid, String> {
-    let file = match (look.wallpaper.strip_prefix("~/"), std::env::var("HOME")) {
+/// Art out of a text file, in the middle of the screen.
+fn drawing(look: &Look, text: &str, cols: i32, rows: i32) -> Grid {
+    let t = &look.theme;
+    let mut g = Grid::new(cols, rows, Style::new(t.dim, t.background));
+    // no line is ever wider than the screen, so a file that isn't art does no harm
+    let lines: Vec<String> = text.lines().take(rows.max(0) as usize).map(|l| l.replace('\t', "    ").chars().take(cols.max(0) as usize).collect()).collect();
+    let wide = lines.iter().map(|l| text_cols(l)).max().unwrap_or(0);
+    let (left, top) = ((cols - wide) / 2, (rows - lines.len() as i32) / 2);
+    for (y, line) in lines.iter().enumerate() {
+        let mut x = left;
+        for ch in line.chars() {
+            let along = (x - left) as f32 / wide.max(1) as f32 * 0.5 + y as f32 / lines.len() as f32 * 0.5;
+            if ch != ' ' {
+                g.put(x, top + y as i32, ch, Style::new(mix(t.accent, t.accent2, along), t.background));
+            }
+            x += crate::text::char_cols(ch);
+        }
+    }
+    sign(&mut g, look);
+    g
+}
+
+fn file_of(look: &Look) -> String {
+    match (look.wallpaper.strip_prefix("~/"), std::env::var("HOME")) {
         (Some(rest), Ok(home)) => format!("{home}/{rest}"),
         _ => look.wallpaper.clone(),
-    };
+    }
+}
+
+/// Everything `picture` looks at; with the same again there is nothing to make again.
+pub type Source = (String, Option<std::time::SystemTime>, String, String, Theme, bool, (i32, i32));
+
+pub fn source(look: &Look, cells: (i32, i32)) -> Source {
+    let file = file_of(look);
+    let saved = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    (file, saved, look.wallpaper_letters.clone(), look.signature.clone(), look.theme, look.bar == crate::config::Bar::Bottom, cells)
+}
+
+/// A picture file in letters: light places get dense ones, each in the colour of its place. A text file stays as it is.
+pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Grid, String> {
+    let file = file_of(look);
     if !std::path::Path::new(&file).is_file() {
         return Err(format!("there is no picture {file:?}"));
+    }
+    if file.to_lowercase().ends_with(".txt") {
+        let text = std::fs::read(&file).map_err(|err| format!("{file}: {err}"))?;
+        return Ok(drawing(look, &String::from_utf8_lossy(&text), cols, rows));
     }
     // it has to cover the screen, and a cell is twice as high as wide
     let (w, h) = (cols * 10, rows * 20);
@@ -53,11 +92,12 @@ pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Grid, String> {
         return Err(format!("{file:?} can't be read as a picture: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("?")));
     }
     let mut g = Grid::new(cols, rows, Style::new(look.theme.dim, look.theme.background));
+    let shades: Vec<char> = look.wallpaper_letters.chars().collect();
     for (i, p) in out.stdout.as_chunks::<3>().0.iter().enumerate() {
         let (x, y) = (i as i32 % cols, i as i32 / cols);
         let c = (p[0] as Rgb) << 16 | (p[1] as Rgb) << 8 | p[2] as Rgb;
-        let shade = (crate::theme::light(c).sqrt() * SHADES.len() as f32 - noise(x, y, 9) * 0.8).max(0.0) as usize;
-        let ch = SHADES[shade.min(SHADES.len() - 1)] as char;
+        let shade = (crate::theme::light(c).sqrt() * shades.len() as f32 - noise(x, y, 9) * 0.8).max(0.0) as usize;
+        let ch = shades[shade.min(shades.len() - 1)];
         g.put(x, y, ch, Style::new(mix(c, 0xffffff, 0.12), mix(0x000000, c, 0.42)));
     }
     sign(&mut g, look);
@@ -148,9 +188,8 @@ fn space(t: &Theme, cols: i32, rows: i32) -> Grid {
 }
 
 /// Runes falling like rain.
-fn rain(t: &Theme, cols: i32, rows: i32, tick: u64) -> Grid {
+fn rain(t: &Theme, all: &[char], cols: i32, rows: i32, tick: u64) -> Grid {
     let mut g = Grid::new(cols, rows, Style::new(t.dim, t.background));
-    let all: Vec<char> = runes().collect();
     let roll = |x: i32, y: i32, seed| noise(x, y, seed);
     for x in (0..cols).step_by(2) {
         let (tail, slow) = (8.0 + roll(x, 1, 3) * 18.0, 1 + (roll(x, 2, 3) * 3.0) as u64);

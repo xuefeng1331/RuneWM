@@ -60,7 +60,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     xwayland::X11,
-    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock,
+    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Drag, Hit}, modules::Module, lock::Lock,
     motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
     session::Session,
     share::Share,
@@ -174,6 +174,11 @@ pub struct Rune {
     pub last_touch: Duration,
     /// the lock was already called because of that
     pub left_alone: bool,
+    /// the cursor is hidden, because the mouse hasn't moved since then
+    pub cursor_away: bool,
+    pub last_move: Duration,
+    /// the user's own parts of the bar
+    pub modules: Vec<Module>,
     /// settings that are being tried out, and what they were
     pub trial: Option<Vec<(&'static str, String)>>,
 }
@@ -227,12 +232,12 @@ impl Rune {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
         let pointer = seat.add_pointer();
-        let xkb = XkbConfig { layout: &config.keyboard, ..Default::default() };
-        let keyboard = match seat.add_keyboard(xkb, REPEAT_DELAY, REPEAT_RATE) {
+        let (delay, rate) = (config.repeat_delay, config.repeat_rate);
+        let keyboard = match seat.add_keyboard(config.xkb(), delay, rate) {
             Ok(keyboard) => keyboard,
             Err(err) => {
-                warn!("keyboard layout {:?} doesn't work ({err}), using the default", config.keyboard);
-                seat.add_keyboard(XkbConfig::default(), REPEAT_DELAY, REPEAT_RATE)?
+                warn!("keyboard layout {:?} {:?} doesn't work ({err}), using the default", config.keyboard, config.keyboard_options);
+                seat.add_keyboard(XkbConfig::default(), delay, rate)?
             }
         };
 
@@ -330,6 +335,9 @@ impl Rune {
             dark: false,
             last_touch,
             left_alone: false,
+            cursor_away: false,
+            last_move: last_touch,
+            modules: Vec::new(),
             trial: None,
         })
     }
@@ -363,22 +371,36 @@ impl Rune {
                 Err(err) => warn!("font: {err}"),
             }
         }
+        if new.look.letters != old.look.letters {
+            self.fx = None;
+        }
+        if self.config.look.own != old.look.own {
+            self.start_modules();
+        }
+        if self.config.mouse != old.mouse {
+            self.backend.set_mouse(&self.config.mouse);
+        }
+        let new = &self.config;
         if (&new.cursor, new.cursor_pixels()) != (&old.cursor, old.cursor_pixels()) {
             self.cursor = Cursor::load(&new.cursor, new.cursor_pixels());
             self.dress_x11();
         }
-        if self.config.keyboard != old.keyboard {
-            let (keyboard, layout) = (self.keyboard.clone(), self.config.keyboard.clone());
-            if let Err(err) = keyboard.set_xkb_config(self, XkbConfig { layout: &layout, ..Default::default() }) {
-                self.say("Settings", &format!("keyboard = {layout} doesn't work: {err}"));
+        if (&self.config.keyboard, &self.config.keyboard_options) != (&old.keyboard, &old.keyboard_options) {
+            let (keyboard, config) = (self.keyboard.clone(), self.config.clone());
+            if let Err(err) = keyboard.set_xkb_config(self, config.xkb()) {
+                self.say("This keyboard doesn't work", &format!("{} {}: {err}", config.keyboard, config.keyboard_options));
             }
+        }
+        if (self.config.repeat_delay, self.config.repeat_rate) != (old.repeat_delay, old.repeat_rate) {
+            self.keyboard.change_repeat_info(self.config.repeat_rate, self.config.repeat_delay);
         }
         if monitor(&self.config) != monitor(&old) {
             self.apply_screen();
             self.tell_scale();
         }
+        let room = self.menu_room();
         if let Some(menu) = &mut self.ui.menu {
-            menu.refresh(&self.config);
+            menu.refresh(&self.config, room);
         }
         self.load_paper();
         self.refit();

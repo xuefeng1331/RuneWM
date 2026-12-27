@@ -1,6 +1,8 @@
 //! Colours. Everything the WM draws takes its colours from one theme.
 
-use crate::text::Rgb;
+use std::path::PathBuf;
+
+use crate::{config::Config, text::Rgb};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Theme {
@@ -42,6 +44,73 @@ pub fn named(name: &str) -> Option<Theme> {
     THEMES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
+/// Where the user's own ones are, a file for each.
+pub fn folder() -> PathBuf {
+    Config::dir().join("themes")
+}
+
+/// The names of all there are, ours first.
+pub fn all() -> Vec<String> {
+    let mut own: Vec<String> = std::fs::read_dir(folder()).into_iter().flatten().flatten()
+        .filter(|e| e.path().is_file()).filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| !n.starts_with('.') && !n.ends_with('~') && named(n).is_none()).collect();
+    own.sort();
+    THEMES.iter().map(|(n, _)| n.to_string()).chain(own).collect()
+}
+
+/// One of ours, or from a file. Colours a file doesn't have are those of the first theme.
+pub fn load(name: &str) -> Result<Theme, String> {
+    if let Some(theme) = named(name) {
+        return Ok(theme);
+    }
+    let unknown = || format!("there is no theme {name:?}, only {}", all().join(", "));
+    if name.is_empty() || name.contains('/') || name.starts_with('.') {
+        return Err(unknown());
+    }
+    read(&std::fs::read_to_string(folder().join(name)).map_err(|_| unknown())?).map_err(|why| format!("theme {name}: {why}"))
+}
+
+fn read(text: &str) -> Result<Theme, String> {
+    let mut t = THEMES[0].1;
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (key, value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("no '=' in {line:?}"))?;
+        *match key {
+            "background" => &mut t.background,
+            "surface" => &mut t.surface,
+            "raised" => &mut t.raised,
+            "line" => &mut t.line,
+            "text" => &mut t.text,
+            "dim" => &mut t.dim,
+            "accent" => &mut t.accent,
+            "accent2" => &mut t.accent2,
+            "alert" => &mut t.alert,
+            _ => return Err(format!("there is no colour called {key:?}")),
+        } = parse(value).ok_or(format!("{key} needs a colour such as #9fd8ff, got {value:?}"))?;
+    }
+    Ok(t)
+}
+
+/// Hue 0 to 360, saturation and lightness 0 to 100.
+pub fn from_hsl((h, s, l): (f32, f32, f32)) -> Rgb {
+    let (s, l) = (s.clamp(0.0, 100.0) / 100.0, l.clamp(0.0, 100.0) / 100.0);
+    let part = |n: f32| {
+        let k = (n + h.rem_euclid(360.0) / 30.0) % 12.0;
+        ((l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u32
+    };
+    part(0.0) << 16 | part(8.0) << 8 | part(4.0)
+}
+
+pub fn to_hsl(c: Rgb) -> (f32, f32, f32) {
+    let [r, g, b] = [16, 8, 0].map(|shift| ((c >> shift) & 255) as f32 / 255.0);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let (far, l) = (most - least, (most + least) / 2.0);
+    if far == 0.0 {
+        return (0.0, 0.0, l * 100.0);
+    }
+    let h = if most == r { (g - b) / far } else if most == g { 2.0 + (b - r) / far } else { 4.0 + (r - g) / far };
+    ((h * 60.0).rem_euclid(360.0), far / (1.0 - (2.0 * l - 1.0).abs()) * 100.0, l * 100.0)
+}
+
 pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let part = |shift: u32| {
         let (a, b) = (((a >> shift) & 255) as f32, ((b >> shift) & 255) as f32);
@@ -79,6 +148,21 @@ mod tests {
         }
         assert_eq!(mix(0x000000, 0xff8040, 0.5), 0x804020);
         assert_eq!(mix(0x102030, 0xffffff, 7.0), 0xffffff);
+        for c in [0x000000, 0xffffff, 0x9fd8ff, 0xff0000, 0x00ff00, 0x0000ff, 0x808080, 0x123456] {
+            assert_eq!(from_hsl(to_hsl(c)), c, "{c:06x}");
+        }
+    }
+
+    #[test]
+    fn from_a_file() {
+        let t = read("# mine\naccent = #010203\n\ntext=ffffff\n").unwrap();
+        assert_eq!((t.accent, t.text, t.alert), (0x010203, 0xffffff, THEMES[0].1.alert));
+        for bad in ["accent", "accent = red", "pink = #ff00ff"] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        for bad in ["", "../config", ".hidden", "nobody has this one"] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
     }
 
     /// Nothing may end up as text nobody can read.

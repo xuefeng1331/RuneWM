@@ -32,7 +32,7 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::{render::Final, state::Rune};
+use crate::{config::Mouse, render::Final, state::Rune};
 
 pub enum Backend {
     /// taken out of the state while it draws
@@ -86,6 +86,12 @@ impl Backend {
     /// Whether the last frame got lost, so it has to be drawn again.
     pub fn take_failed(&mut self) -> bool {
         if let Self::Drm(b) = self { b.take_failed() } else { false }
+    }
+
+    pub fn set_mouse(&mut self, mouse: &Mouse) {
+        if let Self::Drm(b) = self {
+            b.set_mouse(mouse);
+        }
     }
 
     /// Turns the monitor off until `wake`.

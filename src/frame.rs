@@ -53,7 +53,7 @@ fn lift(look: &Look) -> i32 {
 
 impl Geo {
     pub fn of(look: &Look) -> Self {
-        if look.frame == Frame::Retro {
+        if look.frame.written() {
             return Self { side: CW, top: CH, bottom: CH };
         }
         let edge = look.gaps / 2 + width(look);
@@ -82,13 +82,36 @@ fn outline(look: &Look, w: i32, h: i32) -> Px {
     px(gap, top, w - 2 * gap, h - top - gap)
 }
 
+/// Minimize, maximize and close, where they are words.
+fn labels(look: &Look) -> Vec<&str> {
+    match look.buttons {
+        Buttons::Text => look.button_text.split_whitespace().collect(),
+        _ if look.frame.written() => vec!["[_]", "[+]", "[x]"],
+        _ => Vec::new(),
+    }
+}
+
+fn label_of(look: &Look, part: Part) -> &str {
+    labels(look)[match part { Part::Minimize => 0, Part::Maximize => 1, _ => 2 }]
+}
+
+/// The letters of a frame, from the top left corner around.
+fn letters(look: &Look, focused: bool) -> Vec<char> {
+    match (look.frame, focused) {
+        (Frame::Own, _) => look.frame_text.chars().collect(),
+        (_, true) => "╔═╗║╝═╚║".chars().collect(),
+        (_, false) => "┌─┐│┘─└│".chars().collect(),
+    }
+}
+
 /// The buttons from the edge inwards, inside an area this wide.
 fn buttons(look: &Look, w: i32) -> Vec<(Part, Px)> {
     if look.buttons == Buttons::Off {
         return Vec::new();
     }
-    let retro = look.frame == Frame::Retro;
-    let (from, wide, y) = if retro { (CW, 3 * CW, 0) } else { (look.gaps / 2 + INDENT, BUTTON, lift(look)) };
+    let texts = labels(look);
+    let cols = texts.iter().map(|t| text_cols(t)).max().unwrap_or(1);
+    let (from, wide, y) = if look.frame.written() { (CW, cols * CW, 0) } else { (look.gaps / 2 + INDENT, BUTTON.max(cols * CW + 8), lift(look)) };
     let order = match look.buttons_side {
         Side::Right => [Part::Close, Part::Maximize, Part::Minimize],
         Side::Left => [Part::Close, Part::Minimize, Part::Maximize],
@@ -138,11 +161,11 @@ pub struct Info<'a> {
 pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fonts) -> [(i32, i32); 4] {
     let (w, h) = info.size;
     let geo = Geo::of(look);
-    let retro = look.frame == Frame::Retro;
+    let written = look.frame.written();
     let line = outline(look, w, h);
     // a corner has to fit into one piece
-    let top = if retro { CH } else { geo.top.max(line.loc.y + radius(look) + 1) };
-    let bottom = if retro { CH } else { look.gaps / 2 + radius(look).max(width(look)) + 1 };
+    let top = if written { CH } else { geo.top.max(line.loc.y + radius(look) + 1) };
+    let bottom = if written { CH } else { look.gaps / 2 + radius(look).max(width(look)) + 1 };
     let tall = (h - top - bottom).max(1);
     let lit = (info.lit * 250.0) as u8;
     let all = (w, info.focused, lit, look.stamp);
@@ -150,23 +173,22 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
 
     pieces[0].show((&all, h, info.title, info.maximized, info.hot), || {
         let mut c = Canvas::new(w, top);
-        if retro { retro_top(&mut c, info, look, fonts) } else { chips(&mut c, info, look, line, &hue, fonts) }
+        if written { written_top(&mut c, info, look, &hue, fonts) } else { chips(&mut c, info, look, line, &hue, fonts) }
         c
     });
-    if retro {
-        let style = if info.focused { ('║', "╚═╝") } else { ('│', "└─┘") };
-        let c = if info.focused { look.theme.accent } else { look.theme.dim };
-        pieces[1].show(all, || {
+    if written {
+        let l = letters(look, info.focused);
+        pieces[1].show((all, h), || {
             let mut canvas = Canvas::new(w, bottom);
-            row(&mut canvas, fonts, style.1, c, look.theme.background);
+            row(&mut canvas, fonts, [l[6], l[5], l[4]], &|x, y| ink_of(look, info.focused, &hue, x, h - bottom + y), look.theme.background);
             canvas
         });
-        for piece in &mut pieces[2..] {
-            piece.show((&all, tall), || {
+        for (piece, (letter, x)) in pieces[2..].iter_mut().zip([(l[7], 0), (l[3], w - CW)]) {
+            piece.show((&all, tall, h, x), || {
                 let mut canvas = Canvas::new(CW, tall);
                 canvas.rect(px(0, 0, CW, tall), look.theme.background);
                 for y in (0..tall).step_by(CH as usize) {
-                    canvas.text(fonts, 0, y, &style.0.to_string(), c, false);
+                    canvas.text(fonts, 0, y, &letter.to_string(), ink_of(look, info.focused, &hue, x, top + y), false);
                 }
                 canvas
             });
@@ -184,8 +206,17 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
             });
         }
     }
-    let (left, right) = if retro { (0, w - CW) } else { (line.loc.x, line.loc.x + line.size.w - width(look)) };
+    let (left, right) = if written { (0, w - CW) } else { (line.loc.x, line.loc.x + line.size.w - width(look)) };
     [(0, 0), (0, h - bottom), (left, top), (right, top)]
+}
+
+/// The colour of a letter of a frame. The user's own ones get the light that runs around, too.
+fn ink_of(look: &Look, focused: bool, hue: &dyn Fn(i32, i32) -> Rgb, x: i32, y: i32) -> Rgb {
+    match look.frame {
+        Frame::Own => hue(x + CW / 2, y + CH / 2),
+        _ if focused => look.theme.accent,
+        _ => look.theme.dim,
+    }
 }
 
 fn rings(c: &mut Canvas, look: &Look, line: Px, hue: &dyn Fn(i32, i32) -> Rgb) {
@@ -263,6 +294,11 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, hue: &dyn Fn(i32, i
             c.round(r, 6, back);
             c_mark = ink(back);
         }
+        if look.buttons == Buttons::Text {
+            let text = label_of(look, part);
+            c.text(fonts, cx - text_cols(text) * CW / 2, r.loc.y, text, c_mark, hot);
+            continue;
+        }
         let small = if look.buttons == Buttons::Dots { 2.5 } else { 4.0 };
         let (x, y) = (cx as f32, cy as f32);
         match part {
@@ -301,36 +337,38 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, hue: &dyn Fn(i32, i
 }
 
 /// `╔═╗` pulled out as wide as the canvas. The last one stands at the very end, wherever that is.
-fn row(c: &mut Canvas, fonts: &mut Fonts, ends: &str, front: Rgb, back: Rgb) {
-    let [first, middle, last] = ends.chars().collect::<Vec<_>>()[..] else { return };
+fn row(c: &mut Canvas, fonts: &mut Fonts, [first, middle, last]: [char; 3], front: &dyn Fn(i32, i32) -> Rgb, back: Rgb) {
     let w = c.w;
     c.rect(px(0, 0, w, CH), back);
-    let line: String = std::iter::once(first).chain(std::iter::repeat_n(middle, (w / CW) as usize)).collect();
-    c.text(fonts, 0, 0, &line, front, false);
+    for x in (0..w).step_by(CW as usize) {
+        c.text(fonts, x, 0, &(if x == 0 { first } else { middle }).to_string(), front(x, 0), false);
+    }
     c.rect(px(w - CW, 0, CW, CH), back);
-    c.text(fonts, w - CW, 0, &last.to_string(), front, false);
+    c.text(fonts, w - CW, 0, &last.to_string(), front(w - CW, 0), false);
 }
 
-fn retro_top(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
+fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) -> Rgb, fonts: &mut Fonts) {
     let t = &look.theme;
     let w = c.w;
     let line = if info.focused { t.accent } else { t.dim };
-    row(c, fonts, if info.focused { "╔═╗" } else { "┌─┐" }, line, t.background);
+    let l = letters(look, info.focused);
+    row(c, fonts, [l[0], l[1], l[2]], &|x, y| ink_of(look, info.focused, hue, x, y), t.background);
     let mut word = |c: &mut Canvas, x: i32, text: &str, front: Rgb, back: Rgb, bold: bool| {
         c.rect(px(x, 0, text_cols(text) * CW, CH), back);
         c.text(fonts, x, 0, text, front, bold)
     };
     let all = buttons(look, w);
     for (part, r) in &all {
-        let text = match part { Part::Minimize => "[_]", Part::Maximize => "[+]", _ => "[x]" };
         let (front, back) = match info.hot == Some(*part) {
             true if *part == Part::Close => (t.background, t.alert),
             true => (t.background, t.accent),
             false => (line, t.background),
         };
-        word(c, r.loc.x, text, front, back, false);
+        let text = label_of(look, *part);
+        c.rect(px(r.loc.x, 0, r.size.w, CH), back);
+        word(c, r.loc.x + (r.size.w - text_cols(text) * CW) / CW / 2 * CW, text, front, back, false);
     }
-    let taken = all.len() as i32 * 3;
+    let taken = all.iter().map(|(_, r)| r.size.w / CW).sum::<i32>();
     let (mut x, room) = (2 * CW + if look.buttons_side == Side::Left { taken * CW } else { 0 }, w / CW - 7 - taken);
     if look.title == Title::Off || room <= 2 {
         return;
@@ -386,19 +424,23 @@ mod tests {
             assert_eq!(at(x, 10), Some(part), "{x}");
         }
         assert_eq!((at(299, 10), at(395, 10), at(10, 20)), (Some(Part::Title), Some(Part::Title), None));
+        // words of your own are as wide as the widest one
+        let l = look(|l| (l.frame, l.buttons, l.button_text) = (Frame::Own, Buttons::Text, "ᛚ ᛟᛟ x".into()));
+        let at = |x| part_at(&l, (400, 200), (x, 10));
+        assert_eq!((at(330), at(350), at(389), at(329)), (Some(Part::Minimize), Some(Part::Maximize), Some(Part::Close), Some(Part::Title)));
     }
 
     /// Any mix of settings and sizes has to give a frame that leaves room for the app.
     #[test]
     fn every_look_can_be_drawn() {
         let mut fonts = Fonts::load("").unwrap();
-        for i in 0..4 * 3 * 3 * 2 * 3 {
+        for i in 0..5 * 3 * 4 * 2 * 3 {
             let l = look(|l| {
-                l.frame = [Frame::Round, Frame::Square, Frame::Double, Frame::Retro][i % 4];
-                l.title = [Title::Left, Title::Center, Title::Off][i / 4 % 3];
-                l.buttons = [Buttons::Icons, Buttons::Dots, Buttons::Off][i / 12 % 3];
-                l.buttons_side = [Side::Right, Side::Left][i / 36 % 2];
-                (l.gaps, l.border) = [(0, 1), (8, 2), (40, 4)][i / 72];
+                l.frame = [Frame::Round, Frame::Square, Frame::Double, Frame::Retro, Frame::Own][i % 5];
+                l.title = [Title::Left, Title::Center, Title::Off][i / 5 % 3];
+                l.buttons = [Buttons::Icons, Buttons::Dots, Buttons::Text, Buttons::Off][i / 15 % 4];
+                l.buttons_side = [Side::Right, Side::Left][i / 60 % 2];
+                (l.gaps, l.border) = [(0, 1), (8, 2), (40, 4)][i / 120];
             });
             for size in [(120, 80), (953, 517)] {
                 let mut pieces = Default::default();

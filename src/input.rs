@@ -36,6 +36,7 @@ use crate::{
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
+    panel::Panel,
     motion::Run,
     notes::NotePart,
     shell::{WORKSPACES, fixed_size},
@@ -43,10 +44,6 @@ use crate::{
     text::{CH, CW},
     ui::{BarPart, bar_strip, cell_at},
 };
-
-/// milliseconds, and times a second
-pub const REPEAT_DELAY: i32 = 250;
-pub const REPEAT_RATE: i32 = 40;
 
 const LEFT: u32 = 0x110;
 const RIGHT: u32 = 0x111;
@@ -103,6 +100,8 @@ pub enum Action {
     Windows,
     Power,
     Settings,
+    /// keep it over all others, or no longer
+    Top,
     /// a command of the user's own
     Run(String),
     /// a setting, and what becomes of it
@@ -129,6 +128,8 @@ pub enum Area {
 #[derive(Clone)]
 enum Held {
     Menu(Key),
+    /// keys for a new shortcut
+    Heard(ModifiersState, Keysym),
     Action(Action),
 }
 
@@ -193,6 +194,7 @@ impl Rune {
             }
             (Action::Maximize, Some(id)) => self.set_maximized(id, !self.wm.get(id).unwrap().maximized),
             (Action::Float, Some(id)) => self.toggle_float(id),
+            (Action::Top, Some(id)) => self.toggle_top(id),
             (Action::Centre, Some(id)) => self.centre(id),
             (Action::Snap(edge), Some(id)) => self.snap_to(id, edge),
             (Action::Minimize, Some(id)) => self.minimize(id),
@@ -246,19 +248,27 @@ impl Rune {
 
     // ---- menus
 
+    /// The screen without the bar.
+    pub fn menu_room(&self) -> crate::canvas::Px {
+        let size = self.output_size();
+        let bar = bar_strip(&self.config.look, (size.w, size.h));
+        px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, size.w, size.h - bar.size.h)
+    }
+
     /// Opens a menu; the same one again closes it.
     pub fn open_menu(&mut self, kind: Kind) {
         let open = self.ui.menu.as_ref().map(|m| m.kind);
         self.drop_menu();
         if open != Some(kind) && self.output.is_some() {
-            let (size, look) = (self.output_size(), &self.config.look);
-            let bar = bar_strip(look, (size.w, size.h));
-            let screen = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, size.w, size.h - bar.size.h);
+            let (screen, look) = (self.menu_room(), &self.config.look);
             let run = Run::new(self.time(), if kind == Kind::Windows { 120 } else { 260 }, look);
             let menu = match kind {
                 Kind::Apps => Menu::apps(installed(&self.config.terminal), screen, run),
                 Kind::Windows => Menu::windows(&self.wm, screen, run),
-                Kind::Settings => Menu::settings(&self.config, screen, run),
+                Kind::Settings => {
+                    let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
+                    Menu::settings(Panel::new(&self.config, self.modes(), app, screen), screen, run)
+                }
                 Kind::Power => Menu::power(screen, run),
                 Kind::Share => {
                     let (title, choices) = self.share_choices();
@@ -296,7 +306,9 @@ impl Rune {
     fn menu_key(&mut self, key: Key) {
         let Some(menu) = &mut self.ui.menu else { return };
         if key == Key::Close {
-            self.close_menu();
+            if !menu.panel.as_mut().is_some_and(|p| p.back()) {
+                self.close_menu();
+            }
         } else if let Some(choice) = menu.key(key) {
             self.choose(choice);
         } else if key == Key::Choose && menu.kind == Kind::Windows {
@@ -312,24 +324,36 @@ impl Rune {
         let saved = self.config.changed(key, value).and_then(|value| {
             Config::save(key, &value).map_err(|err| format!("{}: {err}", Config::path().display()))
         });
-        match saved {
-            Ok(()) => self.reload(),
-            Err(err) => self.say("The settings stay as they are", &err),
+        self.settle(saved);
+    }
+
+    /// Something in the file was changed, or couldn't be.
+    fn settle(&mut self, saved: Result<(), String>) {
+        match (saved, self.ui.menu.as_mut().and_then(|m| m.panel.as_mut())) {
+            (Ok(()), _) => self.reload(),
+            (Err(err), Some(panel)) => panel.wrong(err),
+            (Err(err), None) => self.say("The settings stay as they are", &err),
         }
+        self.queue_redraw();
     }
 
     fn choose(&mut self, choice: Choice) {
-        if let Choice::Set(key, value) = choice {
-            if RISKY.contains(&key) && self.config.value(key) != value {
-                self.try_out(key);
+        let place = |err| format!("{}: {err}", Config::path().display());
+        match &choice {
+            Choice::Set(key, value) => {
+                if RISKY.contains(key) && self.config.value(key) != *value {
+                    self.try_out(key);
+                }
+                return self.change(key, value);
             }
-            self.change(key, value);
-            return;
+            Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
+            Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
+            _ => {}
         }
         let ask = self.take_ask();
         self.close_menu();
         match choice {
-            Choice::Set(..) => {}
+            Choice::Set(..) | Choice::Lines(..) | Choice::SaveTheme(_) => {}
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
@@ -350,13 +374,14 @@ impl Rune {
 
     fn start_repeat(&mut self, code: Keycode, held: Held) {
         self.stop_repeat();
-        let timer = Timer::from_duration(Duration::from_millis(REPEAT_DELAY as u64));
+        let timer = Timer::from_duration(Duration::from_millis(self.config.repeat_delay as u64));
         let added = self.handle.insert_source(timer, move |_, _, state| {
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
+                Held::Heard(..) => {}
                 Held::Action(action) => state.run(action),
             }
-            TimeoutAction::ToDuration(Duration::from_millis(1000 / REPEAT_RATE as u64))
+            TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
         });
         self.repeat = added.ok().map(|timer| (code, timer));
     }
@@ -371,7 +396,7 @@ impl Rune {
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let at = event.position_transformed(self.output_size());
-                self.touched();
+                self.moved();
                 self.on_motion_to(at, event.time_msec())
             }
             InputEvent::PointerButton { event } => self.on_button(event.button_code(), event.state(), event.time_msec()),
@@ -381,6 +406,8 @@ impl Rune {
                 for axis in [Axis::Horizontal, Axis::Vertical] {
                     let steps = event.amount_v120(axis);
                     let amount = event.amount(axis).unwrap_or_else(|| steps.unwrap_or(0.0) * 15.0 / 120.0);
+                    let much = self.config.mouse.scroll as f64;
+                    let (amount, steps) = (amount * much, steps.map(|s| s * much));
                     if amount != 0.0 {
                         frame = frame.relative_direction(axis, event.relative_direction(axis)).value(axis, amount);
                         if let Some(steps) = steps {
@@ -470,12 +497,17 @@ impl Rune {
             }
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
             let vt = vt_key(key.modified_sym());
+            let away = vt.is_some();
             let action = vt.or_else(|| this.config.binds.find(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
             if this.lock.on && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
                 // the way out if the lock itself has died
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
                     return FilterResult::Forward;
                 }
+            }
+            if this.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.listening()) && !away && !this.lock.on {
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
             if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Settings | Action::Quit)) {
                 // everything typed is for the menu
@@ -496,6 +528,14 @@ impl Rune {
                     self.start_repeat(code, Held::Menu(key));
                 }
                 self.menu_key(key);
+            }
+            Some(Held::Heard(mods, sym)) => {
+                if let Some(keys) = crate::keys::pressed(mods, sym)
+                    && let Some(choice) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()).and_then(|p| p.heard(&keys))
+                {
+                    self.choose(choice);
+                }
+                self.queue_redraw();
             }
             Some(Held::Action(action)) => {
                 if matches!(action, Action::Volume(_)) {
@@ -522,6 +562,10 @@ impl Rune {
             });
             return under.map_or(Hit::Nothing, |(surface, origin)| Hit::App(surface, origin.to_f64()));
         }
+        // a note may be a warning, or ask about what was just set
+        if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
+            return hit;
+        }
         if let Some(menu) = &self.ui.menu {
             return Hit::Menu(menu.line_at(x, y));
         }
@@ -534,9 +578,6 @@ impl Rune {
             })
         };
         if let Some(hit) = on_layer(Layer::Overlay) {
-            return hit;
-        }
-        if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
             return hit;
         }
         let loose = |w: &smithay::xwayland::X11Surface| {
@@ -596,7 +637,7 @@ impl Rune {
     }
 
     pub fn on_motion(&mut self, delta: Point<f64, Logical>, delta_unaccel: Point<f64, Logical>, utime: u64) {
-        self.touched();
+        self.moved();
         let pointer = self.pointer.clone();
         let at = pointer.current_location();
         let under = if self.drag.is_some() { None } else { self.app_under(at) };
@@ -651,6 +692,7 @@ impl Rune {
         // the keyboard follows the mouse, but only when it crosses into another window
         let window = self.window_at(&hit);
         if let Some(id) = window
+            && self.config.follow_mouse
             && self.drag.is_none()
             && !pointer.is_grabbed()
             && window != self.window_at(&self.hover)
@@ -676,6 +718,11 @@ impl Rune {
                     constraint.activate();
                 }
             });
+        }
+        // last, because new settings look again at where the pointer is
+        let pulled = self.ui.menu.as_mut().and_then(|m| { let left = m.rect.loc.x; m.panel.as_mut()?.pull(at.x as i32 - left) });
+        if let Some(choice) = pulled {
+            self.choose(choice);
         }
         self.queue_redraw();
     }
@@ -709,12 +756,15 @@ impl Rune {
     }
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
-        self.touched();
+        self.moved();
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Released {
             if self.drag.is_some() && button != MIDDLE {
                 self.end_drag();
+            }
+            if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+                panel.release();
             }
             if self.held_buttons.remove(&button) {
                 return;
@@ -763,6 +813,7 @@ impl Rune {
                 BarPart::Settings => self.open_menu(Kind::Settings),
                 BarPart::Volume => self.run(Action::Mute),
                 BarPart::Sharing => self.stop_sharing(),
+                BarPart::Own(i) => if let Some(own) = self.config.look.own.get(*i) { self.spawn(&own.click) },
             },
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
@@ -809,7 +860,7 @@ impl Rune {
     }
 
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
-        self.touched();
+        self.moved();
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
         if let Some(menu) = &mut self.ui.menu {

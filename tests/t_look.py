@@ -5,7 +5,8 @@ import time
 
 from nest import LEFT
 
-NEW = "start =\n"
+# on a busy computer a key can stay down long enough to repeat
+NEW = "start =\nrepeat_delay = 2000\n"
 
 
 def by(wins):
@@ -93,21 +94,14 @@ def test_settings_menu(n):
     assert surface() != (0x13, 0x1a, 0x27) and "\ntheme = mocha\n" in config(n).read_text()
     n.keys("left"), n.keys("left")
     assert n.menu()[1][2] == "* Theme paper", n.menu()
-    # with the mouse: the right half of a value goes on, the left half goes back
-    x, y, text = next(m for m in n.menu() if "Gaps" in m[2])
-    left = x + 308 - 250
-    n.click(left + 240, y)
-    assert "Gaps 12" in str(n.menu()), n.menu()
-    n.click(left, y), n.click(left, y)
-    assert "Gaps 4" in str(n.menu()), n.menu()
     n.keys("esc")
     assert not n.menu()
     n.settle(), n.still()
     text = config(n).read_text()
-    assert text.count("gaps") == 1 and "gaps = 4\n" in text and text.startswith(NEW), text
+    assert text.count("theme") == 1 and "theme = paper\n" in text and text.startswith(NEW), text
     clicks_land(n, "a")
     # one that opens a file
-    n.keys("super", "comma"), n.keys("up"), n.keys("enter")
+    n.keys("super", "comma"), n.keys("shift", "tab"), n.keys("up"), n.keys("enter")
     n.until(lambda: (n.dir / "stubs").exists() and "xdg-open" in (n.dir / "stubs").read_text(), "the file to open")
     assert not n.menu()
 
@@ -121,7 +115,7 @@ def test_settings_file(n):
     n.settle()
     # one mistake is told, the rest counts
     config(n).write_text(NEW + "gaps = many\nbar = bottom\nbind = super+g = run echo g >> ran\nbind = super+q =\n")
-    n.until(lambda: said() and "line 2: gaps must be 0 to 40" in said()[0], "the mistake to be told")
+    n.until(lambda: said() and "line 3: gaps must be 0 to 40" in said()[0], "the mistake to be told")
     n.until(lambda: n.win("a").area[1] == 0, "the bar to go down")
     n.keys("super", "g")
     n.until(lambda: (n.dir / "home/ran").exists(), "my own shortcut")

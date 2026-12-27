@@ -193,7 +193,7 @@ impl Rune {
         let Some(win) = self.wm.get_mut(id) else { return };
         match landing {
             Landing::Tiles(tree, _) => {
-                win.floating = false;
+                (win.floating, win.top) = (false, false);
                 self.wm.trees[ws] = tree;
             }
             Landing::Maximize(_) => win.maximized = true,

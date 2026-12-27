@@ -27,7 +27,7 @@ use smithay::{
     reexports::{
         calloop::LoopHandle,
         drm::control::{Device as _, Mode as DrmMode, ModeFlags, ModeTypeFlags, connector, crtc},
-        input::{Device as InputDevice, DeviceCapability, Libinput},
+        input::{AccelProfile, Device as InputDevice, DeviceCapability, Libinput},
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     },
@@ -39,6 +39,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     backend::Backend,
+    config::Mouse,
     display::{Mode, Screen, choose, transform, turned},
     render::{BACKGROUND, Final},
     state::Rune,
@@ -62,6 +63,7 @@ pub struct Drm {
     pub fd: DrmDeviceFd,
     session: LibSeatSession,
     keyboards: Vec<InputDevice>,
+    mice: Vec<InputDevice>,
     /// The last frame didn't make it to the screen.
     failed: bool,
     /// so a problem that comes back every frame is logged once
@@ -166,11 +168,20 @@ impl Drm {
         handle.insert_source(LibinputInputBackend::new(libinput.clone()), |mut event, _, state| {
             if let Backend::Drm(drm) = &mut state.backend {
                 match &mut event {
-                    InputEvent::DeviceAdded { device } if device.has_capability(DeviceCapability::Keyboard) => {
-                        device.led_update(state.keyboard.led_state().into());
-                        drm.keyboards.push(device.clone());
+                    InputEvent::DeviceAdded { device } => {
+                        if device.has_capability(DeviceCapability::Keyboard) {
+                            device.led_update(state.keyboard.led_state().into());
+                            drm.keyboards.push(device.clone());
+                        }
+                        if device.has_capability(DeviceCapability::Pointer) {
+                            drm.mice.push(device.clone());
+                            drm.set_mouse(&state.config.mouse);
+                        }
                     }
-                    InputEvent::DeviceRemoved { device } => drm.keyboards.retain(|k| k != device),
+                    InputEvent::DeviceRemoved { device } => {
+                        drm.keyboards.retain(|k| k != device);
+                        drm.mice.retain(|m| m != device);
+                    }
                     _ => {}
                 }
             }
@@ -226,6 +237,7 @@ impl Drm {
             fd,
             session,
             keyboards: Vec::new(),
+            mice: Vec::new(),
             failed: false,
             last_error: String::new(),
         })
@@ -419,6 +431,17 @@ impl Drm {
     pub fn set_leds(&mut self, leds: LedState) {
         for keyboard in &mut self.keyboards {
             keyboard.led_update(leds.into());
+        }
+    }
+
+    pub fn set_mouse(&mut self, mouse: &Mouse) {
+        let profile = if mouse.accel { AccelProfile::Adaptive } else { AccelProfile::Flat };
+        for device in &mut self.mice {
+            // not every device can do all of it, and that's fine
+            let _ = device.config_accel_set_profile(profile);
+            let _ = device.config_accel_set_speed(mouse.speed as f64);
+            let _ = device.config_scroll_set_natural_scroll_enabled(mouse.natural);
+            let _ = device.config_left_handed_set(mouse.left_handed);
         }
     }
 

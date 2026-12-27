@@ -126,7 +126,7 @@ impl Rune {
                 self.on_key((number(0)? as u32 + 8).into(), state, time);
             }
             "motion" => {
-                self.touched();
+                self.moved();
                 self.on_motion_to((number(0)?, number(1)?).into(), time)
             }
             "move" => {
@@ -158,7 +158,7 @@ impl Rune {
         let _ = writeln!(out, "screen {} {}\nworkspace {}\nfocus {focus}", size.w, size.h, self.wm.ws + 1);
         let _ = writeln!(out, "pointer {:.1} {:.1}", at.x, at.y);
         let [r, g, b] = self.light();
-        let _ = writeln!(out, "light {r:.2} {g:.2} {b:.2}\ndark {}\nscale {}", self.dark, self.zoom());
+        let _ = writeln!(out, "light {r:.2} {g:.2} {b:.2}\ndark {}\nscale {}\ncursor {}", self.dark, self.zoom(), !self.cursor_away);
         let rect = |r: crate::canvas::Px| format!("{} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
         if let Some(r) = self.landing().map(|l| l.rect()) {
             let _ = writeln!(out, "landing {} {} {} {}", r.x, r.y, r.w, r.h);
@@ -171,6 +171,11 @@ impl Rune {
             let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));
             for (i, (x, y, text)) in menu.lines().into_iter().enumerate() {
                 let _ = writeln!(out, "menu-row{i} {x} {y} {text}");
+            }
+        }
+        if let Some((menu, panel)) = self.ui.menu.as_ref().and_then(|m| Some((m, m.panel.as_ref()?))) {
+            for (i, (x, y, name)) in panel.buttons().into_iter().enumerate() {
+                let _ = writeln!(out, "button{i} {} {} {name}", menu.rect.loc.x + x, menu.rect.loc.y + y);
             }
         }
         for window in &self.x11.loose {
@@ -207,7 +212,7 @@ impl Rune {
             let title: String = w.title().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
             let flags: Vec<_> = [
                 (w.floating, "floating"), (w.maximized, "maximized"), (w.fullscreen, "fullscreen"),
-                (w.minimized, "minimized"), (seen.contains(&w.id), "visible"),
+                (w.minimized, "minimized"), (w.top, "top"), (seen.contains(&w.id), "visible"),
             ].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
             let _ = writeln!(
                 out, "window {} ws={} rect={},{},{},{} area={} content={} drawn={},{} flags={} title={title}",

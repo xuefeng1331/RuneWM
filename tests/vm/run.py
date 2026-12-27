@@ -180,6 +180,37 @@ def test_screen_settings(v):
     until("the desktop again", lambda: dot(640, 700) == (0xc0,) * 3, 2)
 
 
+def test_mouse_settings(v):
+    """what libinput does with them can only be seen with a real mouse"""
+    up(v)
+    until("a picture", lambda: ours(v))
+    at = lambda: float(pointer(v).split()[0])
+
+    def way(text, far=300):
+        """how far the pointer goes for the same way on the table"""
+        v.run(f"printf 'start =\\n{text}' > /run/config/runewm/config")
+        time.sleep(.4)
+        v.move(-3000, 0)
+        until("the edge", lambda: at() == 0)
+        v.move(far, 0)
+        return until("the mouse", at)
+
+    flat = way("mouse_accel = off\\n")
+    assert abs(flat - 300) < 5, flat
+    fast, slow = way("mouse_accel = off\\nmouse_speed = 1\\n"), way("mouse_accel = off\\nmouse_speed = -0.5\\n")
+    assert abs(fast - 2 * flat) < 10 and abs(slow - flat / 2) < 5, (flat, fast, slow)
+    menu = lambda: "menu Apps" in v.msg("state")
+    # the first part of the bar opens the apps, with the button that counts as the left one
+    for text, button in [("", "left"), ("left_handed = on\\n", "right")]:
+        way("mouse_accel = off\\n" + text, 24)
+        v.run("true")
+        v.move(0, -3000), v.move(0, 18)
+        v.button(True, button), v.button(False, button)
+        until(f"the {button} button", menu)
+        v.key("esc")
+        until("the menu to close", lambda: not menu())
+
+
 def one(test):
     t, text = time.time(), ""
     with VM() as v:
