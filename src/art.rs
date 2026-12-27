@@ -28,7 +28,9 @@ pub fn paper(look: &Look, cols: i32, rows: i32, tick: u64) -> Grid {
 
 fn sign(g: &mut Grid, look: &Look) {
     let (name, t) = (&look.signature, &look.theme);
-    g.text(g.w - text_cols(name) - 3, g.h - 2, name, Style::new(t.accent, t.background).bold());
+    // above the bar, if that is down there
+    let up = if look.bar == crate::config::Bar::Bottom { 4 } else { 2 };
+    g.text(g.w - text_cols(name) - 3, g.h - up, name, Style::new(t.accent, t.background).bold());
 }
 
 /// A picture file in letters: light places get dense ones, each in the colour of its place.
