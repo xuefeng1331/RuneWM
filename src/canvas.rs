@@ -21,6 +21,10 @@ thread_local! {
     static ZOOM: Cell<f32> = const { Cell::new(1.0) };
 }
 
+pub fn zoom() -> f32 {
+    ZOOM.get()
+}
+
 pub fn set_zoom(zoom: f32) {
     ZOOM.set(zoom);
 }
@@ -75,15 +79,6 @@ impl Canvas {
     fn real_rect(&self, r: Px) -> Px {
         let (x, y) = (self.real(r.loc.x), self.real(r.loc.y));
         px(x, y, self.real(r.loc.x + r.size.w) - x, self.real(r.loc.y + r.size.h) - y)
-    }
-
-    /// The same with more, empty, rows below.
-    pub fn grown(mut self, h: i32) -> Self {
-        if h > self.h {
-            (self.h, self.high) = (h, (h as f32 * self.zoom).ceil() as i32);
-            self.data.resize((self.wide * self.high * 4) as usize, 0);
-        }
-        self
     }
 
     fn dot(&mut self, x: i32, y: i32, c: Rgb, a: f32) {

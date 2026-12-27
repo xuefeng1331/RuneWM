@@ -11,15 +11,37 @@ use smithay::reexports::calloop::{LoopHandle, channel};
 
 use crate::state::Rune;
 
-const HISTORY: usize = 8;
+/// how many measurements the bar shows
+const HISTORY: usize = 10;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
-    /// percent, newest last
+    /// percent, newest last; always as many, so the bar never has to make room
     pub cpu: VecDeque<u8>,
     pub ram_gib: f32,
+    /// all there is
+    pub ram_total: f32,
     /// percent, and whether it is muted
     pub volume: Option<(u32, bool)>,
+}
+
+impl Default for Stats {
+    fn default() -> Self {
+        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, volume: None }
+    }
+}
+
+impl Stats {
+    fn add_cpu(&mut self, percent: u8) {
+        self.cpu.pop_front();
+        self.cpu.push_back(percent);
+    }
+
+    /// Memory in use, as wide as all of it would be.
+    pub fn ram_text(&self) -> String {
+        let wide = format!("{:.1}", self.ram_total).len();
+        format!("{:>wide$.1}G", self.ram_gib)
+    }
 }
 
 /// Asks for fresh numbers now instead of at the next tick.
@@ -47,14 +69,11 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
             let tick = matches!(poked.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Timeout));
             if tick {
                 let now = cpu_times();
-                stats.cpu.push_back(busy(before, now));
+                stats.add_cpu(busy(before, now));
                 before = now;
-                while stats.cpu.len() > HISTORY {
-                    stats.cpu.pop_front();
-                }
             }
             if tick || stats.ram_gib == 0.0 {
-                stats.ram_gib = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or(0.0);
+                (stats.ram_gib, stats.ram_total) = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or_default();
             }
             stats.volume = volume();
             if out.send(stats.clone()).is_err() {
@@ -80,12 +99,14 @@ fn busy(before: (u64, u64), now: (u64, u64)) -> u8 {
     (100 * all.saturating_sub(idle)).checked_div(all).unwrap_or(0).min(100) as u8
 }
 
-fn ram(meminfo: &str) -> f32 {
+/// In use, and all of it.
+fn ram(meminfo: &str) -> (f32, f32) {
     let kib = |key: &str| {
         let line = meminfo.lines().find_map(|l| l.strip_prefix(key));
         line.and_then(|l| l.split_whitespace().next()?.parse::<f32>().ok()).unwrap_or(0.0)
     };
-    (kib("MemTotal:") - kib("MemAvailable:")).max(0.0) / 1048576.0
+    let all = kib("MemTotal:");
+    ((all - kib("MemAvailable:")).max(0.0) / 1048576.0, all / 1048576.0)
 }
 
 fn volume() -> Option<(u32, bool)> {
@@ -122,12 +143,24 @@ pub fn minute_of_day() -> i32 {
 mod tests {
     use super::*;
 
+    /// Whatever is measured, the bar stays as wide as it is.
+    #[test]
+    fn always_as_wide() {
+        let mut s = Stats { ram_total: 15.6, ..Stats::default() };
+        for i in 0..30 {
+            s.add_cpu(i);
+            s.ram_gib = i as f32 / 2.0;
+            assert_eq!((s.cpu.len(), s.ram_text().len()), (HISTORY, 5));
+        }
+        assert_eq!((s.cpu[0], s.cpu[HISTORY - 1]), (20, 29), "the newest is on the right");
+    }
+
     #[test]
     fn numbers() {
         assert_eq!(busy((100, 50), (200, 125)), 25);
         assert_eq!(busy((100, 50), (100, 50)), 0);
         assert_eq!(busy((200, 50), (100, 90)), 0);
-        assert_eq!(ram("MemTotal: 16777216 kB\nMemFree: 1 kB\nMemAvailable:    8388608 kB\n"), 8.0);
+        assert_eq!(ram("MemTotal: 16777216 kB\nMemFree: 1 kB\nMemAvailable:    8388608 kB\n"), (8.0, 16.0));
         assert_eq!(parse_volume("Volume: 0.45\n"), Some((45, false)));
         assert_eq!(parse_volume("Volume: 1.00 [MUTED]\n"), Some((100, true)));
         assert_eq!(parse_volume("oops"), None);

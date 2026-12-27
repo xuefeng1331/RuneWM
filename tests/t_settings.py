@@ -36,8 +36,16 @@ def press(n, name):
 
 
 def mark(n, text):
-    """a click on the name of a setting"""
-    x, y, _ = next(r for r in n.menu() if r[2][2:].startswith(text))
+    """a click on the name of a setting, which may be further down"""
+    def look():
+        return next((r for r in n.menu() if r[2][2:].startswith(text)), None)
+    row = look()
+    while not row:
+        before = rows(n)
+        n.msg("axis", 1)
+        assert rows(n) != before, f"no {text} in {before}"
+        row = look()
+    x, y, _ = row
     n.click(x - 100, y)
     assert any(r.startswith(f"* {text}") for r in rows(n)), rows(n)
 
@@ -147,7 +155,7 @@ def test_own_colours_become_a_theme(n):
     assert "accent = #ff0000" in saved(n)
     n.keys("esc"), n.keys("esc"), n.keys("home"), n.keys("up")
     write_name = lambda name: (n.keys("enter"), write(n, name), n.keys("enter"))
-    assert "* Save the colours" in str(rows(n)), rows(n)
+    assert "* Save the colors" in str(rows(n)), rows(n)
     write_name("berry")
     assert "theme = berry" in saved(n) and not any(l.startswith("accent") for l in saved(n)), saved(n)
     assert value(n, "Theme") == "berry" and value(n, "Accent") == "#ff0000", rows(n)

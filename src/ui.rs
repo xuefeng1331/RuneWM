@@ -7,7 +7,7 @@ use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 use crate::{
     snap::Preview,
     canvas::{Canvas, Picture, Px, px},
-    config::{Bar, BarStyle, Look, Module},
+    config::{Bar, BarStyle, Behind, Look, Module},
     menu::Menu,
     motion::{Run, Shot, lerp},
     notes::{Note, Leaving},
@@ -27,6 +27,8 @@ pub enum BarPart {
     Settings,
     Power,
     Sharing,
+    /// leaves the key mode
+    Mode,
     /// one of the user's own
     Own(usize),
 }
@@ -47,6 +49,9 @@ pub struct Ui {
     pub bar: Picture,
     /// where on screen each part of the bar was drawn
     pub parts: Vec<(Px, BarPart)>,
+    /// where the bar is made of glass, and how round
+    pub panes: Vec<(Px, i32)>,
+    pub pane_ids: Vec<Id>,
     /// the chip on the current workspace: where it came from, where it goes
     chip: (f32, usize, Option<Run>),
     pub wallpaper: Panel,
@@ -71,17 +76,22 @@ pub struct Ui {
     pub notes_gone: Vec<Leaving>,
     pub stats: Stats,
     /// what the user's own parts of the bar say
-    pub says: Vec<String>,
+    says: Vec<String>,
     /// somebody sees the screen, or a part of it
+    /// where each part of the bar is
+    pub spots: Vec<(Px, Module)>,
+    /// the widest each of them has been
+    wide: Vec<i32>,
     pub sharing: bool,
+    pub mode: String,
 }
 
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
+            bar: Picture::default(), parts: Vec::new(), panes: Vec::new(), pane_ids: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), sharing: false,
+            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, mode: String::new(),
         }
     }
 }
@@ -95,9 +105,16 @@ pub fn bar_strip(look: &Look, screen: (i32, i32)) -> Px {
     let h = match (look.bar, look.bar_style) {
         (Bar::Off, _) => 0,
         (_, BarStyle::Slim) => CH,
-        _ => 2 * CH,
+        _ => look.bar_height,
     };
-    px(0, if look.bar == Bar::Bottom { screen.1 - h } else { 0 }, screen.0, h)
+    let out = look.bar_margin;
+    px(out, if look.bar == Bar::Bottom { screen.1 - h - out } else { out }, screen.0 - 2 * out, h)
+}
+
+/// The rest of the screen.
+pub fn beside_bar(look: &Look, screen: (i32, i32)) -> Px {
+    let taken = match look.bar { Bar::Off => 0, _ => bar_strip(look, screen).size.h + look.bar_margin };
+    px(0, if look.bar == Bar::Top { taken } else { 0 }, screen.0, screen.1 - taken)
 }
 
 enum Bit {
@@ -123,10 +140,23 @@ impl Ui {
         self.parts.iter().find(|(r, _)| r.contains(at)).map(|(_, part)| *part)
     }
 
+    /// What the user's own parts say now.
+    pub fn set_says(&mut self, says: Vec<String>) {
+        if says.len() != self.wide.len() {
+            self.wide = vec![0; says.len()];
+        }
+        for (wide, text) in self.wide.iter_mut().zip(&says) {
+            let now = text_cols(&fit(text, 40));
+            // something else altogether, not only a digit less
+            *wide = if now + 3 < *wide { now } else { now.max(*wide) };
+        }
+        self.says = says;
+    }
+
     /// How many workspaces the bar shows: the first few, and all up to the last one in use.
-    fn slots(wm: &Wm, all: bool) -> usize {
+    fn slots(wm: &Wm, few: usize, all: bool) -> usize {
         if all { return WORKSPACES }
-        (0..WORKSPACES).rev().find(|ws| *ws == wm.ws || wm.occupied(*ws)).map_or(5, |ws| (ws + 1).max(5))
+        (0..WORKSPACES).rev().find(|ws| *ws == wm.ws || wm.occupied(*ws)).map_or(few, |ws| (ws + 1).max(few))
     }
 
     fn bits(&self, module: Module, wm: &Wm, look: &Look, slots: usize) -> Option<(Vec<Bit>, Option<BarPart>)> {
@@ -143,23 +173,27 @@ impl Ui {
                 (vec![Text(clock(&format), t.text, true)], None)
             }
             Module::Cpu => {
-                let now = *self.stats.cpu.back()?;
-                (vec![Icon('\u{f0ee0}', t.accent), Space(8), Graph(self.stats.cpu.iter().copied().collect()), Space(8), Text(format!("{now:>2}%"), t.text, false)], None)
+                let now = self.stats.cpu.back().copied().unwrap_or(0);
+                (vec![Icon('\u{f0ee0}', t.accent), Space(8), Graph(self.stats.cpu.iter().copied().collect()), Space(8), Text(format!("{now:>3}%"), t.text, false)], None)
             }
-            Module::Ram => (vec![Icon('\u{efc5}', t.accent), Space(8), Text(format!("{:.1}G", self.stats.ram_gib), t.text, false)], None),
+            Module::Ram => (vec![Icon('\u{efc5}', t.accent), Space(8), Text(self.stats.ram_text(), t.text, false)], None),
             Module::Volume => {
                 let (level, muted) = self.stats.volume?;
                 let icon = match level { _ if muted => '\u{f075f}', 0..34 => '\u{f057f}', 34..67 => '\u{f0580}', _ => '\u{f057e}' };
-                let text = if muted { "mute".into() } else { format!("{level:>2}%") };
+                let text = if muted { "mute".into() } else { format!("{level:>3}%") };
                 (vec![Icon(icon, if muted { t.dim } else { t.accent }), Space(8), Text(text, if muted { t.dim } else { t.text }, false)], Some(BarPart::Volume))
             }
             Module::Settings => (vec![Icon('\u{f0493}', t.text)], Some(BarPart::Settings)),
             Module::Power => (vec![Icon('\u{f0425}', t.text)], Some(BarPart::Power)),
             Module::Sharing if self.sharing => (vec![Icon('\u{f0118}', t.alert), Space(8), Text("sharing".into(), t.alert, true)], Some(BarPart::Sharing)),
-            Module::Sharing => return None,
+            Module::Mode if !self.mode.is_empty() => (vec![Icon('\u{f030c}', t.accent), Space(8), Text(fit(&self.mode, 20), t.accent, true)], Some(BarPart::Mode)),
+            Module::Sharing | Module::Mode => return None,
             Module::Own(i) => {
                 let says = &self.says.get(i).filter(|s| !s.is_empty())?;
-                (vec![Text(fit(says, 40), t.text, false)], (!look.own[i].click.is_empty()).then_some(BarPart::Own(i)))
+                // numbers that get shorter leave a gap instead of moving everything beside them
+                let (says, wide) = (fit(says, 40), self.wide.get(i).copied().unwrap_or(0) as usize);
+                let gap = wide.saturating_sub(text_cols(&says) as usize);
+                (vec![Text(" ".repeat(if gap <= 3 { gap } else { 0 }) + &says, t.text, false)], (!look.own[i].click.is_empty()).then_some(BarPart::Own(i)))
             }
         })
     }
@@ -179,9 +213,10 @@ impl Ui {
         let moving = self.chip.2.is_some_and(|run| !run.over(now));
 
         let slim = look.bar_style == BarStyle::Slim;
-        let (pad, apart, high) = if slim { (8, 0, CH) } else { (11, 6, 28) };
+        let (pad, apart, high) = if slim { (8, 0, CH) } else { (11, 6, (strip.size.h - 12).max(CH)) };
+        let wide = strip.size.w;
         let margin = if look.bar_style == BarStyle::Pills { (look.gaps / 2).max(4) } else { 4 };
-        let slots = Self::slots(wm, dragging);
+        let slots = Self::slots(wm, look.bar_workspaces as usize, dragging);
         let width = |bit: &Bit| match bit {
             Bit::Text(s, ..) => text_cols(s) * CW,
             Bit::Icon(..) => ICON,
@@ -194,8 +229,10 @@ impl Ui {
             .map(|group| group.iter().filter_map(|m| Some((*m, self.bits(*m, wm, look, slots)?))).collect())
             .collect();
         // nobody should miss it because their bar is an older one
-        if !look.modules.iter().flatten().any(|m| *m == Module::Sharing) && let Some(bits) = self.bits(Module::Sharing, wm, look, slots) {
-            groups[2].insert(0, (Module::Sharing, bits));
+        for sign in [Module::Mode, Module::Sharing] {
+            if !look.modules.iter().flatten().any(|m| *m == sign) && let Some(bits) = self.bits(sign, wm, look, slots) {
+                groups[2].insert(0, (sign, bits));
+            }
         }
         let whole = |group: &Group| -> i32 {
             group.iter().map(|(m, (bits, _))| bits.iter().map(width).sum::<i32>() + 2 * inside(m) + apart).sum::<i32>() - apart
@@ -206,17 +243,17 @@ impl Ui {
             let title = groups[i].remove(at);
             let own = whole(&groups[i]).max(0);
             let room = match i {
-                0 if groups[1].is_empty() => screen.0 - whole(&groups[2]).max(0) - own,
-                0 => (screen.0 - whole(&groups[1])) / 2 - own,
-                1 => screen.0 / 3 - own,
-                _ => screen.0 / 4 - own,
+                0 if groups[1].is_empty() => wide - whole(&groups[2]).max(0) - own,
+                0 => (wide - whole(&groups[1])) / 2 - own,
+                1 => wide / 3 - own,
+                _ => wide / 4 - own,
             } - 2 * pad - 3 * apart - margin;
             if let (_, (mut bits, part)) = title && room >= 4 * CW && let Bit::Text(text, ..) = &mut bits[0] {
                 *text = fit(text, (room / CW).min(60));
                 groups[i].insert(at, (Module::Title, (bits, part)));
             }
         }
-        let starts = [margin, (screen.0 - whole(&groups[1])) / 2, screen.0 - margin - whole(&groups[2])];
+        let starts = [margin, (wide - whole(&groups[1])) / 2, wide - margin - whole(&groups[2])];
         let top = (strip.size.h - high) / 2;
         let mut spots = Vec::new();
         for (group, start) in groups.iter().zip(starts) {
@@ -236,8 +273,18 @@ impl Ui {
             }
         }
         for (r, _) in &mut self.parts {
-            r.loc.y += strip.loc.y;
+            r.loc += strip.loc;
         }
+        let on_screen = |r: &Px| Px::new(r.loc + strip.loc, r.size);
+        self.spots = spots.iter().map(on_screen).zip(groups.iter().flatten().map(|(m, _)| *m)).collect();
+        // a bar away from the edges is a pill itself
+        let bend = if look.bar_margin > 0 && !slim { look.radius.min(strip.size.h / 2) } else { 0 };
+        let pills = look.bar_style == BarStyle::Pills;
+        self.panes = match look.bar_opacity < 100 && look.behind == Behind::Glass {
+            true if pills => spots.iter().map(|r| (on_screen(r), 8)).collect(),
+            true => vec![(strip, bend)],
+            false => Vec::new(),
+        };
 
         let t = look.theme;
         let used: Vec<bool> = (0..slots).map(|ws| wm.occupied(ws)).collect();
@@ -250,14 +297,18 @@ impl Ui {
         let what = (look.stamp, strip.size.w, &shown, wm.ws, (chip * SLOT as f32) as i32, used.as_slice(), hot);
         self.bar.show(what, || {
             let mut c = Canvas::new(strip.size.w, strip.size.h);
-            if look.bar_style != BarStyle::Pills {
-                c.rect(px(0, 0, strip.size.w, strip.size.h), t.surface);
+            c.strength = look.bar_opacity as f32 / 100.0;
+            if !pills {
+                c.round(px(0, 0, strip.size.w, strip.size.h), bend, t.surface);
+            } else {
+                spots.iter().for_each(|spot| c.round(*spot, 8, t.surface));
             }
+            c.strength = 1.0;
             let radius = if slim { 4 } else { 8 };
             for ((module, (bits, part)), spot) in groups.iter().flatten().zip(&spots) {
                 let lit = part.is_some() && *part == hot;
-                if lit || look.bar_style == BarStyle::Pills {
-                    c.round(*spot, radius, if lit { t.raised } else { t.surface });
+                if lit {
+                    c.round(*spot, radius, t.raised);
                 }
                 let (mut x, y) = (spot.loc.x + inside(module), strip.size.h / 2 - CH / 2);
                 for bit in bits {

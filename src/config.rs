@@ -2,9 +2,11 @@
 //! The file is read again whenever it changes.
 
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
     path::PathBuf,
+    rc::Rc,
     time::Duration,
 };
 
@@ -19,8 +21,10 @@ use crate::{
     display::{Night, Screen},
     keys::{Binds, DEFAULT_BINDS},
     motion::Curve,
+    news::EVENTS,
     rules::Rule,
     settings::{self, What},
+    shapes::Blend,
     snap::{Snap, Zone},
     source,
     state::Rune,
@@ -56,7 +60,9 @@ named!(Side { Right = "right", Left = "left" });
 named!(Bar { Top = "top", Bottom = "bottom", Off = "off" });
 named!(BarStyle { Pills = "pills", Solid = "solid", Slim = "slim" });
 named!(/// How windows come and go.
-    Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Off = "off" });
+    Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
+named!(/// What shows where a window can be seen through.
+    Behind { Glass = "glass", Clear = "clear", Colour = "color" });
 named!(/// How workspaces change.
     Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
 named!(/// What becomes of a window that has no wish of its own.
@@ -71,19 +77,28 @@ impl Frame {
     }
 }
 
+impl Effect {
+    /// Whether a shader does it, with a picture of the window.
+    pub fn magic(self) -> bool {
+        matches!(self, Self::Runes | Self::Own)
+    }
+}
+
 /// The parts the bar can show.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Module {
     Apps, Workspaces, Title, Clock, Cpu, Ram, Volume, Settings, Power,
     /// only there while something is shared
     Sharing,
+    /// the name of the key mode that is on
+    Mode,
     /// one of the user's, by its place in `own`
     Own(usize),
 }
 
-const MODULES: [(&str, Module); 10] = [
+const MODULES: [(&str, Module); 11] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
-    ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing),
+    ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
 ];
 
 /// A part of the bar that shows what a command prints.
@@ -110,7 +125,22 @@ pub struct Look {
     pub frame_text: String,
     /// pixels
     pub gaps: i32,
+    /// to the edge of the screen, on top of that
+    pub gaps_out: i32,
     pub border: i32,
+    pub radius: i32,
+    /// nothing is the theme's
+    pub frame_colors: Blend,
+    pub frame_colors_inactive: Blend,
+    /// seconds for one turn of the colours; 0 is still
+    pub frame_spin: f32,
+    pub shadow: i32,
+    /// percent
+    pub shadow_strength: i32,
+    pub shadow_color: Rgb,
+    pub behind: Behind,
+    pub glass_blur: i32,
+    pub glass_tint: i32,
     pub title: Title,
     pub title_text: String,
     pub buttons: Buttons,
@@ -122,6 +152,11 @@ pub struct Look {
     pub dim: i32,
     pub bar: Bar,
     pub bar_style: BarStyle,
+    pub bar_height: i32,
+    pub bar_margin: i32,
+    /// percent
+    pub bar_opacity: i32,
+    pub bar_workspaces: i32,
     /// left, centre, right
     pub modules: [Vec<Module>; 3],
     pub own: Vec<OwnPart>,
@@ -145,6 +180,15 @@ pub struct Look {
     pub move_time: i32,
     pub switch_time: i32,
     pub curve: Curve,
+    pub open_curve: Option<Curve>,
+    pub close_curve: Option<Curve>,
+    pub move_curve: Option<Curve>,
+    pub switch_curve: Option<Curve>,
+    /// files with shaders of the user's, and what is in them
+    pub effect_shader: String,
+    pub screen_shader: String,
+    pub effect_code: String,
+    pub screen_code: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -183,6 +227,8 @@ pub struct Config {
     pub env: Vec<(String, String)>,
     /// commands run once at login
     pub start: Vec<String>,
+    /// events and commands
+    pub on: Vec<(String, String)>,
     pub binds: Binds,
     pub screen: Screen,
     pub snap: Snap,
@@ -228,7 +274,18 @@ impl Default for Look {
             frame: Frame::Round,
             frame_text: "╔═╗║╝═╚║".into(),
             gaps: 8,
+            gaps_out: 0,
             border: 2,
+            radius: 10,
+            frame_colors: Blend::default(),
+            frame_colors_inactive: Blend::default(),
+            frame_spin: 0.0,
+            shadow: 20,
+            shadow_strength: 35,
+            shadow_color: 0,
+            behind: Behind::Glass,
+            glass_blur: 24,
+            glass_tint: 45,
             title: Title::Left,
             title_text: "{title}".into(),
             buttons: Buttons::Icons,
@@ -239,6 +296,10 @@ impl Default for Look {
             dim: 0,
             bar: Bar::Top,
             bar_style: BarStyle::Pills,
+            bar_height: 40,
+            bar_margin: 0,
+            bar_opacity: 100,
+            bar_workspaces: 5,
             modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![M::Cpu, M::Ram, M::Volume, M::Settings, M::Power]],
             own: Vec::new(),
             clock: "%a %d %b  %H:%M".into(),
@@ -259,6 +320,14 @@ impl Default for Look {
             move_time: 260,
             switch_time: 420,
             curve: Curve::default(),
+            open_curve: None,
+            close_curve: None,
+            move_curve: None,
+            switch_curve: None,
+            effect_shader: String::new(),
+            screen_shader: String::new(),
+            effect_code: String::new(),
+            screen_code: String::new(),
         }
     }
 }
@@ -317,6 +386,7 @@ impl Default for Config {
                 .into_iter().filter(|(program, ..)| installed(program)).map(|(_, k, v)| (k.into(), v.into())).collect(),
             start: installed("fcitx5").then(|| "fcitx5 -d".into()).into_iter()
                 .chain(AGENTS.iter().find(|a| installed(a)).map(|a| a.to_string())).collect(),
+            on: Vec::new(),
             binds: Binds::default(),
             screen: Screen::default(),
             snap: Snap::default(),
@@ -391,6 +461,17 @@ impl Field for Curve {
     fn text(&self) -> String { self.text() }
 }
 
+/// one that has a word of its own to say, or nothing
+impl Field for Option<Curve> {
+    fn read(text: &str) -> Option<Self> { if text.is_empty() { Some(None) } else { Curve::parse(text).map(Some) } }
+    fn text(&self) -> String { self.map_or(String::new(), |c| c.text()) }
+}
+
+impl Field for Blend {
+    fn read(text: &str) -> Option<Self> { Self::parse(text) }
+    fn text(&self) -> String { self.text().into() }
+}
+
 /// a resolution; nothing is the best one
 impl Field for Option<(i32, i32)> {
     fn read(text: &str) -> Option<Self> {
@@ -428,7 +509,10 @@ fields! {
     "font" => look.font, "letters" => look.letters,
     "wallpaper" => look.wallpaper, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
     "snow" => look.snow, "snow_letters" => look.snow_letters, "snow_amount" => look.snow_amount, "snow_speed" => look.snow_speed,
-    "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps,
+    "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "radius" => look.radius,
+    "frame_colors" => look.frame_colors, "frame_colors_inactive" => look.frame_colors_inactive, "frame_spin" => look.frame_spin,
+    "shadow" => look.shadow, "shadow_strength" => look.shadow_strength, "shadow_color" => look.shadow_color,
+    "behind" => look.behind, "glass_blur" => look.glass_blur, "glass_tint" => look.glass_tint,
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
@@ -436,8 +520,10 @@ fields! {
     "snap" => snap.on, "snap_distance" => snap.reach,
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
-    "curve" => look.curve,
-    "bar" => look.bar, "bar_style" => look.bar_style, "clock" => look.clock,
+    "curve" => look.curve, "open_curve" => look.open_curve, "close_curve" => look.close_curve, "move_curve" => look.move_curve, "switch_curve" => look.switch_curve,
+    "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
+    "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
+    "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
     "screen_off" => screen.screen_off, "lock_after" => screen.lock_after,
@@ -447,6 +533,14 @@ fields! {
     "keyboard" => keyboard, "keyboard_options" => keyboard_options, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
     "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
 }
+
+/// What a rule can change for some windows only.
+pub const FOR_WINDOWS: &[&str] = &[
+    "theme", "background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert",
+    "frame", "frame_text", "border", "radius", "gaps", "title", "title_text", "buttons", "button_text", "buttons_side", "darken",
+    "frame_colors", "frame_colors_inactive", "frame_spin", "shadow", "shadow_strength", "shadow_color", "behind",
+    "open", "close", "open_time", "close_time", "open_curve", "close_curve",
+];
 
 const COLOURS: [&str; 9] = ["background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert"];
 const SIDES: [&str; 3] = ["bar_left", "bar_center", "bar_right"];
@@ -620,11 +714,19 @@ impl Config {
             None => self.field_mut(key).ok_or(format!("unknown key {key:?}"))?,
         };
         if field.put(inner) {
+            if let "effect_shader" | "screen_shader" = key {
+                let path = (!inner.is_empty()).then(|| source::path(inner, &Self::dir()));
+                // it is watched even if it isn't there yet
+                self.included.extend(path.clone());
+                let code = path.map_or(Ok(String::new()), |p| source::load(&p).map_err(|err| format!("{}: {err}", p.display())));
+                let place = if key == "effect_shader" { &mut self.look.effect_code } else { &mut self.look.screen_code };
+                *place = code?;
+            }
             return Ok(());
         }
         Err(match setting.what {
             What::Switch => format!("{key} is on or off, not {value:?}"),
-            What::Colour => format!("{key} needs a colour such as #9fd8ff, got {value:?}"),
+            What::Colour => format!("{key} needs a color such as #9fd8ff, got {value:?}"),
             _ if zone_of(key).is_some() => format!("{key} is maximize, off, or left, top, width and height in percent such as 0 0 50 100, not {value:?}"),
             _ => format!("{key} is {}, not {value:?}", setting.note),
         })
@@ -636,9 +738,20 @@ impl Config {
         let value = value.trim();
         match key {
             "bind" => self.binds.add(value)?,
-            "rule" => self.rules.push(Rule::parse(value)?),
+            "rule" => {
+                let rule = Rule::parse(value)?;
+                self.look_with(&rule.look)?;
+                self.rules.push(rule);
+            }
             // an empty `start =` means nothing starts
             "start" => if !value.is_empty() { self.start.push(value.into()) },
+            "on" => {
+                let (event, command) = value.split_once(char::is_whitespace).map(|(e, c)| (e.to_lowercase(), c.trim())).unwrap_or_default();
+                if !EVENTS.contains(&event.as_str()) || command.is_empty() {
+                    return Err(format!("on needs one of {} and a command, got {value:?}", EVENTS.join(", ")));
+                }
+                self.on.push((event, command.into()));
+            }
             // on top of the usual ones
             "env" => {
                 let (name, to) = value.split_once('=').map(|(n, v)| (n.trim(), v.trim())).filter(|(n, _)| !n.is_empty())
@@ -673,6 +786,28 @@ impl Config {
         }
         self.lines.push((key, line.into(), own));
         Ok(())
+    }
+
+    /// The look with a few things changed, for the windows of a rule.
+    pub fn look_with(&self, changes: &[(String, String)]) -> Result<Look, String> {
+        let mut then = Self { look: self.look.clone(), ..Self::default() };
+        for (key, value) in changes {
+            if !FOR_WINDOWS.contains(&key.as_str()) {
+                return Err(format!("a rule can't change {key:?}, only {}", FOR_WINDOWS.join(", ")));
+            }
+            then.set(key, value, true)?;
+        }
+        let mut hasher = DefaultHasher::new();
+        (self.look.stamp, changes).hash(&mut hasher);
+        // it is counted with, so not too big
+        then.look.stamp = hasher.finish() >> 24;
+        Ok(then.look)
+    }
+
+    /// The same, or nothing if nothing is different.
+    pub fn window_look(&self, changes: &[(String, String)]) -> Option<Rc<Look>> {
+        // the settings have been through this already, so it works
+        (!changes.is_empty()).then(|| self.look_with(changes).ok().map(Rc::new)).flatten()
     }
 
     pub fn xkb(&self) -> XkbConfig<'_> {
@@ -749,6 +884,7 @@ impl Config {
             "bind" => then.binds = Binds::default(),
             "rule" => then.rules.clear(),
             "start" => then.start.clear(),
+            "on" => then.on.clear(),
             "module" => then.look.own.clear(),
             _ => {}
         }
@@ -882,7 +1018,7 @@ fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "rule" | "module" | "module_click" => Vec::new(),
+        "rule" | "module" | "module_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

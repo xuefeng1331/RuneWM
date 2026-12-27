@@ -270,6 +270,11 @@ impl Cast {
         self.shared.borrow().watched
     }
 
+    /// Sends a picture even if nothing changed.
+    pub fn again(&mut self) {
+        self.dirty = true;
+    }
+
     /// What is shared has another size now, so the other side has to agree again.
     pub fn resize(&mut self, size: Size<i32, Physical>) {
         let offers = {

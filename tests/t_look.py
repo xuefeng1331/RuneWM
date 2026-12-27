@@ -262,3 +262,33 @@ def test_wallpapers(n):
 
 
 test_wallpapers.nest = dict(config=NEW)
+
+
+def test_bar_stands_still(n):
+    """numbers come and go, but nothing in the bar changes its size or its place"""
+    (n.dir / "home/count").write_text("9")
+    config(n).write_text(NEW + "animations = off\nclock = %H:%M:%S\nbar_right = cpu ram own volume settings power\nmodule = own 1 cat ~/count\nsnow = off\n")
+    n.app("a")
+    spots = lambda: {k: v for k, v in n.raw.items() if k.startswith("module-") and "title" not in k}  # noqa: E731
+    n.until(lambda: n.state() and len(spots()) == 8, "all parts of the bar")
+    # two digits: the only time it gets wider
+    (n.dir / "home/count").write_text("10")
+    time.sleep(1.5), n.state()
+    before, looks, end = spots(), set(), time.time() + 5
+    i = 0
+    while time.time() < end:
+        (n.dir / "home/count").write_text(str([7, 42, 9][i % 3]))
+        n.state()
+        assert spots() == before, (before, spots())
+        n.msg("shown", n.dir / "shot.ppm")
+        # the middle of the bar, where the clock is
+        data = (n.dir / "shot.ppm").read_bytes()
+        looks.add(b"".join(data[-1920 * 1080 * 3:][(y * 1920 + 860) * 3:(y * 1920 + 1060) * 3] for y in range(8, 32)))
+        time.sleep(.1)
+        i += 1
+    assert 5 <= len(looks) <= 7, f"the clock shows seconds, but it changed {len(looks) - 1} times in 5 seconds"
+    # the graph is as wide as ever
+    assert int(before["module-cpu"][2]) == 22 + 18 + 8 + 50 + 8 + 40, before["module-cpu"]
+
+
+test_bar_stands_still.nest = dict(config=NEW)

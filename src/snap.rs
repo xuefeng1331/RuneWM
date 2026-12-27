@@ -126,11 +126,6 @@ fn edge(at: (i32, i32), room: Px) -> Option<usize> {
 }
 
 impl Rune {
-    fn room(&self) -> Px {
-        let area = self.usable();
-        px(area.x * CW, area.y * CH, area.w * CW, area.h * CH)
-    }
-
     /// The other workspace whose number the pointer is on.
     pub fn over_workspace(&self) -> Option<usize> {
         let at = self.pointer.current_location();

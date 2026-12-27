@@ -549,6 +549,7 @@ impl Panel {
                     "rule" if !self.app.is_empty() => format!("app:{} float", self.app.split_whitespace().next().unwrap_or("")),
                     "rule" => "app:mpv float".into(),
                     "module" => "disk 60 df -h --output=avail / | tail -1".into(),
+                    "on" => "open notify-send \"$RUNEWM_APP\"".into(),
                     "module_click" if !first.is_empty() => format!("{first} "),
                     "env" => "NAME=value".into(),
                     _ => String::new(),
@@ -863,7 +864,7 @@ impl Panel {
             Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File => {
                 let (sign, text) = match &self.rows[i] {
                     Row::AsTheme => ("↺", "As in the theme"),
-                    Row::SaveTheme => ("+", "Save the colours as a theme"),
+                    Row::SaveTheme => ("+", "Save the colors as a theme"),
                     Row::File => ("≡", "Open the file"),
                     _ => ("+", "Add"),
                 };
@@ -951,7 +952,7 @@ impl Panel {
                 Row::Bind(keys, what) => format!("{keys} = {what}"),
                 Row::Mix(part) => format!("{} {:.0}", MIXES[*part].0, self.mixing.as_ref().map_or(0.0, |(_, hsl)| hsl[*part])),
                 Row::AsTheme => "As in the theme".into(),
-                Row::SaveTheme => "Save the colours as a theme".into(),
+                Row::SaveTheme => "Save the colors as a theme".into(),
                 Row::File => "Open the file".into(),
             };
             let (x, y) = middle(self.line(place as f32));

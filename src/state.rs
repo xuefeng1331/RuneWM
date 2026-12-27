@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::HashSet, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
+use std::{collections::{HashMap, HashSet}, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -60,7 +60,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     xwayland::X11,
-    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Drag, Hit}, modules::Module, lock::Lock,
+    backend::Backend, config::Config, cursor::Cursor, display::Light, input::{Action, Drag, Hit}, modules::Module, news::News, lock::Lock,
     motion::{Fx, Ghost}, render::Redraw, screencopy, shell::Wm, stats::Poke, text::Fonts, ui::Ui,
     session::Session,
     share::Share,
@@ -144,11 +144,22 @@ pub struct Rune {
     /// Keys and buttons whose press the WM took, so their release is taken too.
     pub held_keys: HashSet<Keycode>,
     pub held_buttons: HashSet<u32>,
+    /// the button that has to be let go to end the drag
+    pub drag_button: u32,
+    /// what keys do when they are let go
+    pub on_release: HashMap<Keycode, Action>,
+    /// a key like Super that is down, and nothing else has been pressed since
+    pub tap: Option<Keycode>,
+    /// the shortcuts of this mode count, not the usual ones
+    pub mode: String,
+    /// a window for this pocket has been asked for: the program that should open it, and since when
+    pub pocket: Option<(String, i32, Duration)>,
+    pub news: News,
     pub drag: Option<Drag>,
     /// what the pointer was last seen on
     pub hover: Hit,
     /// the next picture of an animated cursor is on its way, or the next bit of snow
-    pub timers: [bool; 2],
+    pub timers: [bool; 4],
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
@@ -319,9 +330,15 @@ impl Rune {
             dnd_icon: None,
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
+            drag_button: 0,
+            on_release: HashMap::new(),
+            tap: None,
+            mode: String::new(),
+            pocket: None,
+            news: News::default(),
             drag: None,
             hover: Hit::Nothing,
-            timers: [false; 2],
+            timers: [false; 4],
             repeat: None,
             poke_stats: None,
             lock: Lock::default(),
@@ -364,6 +381,7 @@ impl Rune {
             return;
         }
         info!("new settings");
+        self.news.settings += 1;
         if let Some(Err(err)) = self.watch.as_ref().map(|watch| config.watch_files(watch)) {
             warn!("changes to some of the settings need a restart: {err}");
         }
@@ -380,7 +398,7 @@ impl Rune {
                 Err(err) => warn!("font: {err}"),
             }
         }
-        if new.look.letters != old.look.letters {
+        if (&new.look.letters, &new.look.effect_code, &new.look.screen_code) != (&old.look.letters, &old.look.effect_code, &old.look.screen_code) {
             self.fx = None;
         }
         if self.config.look.own != old.look.own {
@@ -388,6 +406,9 @@ impl Rune {
         }
         if self.config.mouse != old.mouse {
             self.backend.set_mouse(&self.config.mouse);
+        }
+        if !self.config.binds.has_mode(&self.mode) {
+            self.mode.clear();
         }
         let new = &self.config;
         if (&new.cursor, new.cursor_pixels()) != (&old.cursor, old.cursor_pixels()) {
@@ -461,11 +482,20 @@ impl Rune {
 
     /// Runs a shell command as a program of its own, not tied to the WM's life.
     pub fn spawn(&self, command: &str) {
+        self.start(command, &[]);
+    }
+
+    /// Starts a command with some variables of its own. Tells its number.
+    pub fn start(&self, command: &str, vars: &[(&str, String)]) -> Option<i32> {
         info!("starting {command:?}");
-        match self.command("sh").args(["-c", command]).spawn() {
-            // someone has to collect the exit status, or it stays around as a zombie
-            Ok(mut child) => { std::thread::spawn(move || child.wait()); }
-            Err(err) => error!("could not start {command:?}: {err}"),
+        match self.command("sh").args(["-c", command]).envs(vars.iter().map(|(k, v)| (k, v))).spawn() {
+            Ok(mut child) => {
+                let id = child.id() as i32;
+                // someone has to collect the exit status, or it stays around as a zombie
+                std::thread::spawn(move || child.wait());
+                Some(id)
+            }
+            Err(err) => { error!("could not start {command:?}: {err}"); None }
         }
     }
 }

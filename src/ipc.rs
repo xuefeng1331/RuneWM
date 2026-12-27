@@ -3,7 +3,7 @@
 use std::{
     error::Error,
     fmt::Write as _,
-    io::{ErrorKind, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     time::Duration,
@@ -18,7 +18,7 @@ use smithay::{
 };
 use tracing::warn;
 
-use crate::state::Rune;
+use crate::{backend::Backend, input::Action, state::Rune};
 
 fn path(display: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join(format!("runewm-{display}.sock")))
@@ -70,6 +70,13 @@ fn serve(handle: &LoopHandle<'static, Rune>, stream: UnixStream) -> Result<(), B
             }
             Err(_) => return Ok(PostAction::Remove),
         }
+        if line.trim_ascii() == b"events" {
+            let told = stream.try_clone().map_err(|err| err.to_string()).and_then(|copy| state.add_reader(copy));
+            if let Err(why) = told {
+                let _ = stream.write_all(format!("error: {why}\n").as_bytes());
+            }
+            return Ok(PostAction::Remove);
+        }
         let answer = match state.answer(String::from_utf8_lossy(&line).trim()) {
             Ok(text) => text,
             Err(text) => format!("error: {text}\n"),
@@ -89,6 +96,17 @@ pub fn send(words: &[String]) -> Result<(), Box<dyn Error>> {
     let path = path(&display).ok_or("XDG_RUNTIME_DIR is not set")?;
     let mut stream = UnixStream::connect(path).map_err(|_| format!("RuneWM is not running on {display}"))?;
     writeln!(stream, "{}", words.join(" "))?;
+    if words == ["events"] {
+        let mut lines = BufReader::new(stream).lines();
+        while let Some(line) = lines.next().transpose()? {
+            match line.strip_prefix("error: ") {
+                Some(err) => return Err(err.into()),
+                // nobody reads it any more
+                None => if writeln!(std::io::stdout(), "{line}").is_err() { return Ok(()) },
+            }
+        }
+        return Ok(());
+    }
     let mut answer = String::new();
     stream.read_to_string(&mut answer)?;
     match answer.strip_prefix("error: ") {
@@ -111,6 +129,7 @@ impl Rune {
         let time = self.time().as_millis() as u32;
         match command {
             "state" => return Ok(self.describe()),
+            "json" => return Ok(self.json()),
             "get" => {
                 let setting = crate::settings::find(rest).ok_or(format!("unknown key {rest:?}"))?;
                 let all = if setting.what == crate::settings::What::Lines { self.config.values(rest) } else { vec![self.config.value(rest)] };
@@ -118,9 +137,16 @@ impl Rune {
             }
             "exec" => self.spawn(rest),
             "quit" => self.running = false,
-            "do" => self.run(crate::keys::action(rest)?),
-            "screenshot" => {
-                let (size, pixels) = self.screenshot(true)?;
+            "do" => match crate::keys::action(rest)? {
+                Action::Show(id) if self.wm.get(id).is_none() => return Err(format!("there is no window {id}")),
+                Action::Mode(mode) if !mode.is_empty() && !self.config.binds.has_mode(&mode) => return Err(format!("there is no mode called {mode:?}")),
+                action => self.run(action),
+            },
+            "screenshot" | "shown" => {
+                let (size, pixels) = match (&mut self.backend, command) {
+                    (Backend::Headless(nowhere), "shown") => (self.output.as_ref().and_then(|o| o.current_mode()).ok_or("no screen")?.size, nowhere.shown().map_err(|err| err.to_string())?),
+                    _ => self.screenshot(true)?,
+                };
                 let mut out = format!("P6 {} {} 255\n", size.w, size.h).into_bytes();
                 out.extend(pixels.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0]]));
                 std::fs::write(rest, out).map_err(|err| format!("{rest}: {err}"))?;
@@ -165,12 +191,15 @@ impl Rune {
         let [r, g, b] = self.light();
         let _ = writeln!(out, "light {r:.2} {g:.2} {b:.2}\ndark {}\nscale {}\ncursor {}", self.dark, self.zoom(), !self.cursor_away);
         let rect = |r: crate::canvas::Px| format!("{} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
-        if let Some(r) = self.landing().map(|l| l.rect()) {
-            let _ = writeln!(out, "landing {} {} {} {}", r.x, r.y, r.w, r.h);
+        if let Some(r) = self.landing_place() {
+            let _ = writeln!(out, "landing {}", rect(r));
         }
         for (r, part) in &self.ui.parts {
             let name = format!("{part:?}").to_lowercase().replace(['(', ')'], "");
             let _ = writeln!(out, "bar-{name} {}", rect(*r));
+        }
+        for (r, module) in &self.ui.spots {
+            let _ = writeln!(out, "module-{} {}", format!("{module:?}").to_lowercase().replace(['(', ')'], ""), rect(*r));
         }
         if let Some(menu) = &self.ui.menu {
             let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));
@@ -200,6 +229,9 @@ impl Rune {
         // a frame still to come may be the first of an animation
         let more = matches!(self.redraw, crate::render::Redraw::Queued | crate::render::Redraw::Waiting { again: true });
         let _ = writeln!(out, "moving {}", self.moving || more);
+        if !self.mode.is_empty() {
+            let _ = writeln!(out, "mode {}", self.mode);
+        }
         if self.lock.on {
             let _ = writeln!(out, "locked {}", self.lock.surface.is_some());
         }

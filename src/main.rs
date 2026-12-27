@@ -16,6 +16,7 @@ mod lock;
 mod menu;
 mod modules;
 mod motion;
+mod news;
 mod notes;
 mod panel;
 mod render;
@@ -23,6 +24,7 @@ mod rules;
 mod screencopy;
 mod session;
 mod settings;
+mod shapes;
 mod share;
 mod shell;
 mod snap;
@@ -92,14 +94,17 @@ enum Place {
     Nowhere,
 }
 
+fn log_path() -> PathBuf {
+    std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
+    }).join("runewm/log")
+}
+
 /// On the real screen nobody can read what is printed, so it goes to a file. The one before is kept.
 fn log_file() -> Result<File, Box<dyn Error>> {
-    let dir = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-    }).join("runewm");
-    let log = dir.join("log");
-    std::fs::create_dir_all(&dir)?;
-    let _ = std::fs::rename(&log, dir.join("log.old"));
+    let log = log_path();
+    std::fs::create_dir_all(log.parent().unwrap())?;
+    let _ = std::fs::rename(&log, log.with_extension("old"));
     eprintln!("runewm: writing to {}", log.display());
     Ok(File::create(log)?)
 }
@@ -179,10 +184,18 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         notes::start(&handle, state.bus_address.clone());
         share::start(&handle, &mut state);
     }
-    // the clock turns over on the minute
-    let to_next = || Duration::from_secs(60 - SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60));
+    // once a second, on the second: looking costs nothing, and only what is new gets drawn
+    let since = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let to_next = move || Duration::from_secs(1) - Duration::from_nanos(since().subsec_nanos() as u64);
+    let mut shown = (0, String::new());
     handle.insert_source(Timer::from_duration(to_next()), move |_, _, state| {
-        state.queue_redraw();
+        // the minute is for the night light, which changes slowly
+        let format = std::ffi::CString::new(state.config.look.clock.as_str()).unwrap_or_default();
+        let now = (since().as_secs() / 60, stats::clock(&format));
+        if now != shown {
+            shown = now;
+            state.queue_redraw();
+        }
         TimeoutAction::ToDuration(to_next())
     }).map_err(|err| err.error)?;
     state.watch_idle();
@@ -191,10 +204,12 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
 
     while state.running {
         state.tidy();
+        state.tell_news();
         state.redraw_if_needed();
         state.dh.flush_clients()?;
         events.dispatch(None, &mut state)?;
     }
+    state.announce("quit", None);
     state.end_session(bus);
     Ok(())
 }

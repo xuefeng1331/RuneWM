@@ -35,6 +35,14 @@ pub fn read(text: &str, dir: &Path) -> Source {
     source
 }
 
+/// Where a file is that is named in the settings: beside them, unless it says where.
+pub fn path(name: &str, dir: &Path) -> PathBuf {
+    match name.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
+        None => dir.join(name),
+    }
+}
+
 impl Source {
     fn take(&mut self, text: &str, dir: &Path, inside: &[PathBuf]) {
         for (i, line) in text.lines().enumerate() {
@@ -70,11 +78,10 @@ impl Source {
 
     /// A file, or everything in a folder that ends in `.conf`, by name.
     fn include(&mut self, name: &str, dir: &Path, inside: &[PathBuf]) -> Result<(), String> {
-        let path = match name.strip_prefix("~/") {
-            Some(rest) => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(rest),
-            None if name.is_empty() => return Err("include needs the name of a file".into()),
-            None => dir.join(name),
-        };
+        if name.is_empty() {
+            return Err("include needs the name of a file".into());
+        }
+        let path = path(name, dir);
         let mut files = vec![path.clone()];
         if path.is_dir() {
             files = std::fs::read_dir(&path).map_err(|err| format!("{}: {err}", path.display()))?.flatten()
@@ -93,16 +100,21 @@ impl Source {
             if inside.len() >= DEEP {
                 return Err(format!("{}: more than {DEEP} files inside each other", file.display()));
             }
-            let text = match std::fs::metadata(&real) {
-                Ok(what) if !what.is_file() => Err("not a file".into()),
-                Ok(what) if what.len() > LONGEST => Err("too long for settings".into()),
-                Ok(_) => std::fs::read(&real).map_err(|err| err.to_string()),
-                Err(err) => Err(err.to_string()),
-            }.map_err(|why: String| format!("{}: {why}", file.display()))?;
+            let text = load(&real).map_err(|why| format!("{}: {why}", file.display()))?;
             let folder = file.parent().unwrap_or(dir).to_path_buf();
-            self.take(&String::from_utf8_lossy(&text), &folder, &[inside, &[real]].concat());
+            self.take(&text, &folder, &[inside, &[real]].concat());
         }
         Ok(())
+    }
+}
+
+/// What is in a file, if it is one, and not a huge one.
+pub fn load(file: &Path) -> Result<String, String> {
+    match std::fs::metadata(file) {
+        Ok(what) if !what.is_file() => Err("not a file".into()),
+        Ok(what) if what.len() > LONGEST => Err("too long for settings".into()),
+        Ok(_) => std::fs::read(file).map(|text| String::from_utf8_lossy(&text).into_owned()).map_err(|err| err.to_string()),
+        Err(err) => Err(err.to_string()),
     }
 }
 

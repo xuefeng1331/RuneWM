@@ -30,7 +30,6 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    canvas::px,
     config::Config,
     display::RISKY,
     frame::{Part, part_at},
@@ -42,11 +41,10 @@ use crate::{
     shell::{WORKSPACES, fixed_size},
     state::Rune,
     text::{CH, CW},
-    ui::{BarPart, bar_strip, cell_at},
+    ui::{BarPart, bar_strip, beside_bar, cell_at},
 };
 
 const LEFT: u32 = 0x110;
-const RIGHT: u32 = 0x111;
 const MIDDLE: u32 = 0x112;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -106,6 +104,21 @@ pub enum Action {
     Run(String),
     /// a setting, and what becomes of it
     Set(String, String),
+    /// one after the other
+    Many(Vec<Action>),
+    /// other shortcuts for a while; empty is the usual ones
+    Mode(String),
+    /// the window under the mouse goes along with it, or its nearest corner
+    Drag,
+    Stretch,
+    /// letters wider and taller
+    Grow(i32, i32),
+    /// the workspace beside this one
+    Beside(i32),
+    /// a window that comes when it is called, and the command that starts it
+    Pocket(String, String),
+    /// the window with this number, wherever it is
+    Show(u64),
     Lock,
     /// change by percent
     Volume(i32),
@@ -131,6 +144,8 @@ enum Held {
     /// keys for a new shortcut
     Heard(ModifiersState, Keysym),
     Action(Action),
+    Again(Action),
+    Release(Action),
 }
 
 fn vt_key(sym: Keysym) -> Option<Action> {
@@ -173,6 +188,13 @@ impl Rune {
             (Action::Settings, _) => self.open_menu(Kind::Settings),
             (Action::Run(command), _) => self.spawn(&command),
             (Action::Set(key, value), _) => self.change(&key, &value),
+            (Action::Many(all), _) => all.into_iter().for_each(|one| self.run(one)),
+            (Action::Mode(mode), _) => self.set_mode(mode),
+            (Action::Drag, _) => if let Some(id) = self.under_mouse() { self.start_move(id) },
+            (Action::Stretch, _) => if let Some(id) = self.under_mouse() { self.stretch(id) },
+            (Action::Beside(by), _) => self.go_to((self.wm.ws as i32 + by).clamp(0, WORKSPACES as i32 - 1) as usize),
+            (Action::Pocket(name, command), _) => self.pocket(&name, &command),
+            (Action::Show(id), _) => if self.wm.get(id).is_some() { self.show(id) },
             (Action::Screenshot(area), _) => self.take_picture(area),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
@@ -197,6 +219,7 @@ impl Rune {
             (Action::Top, Some(id)) => self.toggle_top(id),
             (Action::Centre, Some(id)) => self.centre(id),
             (Action::Snap(edge), Some(id)) => self.snap_to(id, edge),
+            (Action::Grow(w, h), Some(id)) => self.grow(id, w, h),
             (Action::Minimize, Some(id)) => self.minimize(id),
             (Action::Send { ws, follow }, Some(id)) => self.send_to(id, ws, follow),
             (Action::Step(by), Some(id)) => {
@@ -214,8 +237,9 @@ impl Rune {
             Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
                 Some(win) => {
                     // without the gap around it
-                    let (r, gap) = (win.area(self.output_size()), if win.geo.side == CW { 0 } else { self.config.look.gaps / 2 });
-                    format!("set -- -g '{},{} {}x{}'", r.loc.x + gap, r.loc.y, r.size.w - 2 * gap, r.size.h - gap)
+                    let area = win.area(self.output_size());
+                    let r = crate::frame::whole(win.look(&self.config.look), area.size.w, area.size.h);
+                    format!("set -- -g '{},{} {}x{}'", area.loc.x + r.loc.x, area.loc.y + r.loc.y, r.size.w, r.size.h)
                 }
                 None => String::new(),
             },
@@ -251,8 +275,7 @@ impl Rune {
     /// The screen without the bar.
     pub fn menu_room(&self) -> crate::canvas::Px {
         let size = self.output_size();
-        let bar = bar_strip(&self.config.look, (size.w, size.h));
-        px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, size.w, size.h - bar.size.h)
+        beside_bar(&self.config.look, (size.w, size.h))
     }
 
     /// Opens a menu; the same one again closes it.
@@ -378,8 +401,8 @@ impl Rune {
         let added = self.handle.insert_source(timer, move |_, _, state| {
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
-                Held::Heard(..) => {}
                 Held::Action(action) => state.run(action),
+                Held::Heard(..) | Held::Again(_) | Held::Release(_) => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
         });
@@ -482,8 +505,23 @@ impl Rune {
         if self.repeat.as_ref().is_some_and(|(held, _)| *held == code || state == KeyState::Pressed) {
             self.stop_repeat();
         }
+        let mut tapped = None;
         let did = keyboard.input(self, code, state, serial, time, |this, mods, key| {
+            let sym = key.raw_latin_sym_or_raw_current_sym();
+            // a key like Super does something of its own when nothing else happened while it was down
+            let tap = this.tap.take();
+            // the lock screen knows no modes
+            let mode = if this.lock.on { String::new() } else { this.mode.clone() };
             if state == KeyState::Released {
+                if tap == Some(code) && !this.lock.on && this.ui.menu.is_none() {
+                    // both of a kind are the same here
+                    let left = |sym: Keysym| match sym { Keysym::Super_R => Keysym::Super_L, Keysym::Alt_R => Keysym::Alt_L, Keysym::Control_R => Keysym::Control_L, Keysym::Shift_R => Keysym::Shift_L, _ => sym };
+                    tapped = sym.and_then(|sym| this.config.binds.find(&mode, ModifiersState::default(), left(sym), true)).map(|b| b.action.clone());
+                }
+                if let Some(action) = this.on_release.remove(&code) {
+                    this.held_keys.remove(&code);
+                    return FilterResult::Intercept(Some(Held::Release(action)));
+                }
                 // letting go of Alt picks the window
                 if this.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Windows) && !mods.alt {
                     this.held_keys.remove(&code);
@@ -498,8 +536,19 @@ impl Rune {
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
             let vt = vt_key(key.modified_sym());
             let away = vt.is_some();
-            let action = vt.or_else(|| this.config.binds.find(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
-            if this.lock.on && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
+            let real = this.mods(*mods);
+            let bind = sym.filter(|_| !away).and_then(|sym| this.config.binds.find(&mode, real, sym, false)).cloned();
+            let after = sym.filter(|_| !away).and_then(|sym| this.config.binds.find(&mode, real, sym, true)).cloned();
+            let (locked, repeat) = bind.as_ref().map_or((false, false), |b| (b.locked, b.repeat));
+            let mut action = vt.or(bind.map(|b| b.action));
+            // there is always a way out of a mode
+            if action.is_none() && !mode.is_empty() && sym == Some(Keysym::Escape) && this.ui.menu.is_none() {
+                action = Some(Action::Mode(String::new()));
+            }
+            if sym.is_some_and(|s| s.is_modifier_key()) {
+                this.tap = Some(code);
+            }
+            if this.lock.on && !locked && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
                 // the way out if the lock itself has died
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
                     return FilterResult::Forward;
@@ -514,10 +563,17 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
             }
+            if let Some(after) = after.filter(|b| !b.on_modifier()) {
+                this.on_release.insert(code, after.action);
+                if action.is_none() {
+                    this.held_keys.insert(code);
+                    return FilterResult::Intercept(None);
+                }
+            }
             match action {
                 Some(action) => {
                     this.held_keys.insert(code);
-                    FilterResult::Intercept(Some(Held::Action(action)))
+                    FilterResult::Intercept(Some(if repeat { Held::Again(action) } else { Held::Action(action) }))
                 }
                 None => FilterResult::Forward,
             }
@@ -537,14 +593,59 @@ impl Rune {
                 }
                 self.queue_redraw();
             }
+            Some(Held::Again(action)) => {
+                self.start_repeat(code, Held::Action(action.clone()));
+                self.run(action);
+            }
             Some(Held::Action(action)) => {
                 if matches!(action, Action::Volume(_)) {
                     self.start_repeat(code, Held::Action(action.clone()));
                 }
                 self.run(action);
             }
+            Some(Held::Release(action)) => self.run(action),
             None => {}
         }
+        if let Some(action) = tapped {
+            self.run(action);
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: String) {
+        if !mode.is_empty() && !self.config.binds.has_mode(&mode) {
+            self.say(&format!("There is no mode called {mode}"), "A mode needs shortcuts, such as bind = [name] h = narrower");
+            return;
+        }
+        self.mode = mode;
+        self.queue_redraw();
+    }
+
+    /// The window the mouse is on, its frame included.
+    fn under_mouse(&self) -> Option<u64> {
+        self.window_at(&self.hit(self.pointer.current_location()))
+    }
+
+    /// Changes the size with the corner that is nearest to the mouse.
+    fn stretch(&mut self, id: u64) {
+        let r = self.wm.get(id).unwrap().rect;
+        let (x, y) = cell_at(self.pointer.current_location());
+        let (left, top) = (x < r.x + r.w / 2, y < r.y + r.h / 2);
+        self.start_resize(id, Edges { left, right: !left, top, bottom: !top });
+    }
+
+    /// A shortcut with the mouse, if there is one for this. Returns whether there was.
+    fn mouse_bind(&mut self, sym: Keysym) -> bool {
+        if self.ui.menu.is_some() || self.lock.on {
+            return false;
+        }
+        let mods = self.mods(self.keyboard.modifier_state());
+        let Some(action) = self.config.binds.find(&self.mode, mods, sym, false).map(|b| b.action.clone()) else { return false };
+        // taking a window along only makes sense where there is one
+        if matches!(action, Action::Drag | Action::Stretch) && self.under_mouse().is_none() {
+            return false;
+        }
+        self.run(action);
+        true
     }
 
     pub fn clamp_to_output(&self, at: Point<f64, Logical>) -> Point<f64, Logical> {
@@ -757,11 +858,16 @@ impl Rune {
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
         self.moved();
+        self.tap = None;
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Released {
-            if self.drag.is_some() && button != MIDDLE {
+            // a drag that a key started ends with any button
+            if self.drag.is_some() && [0, button].contains(&self.drag_button) {
                 self.end_drag();
+            }
+            if button == self.drag_button {
+                self.drag_button = 0;
             }
             if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
                 panel.release();
@@ -783,7 +889,8 @@ impl Rune {
             {
                 self.set_focus(Some(crate::handlers::KeyFocus::Layer(layer)));
             }
-            if self.press(button, &hit) {
+            self.drag_button = button;
+            if self.mouse_bind(crate::keys::button(button)) || self.press(button, &hit) {
                 self.held_buttons.insert(button);
                 return;
             }
@@ -794,17 +901,8 @@ impl Rune {
 
     /// Presses that are for the WM. Returns false when the app should get it.
     fn press(&mut self, button: u32, hit: &Hit) -> bool {
-        let logo = self.mods(self.keyboard.modifier_state()).logo;
         let window = self.window_at(hit);
         match (hit, window) {
-            (_, Some(id)) if logo && button == LEFT => self.start_move(id),
-            (_, Some(id)) if logo && button == RIGHT => {
-                let r = self.wm.get(id).unwrap().rect;
-                let (x, y) = cell_at(self.pointer.current_location());
-                // the nearest corner
-                let (left, top) = (x < r.x + r.w / 2, y < r.y + r.h / 2);
-                self.start_resize(id, Edges { left, right: !left, top, bottom: !top });
-            }
             (Hit::App(..), _) => return false,
             (Hit::Bar(Some(part)), _) if button == LEFT => match part {
                 BarPart::Workspace(ws) => self.go_to(*ws),
@@ -813,6 +911,7 @@ impl Rune {
                 BarPart::Settings => self.open_menu(Kind::Settings),
                 BarPart::Volume => self.run(Action::Mute),
                 BarPart::Sharing => self.stop_sharing(),
+                BarPart::Mode => self.set_mode(String::new()),
                 BarPart::Own(i) => if let Some(own) = self.config.look.own.get(*i) { self.spawn(&own.click) },
             },
             (Hit::Note(id, part), _) => {
@@ -861,6 +960,7 @@ impl Rune {
 
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
         self.moved();
+        self.tap = None;
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
         if let Some(menu) = &mut self.ui.menu {
@@ -872,9 +972,11 @@ impl Rune {
             self.run(Action::Volume(if notches > 0.0 { -5 } else { 5 }));
             return;
         }
-        if notches != 0.0 && !self.lock.on && (matches!(hit, Hit::Bar(_)) || self.mods(self.keyboard.modifier_state()).logo) {
-            let ws = (self.wm.ws as i32 + notches.signum() as i32).clamp(0, WORKSPACES as i32 - 1);
-            self.go_to(ws as usize);
+        if notches != 0.0 && !self.lock.on && matches!(hit, Hit::Bar(_)) {
+            self.run(Action::Beside(notches.signum() as i32));
+            return;
+        }
+        if notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {
             return;
         }
         pointer.axis(self, frame);
@@ -984,10 +1086,10 @@ impl Rune {
                     (win.float_rect, win.slack, win.unsnapped) = (Some(r), (0, 0), None);
                 } else {
                     let tree = &mut self.wm.trees[ws];
-                    if edges.right { tree.set_edge(id, Dir::Right, from.x + from.w + dx, area) }
-                    if edges.left { tree.set_edge(id, Dir::Left, from.x + dx, area) }
-                    if edges.bottom { tree.set_edge(id, Dir::Down, from.y + from.h + dy, area) }
-                    if edges.top { tree.set_edge(id, Dir::Up, from.y + dy, area) }
+                    if edges.right { tree.set_edge(id, Dir::Right, from.x + from.w + dx, area); }
+                    if edges.left { tree.set_edge(id, Dir::Left, from.x + dx, area); }
+                    if edges.bottom { tree.set_edge(id, Dir::Down, from.y + from.h + dy, area); }
+                    if edges.top { tree.set_edge(id, Dir::Up, from.y + dy, area); }
                 }
                 self.arrange();
             }

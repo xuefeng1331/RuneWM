@@ -139,6 +139,8 @@ pub struct Share {
     last: u64,
     /// a picture that was too early is on its way
     soon: bool,
+    /// somebody is shown a picture every now and then, even if nothing changes
+    beat: bool,
 }
 
 impl Share {
@@ -512,7 +514,19 @@ impl Rune {
                     }
                 }
             }
-            cast::Event::Watched => {}
+            cast::Event::Watched => if !std::mem::replace(&mut self.share.beat, true) {
+                // whoever wasn't ready for the first picture would see nothing until something moves
+                let beat = Duration::from_secs(1);
+                let _ = self.handle.insert_source(Timer::from_duration(beat), move |_, _, state| {
+                    state.share.casts.iter_mut().for_each(|c| c.cast.again());
+                    state.share.beat = state.share.casts.iter().any(|c| c.cast.watched());
+                    if !state.share.beat {
+                        return TimeoutAction::Drop;
+                    }
+                    state.queue_redraw();
+                    TimeoutAction::ToDuration(beat)
+                });
+            },
             cast::Event::Ended(id) => self.end_casts(|c| c.cast.id == id, true),
             cast::Event::Lost => {
                 self.end_casts(|_| true, true);

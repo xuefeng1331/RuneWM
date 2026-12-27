@@ -226,10 +226,9 @@ impl Tree {
         }
     }
 
-    pub fn set_edge(&mut self, id: u64, side: Dir, at: i32, area: Rect) {
-        if self.has(id) && let Some(root) = &mut self.root {
-            root.set_edge(id, side, at, area);
-        }
+    /// Returns whether there is anything on that side to share the room with.
+    pub fn set_edge(&mut self, id: u64, side: Dir, at: i32, area: Rect) -> bool {
+        self.has(id) && self.root.as_mut().is_some_and(|root| root.set_edge(id, side, at, area))
     }
 
     pub fn flip(&mut self, id: u64) {

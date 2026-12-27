@@ -94,7 +94,11 @@ pause = player play-pause
 next = player next
 previous = player previous
 stop = player stop
-ctrl+alt+backspace = quit";
+ctrl+alt+backspace = quit
+super+click = drag
+super+rightclick = stretch
+super+scrollup = workspace previous
+super+scrolldown = workspace next";
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 struct Mods {
@@ -104,13 +108,47 @@ struct Mods {
     alt: bool,
 }
 
+/// What has to happen.
 #[derive(Clone, Debug, PartialEq)]
-struct Bind {
-    on: (Mods, Keysym),
-    action: Action,
+struct On {
+    /// only while this mode is on; empty is always, except in a mode
+    mode: String,
+    /// when the key is let go
+    release: bool,
+    mods: Mods,
+    sym: Keysym,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bind {
+    on: On,
+    /// it works on the lock screen, too
+    pub locked: bool,
+    /// again and again while the key is down
+    pub repeat: bool,
+    pub action: Action,
     /// in the words it was written with
     what: String,
 }
+
+/// Mouse buttons are keys of their own here, above all real ones.
+const MOUSE: u32 = 0x2000_0000;
+const SCROLL: u32 = MOUSE + 0x1_0000;
+
+pub fn button(code: u32) -> Keysym {
+    Keysym::new(MOUSE + code)
+}
+
+pub fn scroll(down: bool) -> Keysym {
+    Keysym::new(SCROLL + down as u32)
+}
+
+/// their names, and whether apps need them for themselves
+const BUTTONS: [(&str, u32, bool); 10] = [
+    ("click", MOUSE + 0x110, true), ("rightclick", MOUSE + 0x111, true), ("middleclick", MOUSE + 0x112, true),
+    ("mouseback", MOUSE + 0x113, false), ("mouseforward", MOUSE + 0x114, false), ("mouse6", MOUSE + 0x115, false),
+    ("mouse7", MOUSE + 0x116, false), ("mouse8", MOUSE + 0x117, false), ("scrollup", SCROLL, true), ("scrolldown", SCROLL + 1, true),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Binds(Vec<Bind>);
@@ -127,17 +165,24 @@ impl Default for Binds {
     }
 }
 
+impl Bind {
+    /// Whether it waits for a key like Super alone to be let go.
+    pub fn on_modifier(&self) -> bool {
+        self.on.sym.is_modifier_key()
+    }
+}
+
 impl Binds {
     /// `super+shift+t = run something`; nothing after the `=` takes the shortcut away.
     pub fn add(&mut self, line: &str) -> Result<(), String> {
         let (keys, what) = line.split_once('=').ok_or(format!("bind needs keys = something to do, got {line:?}"))?;
-        let (on, what) = (combo(keys)?, what.trim());
+        let ((on, locked, repeat), what) = (combo(keys)?, what.trim());
         let at = self.0.iter().position(|b| b.on == on);
         if what.is_empty() {
             at.map(|i| self.0.remove(i));
             return Ok(());
         }
-        let new = Bind { on, action: action(what)?, what: what.into() };
+        let new = Bind { on, locked, repeat, action: action(what)?, what: what.into() };
         match at {
             Some(i) => self.0[i] = new,
             None => self.0.push(new),
@@ -147,26 +192,33 @@ impl Binds {
 
     /// All of them: the keys, and what they do.
     pub fn list(&self) -> impl Iterator<Item = (String, &str)> {
-        self.0.iter().map(|b| (keys_of(b.on), b.what.as_str()))
+        self.0.iter().map(|b| (keys_of(b), b.what.as_str()))
     }
 
     /// What some keys do now.
     pub fn what(&self, keys: &str) -> Option<&str> {
-        let on = combo(keys).ok()?;
+        let on = combo(keys).ok()?.0;
         self.0.iter().find(|b| b.on == on).map(|b| b.what.as_str())
     }
 
-    pub fn find(&self, mods: ModifiersState, sym: Keysym) -> Option<Action> {
+    pub fn find(&self, mode: &str, mods: ModifiersState, sym: Keysym, release: bool) -> Option<&Bind> {
         let mods = Mods { logo: mods.logo, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt };
-        let on = |mods| self.0.iter().find(|b| b.on == (mods, sym)).map(|b| b.action.clone());
-        // the volume keys and their like work whatever else is held down
-        on(mods).or_else(|| (sym.raw() >= 0x1008_0000).then(|| on(Mods::default()))?)
+        let on = |mods| self.0.iter().find(|b| (b.on.mods, b.on.sym, b.on.release) == (mods, sym, release) && b.on.mode == mode);
+        // the volume keys and their like work whatever else is held down, and in every mode
+        let usual = |mods| self.0.iter().find(|b| (b.on.mods, b.on.sym, b.on.release) == (mods, sym, release) && b.on.mode.is_empty());
+        on(mods).or_else(|| (0x1008_0000..MOUSE).contains(&sym.raw()).then(|| usual(mods).or_else(|| usual(Mods::default())))?)
+    }
+
+    /// Whether there is a mode with this name.
+    pub fn has_mode(&self, mode: &str) -> bool {
+        self.0.iter().any(|b| b.on.mode == mode)
     }
 }
 
 /// The `bind` lines of the file with one shortcut changed: `old` are the keys that lose what they do, `new` the keys and
 /// what they do from now on.
 pub fn edited(lines: Vec<String>, old: Option<&str>, new: Option<(&str, &str)>) -> Vec<String> {
+    let combo = |keys: &str| combo(keys).map(|c| c.0);
     let on = |line: &str| combo(line.split('=').next().unwrap_or("")).ok();
     let gone: Vec<_> = [old, new.map(|n| n.0)].into_iter().flatten().filter_map(|keys| combo(keys).ok()).collect();
     let mut lines: Vec<String> = lines.into_iter().filter(|l| on(l).is_none_or(|o| !gone.contains(&o))).collect();
@@ -182,23 +234,75 @@ pub fn edited(lines: Vec<String>, old: Option<&str>, new: Option<(&str, &str)>) 
 
 /// Keys in the words of the file; nothing for a key that only goes with others, such as Shift.
 pub fn pressed(mods: ModifiersState, sym: Keysym) -> Option<String> {
-    let on = (Mods { logo: mods.logo, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt }, sym);
+    let mods = Mods { logo: mods.logo, shift: mods.shift, ctrl: mods.ctrl, alt: mods.alt };
     // it has to mean the same when it is read again
     if sym.is_modifier_key() || sym.raw() == keysyms::KEY_NoSymbol {
         return None;
     }
-    let text = keys_of(on);
-    (combo(&text) == Ok(on)).then_some(text)
+    let text = names_of(mods, sym);
+    combo(&text).is_ok_and(|(on, ..)| (on.mods, on.sym) == (mods, sym)).then_some(text)
 }
 
-fn keys_of((mods, sym): (Mods, Keysym)) -> String {
+fn keys_of(bind: &Bind) -> String {
+    let on = &bind.on;
+    let mut out = if on.mode.is_empty() { String::new() } else { format!("[{}] ", on.mode) };
+    for (yes, word) in [(on.release, "release "), (bind.locked, "locked "), (bind.repeat, "repeat ")] {
+        out += if yes { word } else { "" };
+    }
+    out + &names_of(on.mods, on.sym)
+}
+
+fn names_of(mods: Mods, sym: Keysym) -> String {
+    if let Some((name, ..)) = BUTTONS.iter().find(|(_, raw, _)| *raw == sym.raw()) {
+        return with_mods(mods, name);
+    }
     let name = xkb::keysym_get_name(sym);
     let known = NAMES.iter().find(|(_, real)| *real == name).map_or(name.to_lowercase(), |(ours, _)| ours.to_string());
-    let mods = [(mods.logo, "super+"), (mods.ctrl, "ctrl+"), (mods.alt, "alt+"), (mods.shift, "shift+")];
-    mods.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).chain([known.as_str()]).collect()
+    with_mods(mods, &known)
 }
 
-fn combo(text: &str) -> Result<(Mods, Keysym), String> {
+fn with_mods(mods: Mods, name: &str) -> String {
+    let mods = [(mods.logo, "super+"), (mods.ctrl, "ctrl+"), (mods.alt, "alt+"), (mods.shift, "shift+")];
+    mods.into_iter().filter(|(on, _)| *on).map(|(_, name)| name).chain([name]).collect()
+}
+
+/// `[mode] release locked repeat super+x`, where all but the keys can be left out. Tells the last two extra.
+fn combo(text: &str) -> Result<(On, bool, bool), String> {
+    let mut text = text.trim();
+    let mut mode = String::new();
+    if let Some((name, rest)) = text.strip_prefix('[').and_then(|t| t.split_once(']')) {
+        mode = name.trim().to_lowercase();
+        if mode.is_empty() || mode == "off" || mode.contains(char::is_whitespace) {
+            return Err(format!("a mode needs one word for a name, got {name:?}"));
+        }
+        text = rest.trim_start();
+    }
+    let mut extra = [false; 3];
+    while let Some((i, rest)) = ["release", "locked", "repeat"].iter().enumerate().find_map(|(i, word)| {
+        let (first, rest) = text.split_once(char::is_whitespace)?;
+        first.eq_ignore_ascii_case(word).then_some((i, rest))
+    }) {
+        (extra[i], text) = (true, rest.trim_start());
+    }
+    let [release, locked, repeat] = extra;
+    let (mods, sym) = keys(text, release)?;
+    if release && sym.raw() >= MOUSE {
+        return Err("release is for keys, not for the mouse".into());
+    }
+    Ok((On { mode, release, mods, sym }, locked, repeat))
+}
+
+fn keys(text: &str, release: bool) -> Result<(Mods, Keysym), String> {
+    // one that is let go without having been held for anything else
+    if release && let Some(sym) = match text.to_lowercase().as_str() {
+        "super" | "win" | "logo" => Some(Keysym::Super_L),
+        "alt" => Some(Keysym::Alt_L),
+        "ctrl" | "control" => Some(Keysym::Control_L),
+        "shift" => Some(Keysym::Shift_L),
+        _ => None,
+    } {
+        return Ok((Mods::default(), sym));
+    }
     let mut mods = Mods::default();
     let mut key = None;
     for word in text.split('+').map(|w| w.trim().to_lowercase()) {
@@ -208,10 +312,14 @@ fn combo(text: &str) -> Result<(Mods, Keysym), String> {
             "ctrl" | "control" => mods.ctrl = true,
             "alt" => mods.alt = true,
             _ if key.is_some() => return Err(format!("one key at a time, got {:?}", text.trim())),
-            name => key = Some(sym(name).ok_or(format!("there is no key called {name:?}"))?),
+            name if let Some((_, raw, needed)) = BUTTONS.iter().find(|(n, ..)| *n == name) => key = Some((Keysym::new(*raw), *needed)),
+            name => key = Some((sym(name).ok_or(format!("there is no key called {name:?}"))?, false)),
         }
     }
-    key.map(|key| (mods, key)).ok_or(format!("a key is missing in {:?}", text.trim()))
+    if key.is_some_and(|(_, needed)| needed) && mods == Mods::default() {
+        return Err(format!("{:?} needs super, ctrl, alt or shift with it, or no app could be used any more", text.trim()));
+    }
+    key.map(|(key, _)| (mods, key)).ok_or(format!("a key is missing in {:?}", text.trim()))
 }
 
 const NAMES: [(&str, &str); 15] = [
@@ -233,8 +341,19 @@ fn sym(name: &str) -> Option<Keysym> {
 /// What a line in the settings, or `runewm msg do`, asks for.
 pub fn action(text: &str) -> Result<Action, String> {
     use Action as A;
+    let text = text.trim();
     let (word, rest) = text.split_once(' ').unwrap_or((text, ""));
+    // whatever is run gets all of it
+    if !["run", "pocket"].contains(&word) && let Some((first, then)) = text.split_once(" then ") {
+        let mut all = vec![action(first)?];
+        match action(then)? {
+            A::Many(more) => all.extend(more),
+            one => all.push(one),
+        }
+        return Ok(A::Many(all));
+    }
     let rest = rest.trim();
+    let cells = || if rest.is_empty() { Ok(4) } else { rest.parse().ok().filter(|n| (1..=100).contains(n)).ok_or(format!("{word} takes a number of letters from 1 to 100, got {rest:?}")) };
     let dir = || match rest {
         "left" => Ok(Dir::Left),
         "right" => Ok(Dir::Right),
@@ -253,6 +372,16 @@ pub fn action(text: &str) -> Result<Action, String> {
         "snap" => return EDGES.iter().position(|e| *e == rest).map(A::Snap)
             .ok_or(format!("snap needs one of {}, got {rest:?}", EDGES.join(", "))),
         "workspace" if rest == "back" => return Ok(A::Back),
+        "workspace" if rest == "next" => return Ok(A::Beside(1)),
+        "workspace" if rest == "previous" => return Ok(A::Beside(-1)),
+        "wider" => return cells().map(|n| A::Grow(n, 0)),
+        "narrower" => return cells().map(|n| A::Grow(-n, 0)),
+        "taller" => return cells().map(|n| A::Grow(0, n)),
+        "shorter" => return cells().map(|n| A::Grow(0, -n)),
+        "mode" if !rest.contains(char::is_whitespace) => return Ok(A::Mode(if rest == "off" { String::new() } else { rest.to_lowercase() })),
+        "pocket" => return rest.split_once(char::is_whitespace).filter(|(_, command)| !command.trim().is_empty())
+            .map(|(name, command)| A::Pocket(name.into(), command.trim().into()))
+            .ok_or(format!("pocket needs a name and a command, such as pocket music spotify, got {rest:?}")),
         "workspace" => return ws().map(A::Go),
         "take" if rest == "next" => return Ok(A::Step(1)),
         "take" if rest == "previous" => return Ok(A::Step(-1)),
@@ -281,6 +410,9 @@ pub fn action(text: &str) -> Result<Action, String> {
         "minimize" => A::Minimize,
         "restore" => A::RestoreAll,
         "desktop" => A::Desktop,
+        "show" => return rest.parse().map(A::Show).map_err(|_| format!("show needs the number of a window, as runewm msg json has it, got {rest:?}")),
+        "drag" => A::Drag,
+        "stretch" => A::Stretch,
         "top" => A::Top,
         "quiet" => A::Set("quiet".into(), "toggle".into()),
         "apps" => A::Apps,
@@ -304,7 +436,7 @@ mod tests {
     fn shortcuts() {
         let binds = Binds::default();
         assert_eq!(binds.0.len(), DEFAULT_BINDS.lines().count(), "one of them is wrong or there twice");
-        let find = |mods, sym| binds.find(mods, sym);
+        let find = |mods, sym| binds.find("", mods, sym, false).map(|b| b.action.clone());
         let logo = ModifiersState { logo: true, ..Default::default() };
         let shift = ModifiersState { shift: true, ..logo };
         assert_eq!(find(logo, Keysym::_1), Some(Action::Go(0)));
@@ -358,13 +490,42 @@ mod tests {
         let mut binds = Binds::default();
         let logo = ModifiersState { logo: true, ..Default::default() };
         binds.add("Super + G = run steam -silent x=1").unwrap();
-        assert_eq!(binds.find(logo, Keysym::g), Some(Action::Run("steam -silent x=1".into())));
+        let find = |binds: &Binds, sym| binds.find("", logo, sym, false).map(|b| b.action.clone());
+        assert_eq!(find(&binds, Keysym::g), Some(Action::Run("steam -silent x=1".into())));
         binds.add("super+q =").unwrap();
-        assert_eq!(binds.find(logo, Keysym::q), None);
+        assert_eq!(find(&binds, Keysym::q), None);
         binds.add("super+f5 = workspace 3").unwrap();
-        assert_eq!(binds.find(logo, Keysym::F5), Some(Action::Go(2)));
-        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set gaps", "= close"] {
+        assert_eq!(find(&binds, Keysym::F5), Some(Action::Go(2)));
+        for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set gaps", "= close",
+            "click = close", "scrollup = close", "release super+click = drag", "[] a = close", "[a b] a = close", "[off] a = close", "release = close",
+            "super+a = wider 0", "super+a = pocket x", "super+a = close then dance"] {
             assert!(binds.add(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn modes_and_the_mouse() {
+        let mut binds = Binds::default();
+        let (none, logo) = (ModifiersState::default(), ModifiersState { logo: true, ..Default::default() });
+        for line in ["super+r = mode size", "[Size] repeat h = narrower 2", "[size] esc = mode off", "locked super+p = player next",
+            "release super = apps", "mouseback = workspace back", "super+x = float then center then run a then b"] {
+            binds.add(line).unwrap();
+        }
+        let find = |mode, mods, sym, release| binds.find(mode, mods, sym, release);
+        assert!(find("size", none, Keysym::h, false).is_some_and(|b| b.repeat && b.action == Action::Grow(-2, 0)));
+        assert!(find("", none, Keysym::h, false).is_none() && find("size", logo, Keysym::q, false).is_none(), "a mode has its own keys only");
+        assert!(find("", logo, Keysym::p, false).is_some_and(|b| b.locked) && binds.has_mode("size") && !binds.has_mode("other"));
+        assert!(find("", none, Keysym::Super_L, true).is_some() && find("", none, Keysym::Super_L, false).is_none());
+        assert_eq!(find("", none, button(0x113), false).map(|b| &b.action), Some(&Action::Back));
+        assert_eq!(find("", logo, button(0x110), false).map(|b| &b.action), Some(&Action::Drag));
+        assert_eq!(find("", logo, scroll(true), false).map(|b| &b.action), Some(&Action::Beside(1)));
+        assert_eq!(find("", logo, Keysym::x, false).map(|b| b.action.clone()), Some(Action::Many(vec![Action::Float, Action::Centre, Action::Run("a then b".into())])));
+        // all of it can be written down and read again
+        let mut again = Binds(Vec::new());
+        binds.list().for_each(|(keys, what)| again.add(&format!("{keys} = {what}")).unwrap());
+        assert_eq!(again, binds);
+        // the same keys in a mode are other keys
+        assert_eq!(edited(vec!["[size] h = float".into()], Some("h"), None), ["[size] h = float"]);
+        assert_eq!(edited(vec!["[size] h = float".into()], Some("[size] h"), None), Vec::<String>::new());
     }
 }

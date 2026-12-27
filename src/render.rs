@@ -43,26 +43,29 @@ use crate::{
     art,
     backend::Backend,
     canvas::{Picture, Px, px},
-    config::{Effect, Look, Switch},
+    config::{Behind, Effect, Look, Switch},
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
     motion::{Fx, Ghost, Glass, Moves, Run, ease, pose},
+    shapes::{self, Blend, Clip, Paint, Rounded, Shape, Trim, inset},
     shell::Win,
     snap::{self, Preview},
     state::Rune,
     text::{CH, CW, Fonts, Grid, Rgb, Style, color},
     theme,
-    ui::{Intro, bar_strip},
+    ui::{Intro, bar_strip, beside_bar},
 };
 
 render_elements! {
     pub Elem<=GlesRenderer>;
     Surface=WaylandSurfaceRenderElement<GlesRenderer>,
     Cropped=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Rounded=Rounded,
     Text=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
     Glass=Glass,
+    Shape=Shape,
 }
 
 render_elements! {
@@ -168,6 +171,8 @@ struct Pen<'a> {
     look: &'a Look,
     now: Duration,
     screen: Size<i32, Logical>,
+    /// the colours of a frame go around
+    turning: bool,
 }
 
 impl Pen<'_> {
@@ -176,27 +181,63 @@ impl Pen<'_> {
         if t >= 1.0 || effect == Effect::Off {
             return picture(self.renderer, buffer, area.loc, None, 1.0, out);
         }
-        if effect == Effect::Runes {
+        if effect.magic() {
             let mut whole = Vec::new();
             picture(self.renderer, buffer, (0, 0).into(), None, 1.0, &mut whole);
             if let Some(shot) = self.fx.shoot(self.renderer, area.size, whole, None, None) {
-                return out.push(self.fx.letters(&shot, area, t, 1.0, self.look, self.now));
+                return out.push(self.fx.magic(effect, false, &shot, area, t, 1.0, None, self.look, self.now));
             }
         }
         let (at, alpha) = pose(effect, area, self.look.curve.at(t));
         picture(self.renderer, buffer, at.loc, Some(at.size), alpha.min(ease(t)), out);
     }
 
-    /// The pieces of a frame, squeezed from the area they were made for into another.
-    fn frame(&mut self, pieces: &[(MemoryRenderBuffer, Px)], from: Px, to: Px, alpha: f32, out: &mut Vec<Elem>) {
+    /// What is painted on a frame and the line around it, squeezed from the area they were made for into another.
+    /// Returns what the app has to stay inside of.
+    #[allow(clippy::too_many_arguments)]
+    fn frame(&mut self, look: &Look, trim: &Trim, pieces: &[(MemoryRenderBuffer, Px)], line: Paint, from: Px, to: Px, (alpha, solid_part): (f32, f32), out: &mut Vec<Elem>) -> Option<Clip> {
+        // the line would shine through the title that sits on it
+        let own = if look.frame.written() { alpha * solid_part } else { alpha };
         for (buffer, piece) in pieces {
             let r = squeeze(*piece, from, to);
-            picture(self.renderer, buffer, r.loc, (from.size != to.size).then_some(r.size), alpha, out);
+            picture(self.renderer, buffer, r.loc, (from.size != to.size).then_some(r.size), own, out);
+        }
+        if look.frame.written() {
+            return None;
+        }
+        let area = squeeze(frame::line(look, from.size.w, from.size.h), from, to);
+        let width = frame::width(look);
+        let line = Paint { area, radius: line.radius * to.size.w as f32 / from.size.w.max(1) as f32, ..line };
+        self.shape(&trim.ring, shapes::around(area, inset(area, (line.radius.ceil() as i32).max(width) + 1)), &line, alpha * solid_part, out);
+        Some(Clip { area: inset(area, width), radius: (line.radius - width as f32).max(0.0) })
+    }
+
+    /// Parts of a shape, in as many pieces.
+    fn shape(&self, ids: &[Id], parts: impl IntoIterator<Item = Px>, paint: &Paint, alpha: f32, out: &mut Vec<Elem>) {
+        let Some(program) = &self.fx.shape else { return };
+        for (id, at) in ids.iter().zip(parts).filter(|(_, at)| !at.is_empty()) {
+            out.push(Shape::new(program, id, at, paint, alpha.clamp(0.0, 1.0)).into());
         }
     }
 
-    /// Everything of a window, front to back. Returns whether it is on the move.
-    fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>) -> bool {
+    /// What a window throws on those behind it. `focus` is how much it has the keyboard.
+    #[allow(clippy::too_many_arguments)]
+    fn shadow(&self, look: &Look, trim: &Trim, whole: Px, radius: f32, focus: f32, alpha: f32, out: &mut Vec<Elem>) {
+        let soft = look.shadow;
+        // retro is flat
+        if soft == 0 || look.shadow_strength == 0 || look.frame == crate::config::Frame::Retro {
+            return;
+        }
+        let area = Px::new(whole.loc + Point::from((0, soft / 5)), whole.size);
+        let paint = Paint { area, hole: whole, radius, soft: soft as f32, blend: Blend::of(&[look.shadow_color], 0.0), ..Paint::default() };
+        let strength = look.shadow_strength as f32 / 100.0 * (0.6 + 0.4 * focus);
+        self.shape(&trim.shadow, shapes::around(inset(area, -soft), inset(whole, radius.ceil() as i32)), &paint, alpha * strength, out);
+    }
+
+    /// Everything of a window, front to back; the shadow of a tile goes into `under`. Returns whether it is on the move.
+    fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
+        let own = win.look.clone();
+        let look = own.as_deref().unwrap_or(self.look);
         let now = self.now;
         let coming = win.open.map_or(1.0, |run| run.at(now));
         let gliding = win.moves.moving(now);
@@ -213,74 +254,128 @@ impl Pen<'_> {
 
         let lit = win.lit.map_or(1.0, |run| run.at(now));
         let info = frame::Info {
-            size: (area.size.w, area.size.h), title: &win.headline(self.look), focused: win.had_focus, maximized: win.maximized, lit, hot,
+            size: (area.size.w, area.size.h), title: &win.headline(look), focused: win.had_focus, maximized: win.maximized, lit, hot,
         };
-        win.places = frame::draw(&mut win.frame, &info, self.look, self.fonts);
-        let (at, alpha) = pose(self.look.open, area, self.look.curve.at(coming));
-        let alpha = if self.look.open == Effect::Runes { (coming * 5.0).min(1.0) } else { alpha };
-        let (solid_part, dark) = self.look.seen(if win.had_focus { lit } else { 1.0 - lit }, win.opacity);
-        self.frame(&pieces(win), area, at, alpha * solid_part, out);
-
+        win.places = frame::draw(&mut win.frame, &info, look, self.fonts);
+        let (at, alpha) = pose(look.open, area, look.open_curve.unwrap_or(look.curve).at(coming));
+        let alpha = if look.open.magic() { (coming * 5.0).min(1.0) } else { alpha };
+        let focus = if win.had_focus { lit } else { 1.0 - lit };
+        let (solid_part, dark) = look.seen(focus, win.opacity);
+        self.turning |= win.had_focus && look.frame_spin > 0.0 && look.animations;
+        let whole = squeeze(frame::line(look, area.size.w, area.size.h), area, at);
+        let radius = frame::radius(look) as f32 * at.size.w as f32 / area.size.w.max(1) as f32;
+        let edge = Clip { area: whole, radius };
+        let clip = self.frame(look, &win.trim, &pieces(win), frame::paint(look, win.had_focus, lit, now), area, at, (alpha, solid_part), out);
         let content = win.geo.content(area);
-        let back = self.look.theme.background;
         let geo = win.window.geometry();
         let pulled = gliding && win.stretch;
         if coming >= 1.0 {
             win.open = None;
         }
+        let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
         if dark > 0.0 {
             // on the app alone: the frame shows by itself who has the keyboard
-            let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
-            let dark = dark * alpha.clamp(0.0, 1.0) * coming;
-            out.push(solid(&win.shade, to, 0x000000, dark, (dark * 1000.0) as usize));
+            let inner = clip.unwrap_or(Clip { area: to, radius: 0.0 });
+            let paint = Paint { area: inner.area, radius: inner.radius, blend: Blend::of(&[0], 0.0), ..Paint::default() };
+            self.shape(std::slice::from_ref(&win.trim.shade), [to], &paint, dark * alpha.clamp(0.0, 1.0) * coming, out);
         }
-        // drawn aside first, then as a picture
-        if (coming < 1.0 || pulled) && let Some(surface) = &surface {
-            let size = if pulled && geo.size.w > 0 && geo.size.h > 0 { geo.size } else { content.size };
-            let elems = cut(tree(self.renderer, surface, (-geo.loc.x, -geo.loc.y).into(), Kind::Unspecified), Rectangle::from_size(size));
-            if let Some(live) = self.fx.shoot(self.renderer, size, elems, Some(color(back)), win.live.take()) {
-                let to = squeeze(px(content.loc.x - area.loc.x, content.loc.y - area.loc.y, content.size.w, content.size.h), area, at);
-                if coming < 1.0 && self.look.open == Effect::Runes {
-                    out.push(self.fx.letters(&live, to, coming, solid_part, self.look, now));
-                    win.live = Some(live);
-                    return true;
+        let moving = 'app: {
+            // drawn aside first, then as a picture
+            if (coming < 1.0 || pulled) && let Some(surface) = &surface {
+                let size = if pulled && geo.size.w > 0 && geo.size.h > 0 { geo.size } else { content.size };
+                let elems = cut(tree(self.renderer, surface, (-geo.loc.x, -geo.loc.y).into(), Kind::Unspecified), Rectangle::from_size(size));
+                if let Some(live) = self.fx.shoot(self.renderer, size, elems, Some(color(look.theme.background)), win.live.take()) {
+                    if coming < 1.0 && look.open.magic() {
+                        out.push(self.fx.magic(look.open, false, &live, to, coming, solid_part, clip, look, now));
+                        win.live = Some(live);
+                        break 'app true;
+                    }
+                    if let Some(old) = win.old.as_ref().filter(|_| pulled) {
+                        out.push(self.fx.plain(old, to, (1.0 - win.moves.progress(now)) * solid_part, clip));
+                    }
+                    out.push(self.fx.plain(&live, to, alpha * solid_part, clip));
+                    // the first one is how it looked before
+                    if pulled && win.old.is_none() { win.old = Some(live) } else { win.live = Some(live) }
+                    break 'app true;
                 }
-                if let Some(old) = win.old.as_ref().filter(|_| pulled) {
-                    out.push(self.fx.plain(old, to, (1.0 - win.moves.progress(now)) * solid_part));
+            }
+            if !pulled {
+                (win.old, win.live) = (None, None);
+            }
+            let mut open = vec![to.to_physical(1)];
+            if let Some(surface) = &surface {
+                let mut from = content.loc - geo.loc;
+                if win.fullscreen {
+                    from += Point::from((((content.size.w - geo.size.w) / 2).max(0), ((content.size.h - geo.size.h) / 2).max(0)));
                 }
-                out.push(self.fx.plain(&live, to, alpha * solid_part));
-                // the first one is how it looked before
-                if pulled && win.old.is_none() { win.old = Some(live) } else { win.live = Some(live) }
-                return true;
+                for elem in cut(see_through(self.renderer, surface, from.to_physical(1), solid_part), content) {
+                    let at = elem.geometry(1.0.into()).loc;
+                    open = Rectangle::subtract_rects_many(open, elem.opaque_regions(1.0.into()).into_iter().map(|mut r| {
+                        r.loc += at;
+                        r
+                    }));
+                    out.push(match (elem, clip, &self.fx.clip) {
+                        (Elem::Cropped(elem), Some(clip), Some(program)) => Rounded::new(elem, program, clip).map_or_else(Elem::from, Elem::from),
+                        (elem, ..) => elem,
+                    });
+                }
+            }
+            // where one can see through it, and where the app leaves something empty
+            if !open.is_empty() {
+                self.behind(look, &win.trim, to, edge, solid_part, geo.size.w < content.size.w || geo.size.h < content.size.h, out);
+            }
+            gliding || lit < 1.0
+        };
+        // behind the title
+        if !look.frame.written() && frame::has_row(look) {
+            let row = px(whole.loc.x, whole.loc.y, whole.size.w, to.loc.y - whole.loc.y);
+            let paint = Paint { area: whole, radius, blend: Blend::of(&[look.theme.background], 0.0), ..Paint::default() };
+            self.shape(std::slice::from_ref(&win.trim.row), [row], &paint, alpha * solid_part, out);
+            if solid_part < 1.0 && look.behind == Behind::Glass {
+                out.extend(self.fx.pane(&win.trim.under_row, row, edge, alpha, self.screen));
             }
         }
-        if !pulled {
-            (win.old, win.live) = (None, None);
+        // on tiles a shadow would only make the others dirty
+        let below = if win.floating && !win.maximized { out } else { under };
+        self.shadow(look, &win.trim, whole, radius, focus, alpha * coming, below);
+        moving
+    }
+
+    /// What shows through a window.
+    #[allow(clippy::too_many_arguments)]
+    fn behind(&self, look: &Look, trim: &Trim, at: Px, edge: Clip, solid_part: f32, empty: bool, out: &mut Vec<Elem>) {
+        let paint = Paint { area: edge.area, radius: edge.radius, blend: Blend::of(&[look.theme.background], 0.0), ..Paint::default() };
+        let plain = |alpha: f32, out: &mut Vec<Elem>| self.shape(std::slice::from_ref(&trim.back), [at], &paint, alpha, out);
+        match look.behind {
+            Behind::Colour => plain(1.0, out),
+            Behind::Clear => if empty { plain(solid_part, out) },
+            Behind::Glass => match self.fx.pane(&trim.back, at, edge, 1.0, self.screen) {
+                Some(pane) => out.push(pane),
+                None => plain(1.0, out),
+            },
         }
-        if let Some(surface) = &surface {
-            let mut from = content.loc - geo.loc;
-            if win.fullscreen {
-                from += Point::from((((content.size.w - geo.size.w) / 2).max(0), ((content.size.h - geo.size.h) / 2).max(0)));
-            }
-            out.extend(cut(see_through(self.renderer, surface, from.to_physical(1), solid_part), content));
-        }
-        // under a window one can see through, only where the app leaves something empty
-        if solid_part >= 1.0 || geo.size.w < content.size.w || geo.size.h < content.size.h {
-            out.push(solid(&win.back, content, back, solid_part, self.look.stamp as usize * 1001 + (solid_part * 1000.0) as usize));
-        }
-        gliding || lit < 1.0
     }
 
     fn ghost(&mut self, ghost: &Ghost, offset: Point<i32, Logical>, out: &mut Vec<Elem>) {
-        let (effect, left) = (self.look.close, 1.0 - ghost.run.at(self.now));
+        let look = ghost.look.as_deref().unwrap_or(self.look);
+        let (effect, left) = (look.close, 1.0 - ghost.run.at(self.now));
         let area = Px::new(ghost.area.loc + offset, ghost.area.size);
-        let (at, alpha) = pose(effect, area, left);
-        self.frame(&ghost.frame, area, at, ghost.alpha * if effect == Effect::Runes { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha }, out);
+        let (at, alpha) = pose(effect, area, 1.0 - look.close_curve.map_or(1.0 - left, |curve| curve.at(1.0 - left)));
+        let shown = ghost.alpha * if effect.magic() { (left * 1.6 - 0.2).clamp(0.0, 1.0) } else { alpha };
+        let clip = self.frame(look, &ghost.trim, &ghost.frame, frame::paint(look, ghost.focused, 1.0, self.now), area, at, (shown, 1.0), out);
         let to = squeeze(px(ghost.content.loc.x - ghost.area.loc.x, ghost.content.loc.y - ghost.area.loc.y, ghost.content.size.w, ghost.content.size.h), area, at);
-        out.push(match effect {
-            Effect::Runes => self.fx.letters(&ghost.shot, to, left, ghost.alpha, self.look, self.now),
-            _ => self.fx.plain(&ghost.shot, to, alpha * ghost.alpha),
+        out.push(match effect.magic() {
+            true => self.fx.magic(effect, true, &ghost.shot, to, left, ghost.alpha, clip, look, self.now),
+            false => self.fx.plain(&ghost.shot, to, alpha * ghost.alpha, clip),
         });
+        let whole = squeeze(frame::line(look, area.size.w, area.size.h), area, at);
+        let radius = frame::radius(look) as f32 * at.size.w as f32 / area.size.w.max(1) as f32;
+        if !look.frame.written() && frame::has_row(look) {
+            let row = px(whole.loc.x, whole.loc.y, whole.size.w, to.loc.y - whole.loc.y);
+            let paint = Paint { area: whole, radius, blend: Blend::of(&[look.theme.background], 0.0), ..Paint::default() };
+            self.shape(std::slice::from_ref(&ghost.trim.row), [row], &paint, shown, out);
+        }
+        self.shadow(look, &ghost.trim, whole, radius, ghost.focused as u8 as f32, shown, out);
     }
 }
 
@@ -293,7 +388,7 @@ fn squeeze(part: Px, from: Px, to: Px) -> Px {
 }
 
 fn pieces(win: &Win) -> Vec<(MemoryRenderBuffer, Px)> {
-    win.frame.iter().zip(win.places).map(|(p, (x, y))| (p.buffer.clone(), px(x, y, p.size().0, p.size().1))).collect()
+    win.frame.iter().zip(win.places).filter(|(p, _)| p.size().0 > 0).map(|(p, (x, y))| (p.buffer.clone(), px(x, y, p.size().0, p.size().1))).collect()
 }
 
 /// Only what lies inside `area`.
@@ -362,7 +457,10 @@ impl Rune {
         let turning = self.turn_light(now);
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
         let mut elements = zoomed(backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default(), zoom);
-        // only the eyes in front of the monitor get to see this one
+        let shown = self.through_screen(&mut backend, &elements, now);
+        let whole = shown.is_some();
+        // only the eyes in front of the monitor get to see these
+        let real = shown.map(|shown| std::mem::replace(&mut elements, vec![shown]));
         let light = self.light();
         if light != [1.0; 3] {
             elements.insert(0, Tint { id: self.ui.tint.clone(), area: Rectangle::from_size(self.pixels()), light }.into());
@@ -370,6 +468,12 @@ impl Rune {
         let result = backend.draw(&elements);
         if light != [1.0; 3] {
             elements.remove(0);
+        }
+        if let Some(real) = real {
+            elements = real;
+        }
+        if whole && self.config.look.screen_code.contains("time") {
+            self.wake_in(3, Duration::from_millis(33));
         }
         if result.is_some() && let Some(renderer) = backend.renderer() {
             self.send_casts(renderer, &elements, self.pointer_parts);
@@ -406,6 +510,16 @@ impl Rune {
         outcome
     }
 
+    /// The screen as a shader of the user's shows it, if there is one.
+    fn through_screen(&mut self, backend: &mut Backend, elements: &[Final], now: Duration) -> Option<Final> {
+        let (size, fx) = (self.pixels(), self.fx.as_mut()?);
+        let renderer = backend.renderer().filter(|_| fx.screen.is_some())?;
+        let old = fx.screen_shot.take();
+        let shot = fx.paint(renderer, (size.w, size.h).into(), (size.w, size.h).into(), elements, old)?;
+        let elem = fx.through_screen(shot, &self.config.look, now)?;
+        Some(RescaleRenderElement::from_element(elem, (0, 0).into(), 1.0).into())
+    }
+
     /// Input methods leave it to us where their list of words goes.
     pub fn place_lists(&self) {
         let Some(output) = &self.output else { return };
@@ -433,7 +547,12 @@ impl Rune {
         crate::canvas::set_zoom(zoom as f32);
         self.moving = false;
         if self.fx.is_none() {
-            self.fx = Some(Fx::new(renderer, &self.config.look, &mut self.fonts));
+            let fx = Fx::new(renderer, &self.config.look, &mut self.fonts);
+            for name in &fx.wrong {
+                let file = self.config.value(name);
+                self.say(&format!("{file} doesn't work"), &format!("The graphics card can't read the shader. What it says is in {}", crate::log_path().display()));
+            }
+            self.fx = Some(fx);
         }
         self.fx.as_mut().unwrap().next_frame();
         self.ghosts.retain(|g| !g.run.over(now));
@@ -470,17 +589,17 @@ impl Rune {
         let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
         let carried = self.drag.as_ref().filter(|d| matches!(d, Drag::Move { moved: true, .. })).map(|d| d.id());
         let carrying = carried.is_some();
-        let landing = self.landing().map(|l| l.rect()).map(|r| px(r.x * CW, r.y * CH, r.w * CW, r.h * CH));
+        let landing = self.landing_place();
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen), self.wm.changing(now));
-        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, modules, .. } = self;
+        let Self { ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
-        ui.says = modules.iter().map(|m| m.says.clone()).collect();
+        ui.mode.clone_from(mode);
+        ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
-        let bar = bar_strip(look, size);
-        let room = px(0, if bar.loc.y == 0 { bar.size.h } else { 0 }, screen.w, screen.h - bar.size.h);
+        let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
         crate::notes::draw(&mut ui.notes, room, config.notes, hot_note, look, fonts, now);
         if let Some(menu) = &mut ui.menu {
             *moving |= menu.draw(look, fonts, now);
@@ -498,14 +617,14 @@ impl Rune {
             _ => {}
         }
         ui.preview.take_if(|p| p.going.is_some_and(|run| run.over(now)));
-        let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen };
+        let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen, turning: false };
         let mut pane = Vec::new();
         if let Some(p) = &ui.preview {
             let (t, shown) = (p.came.at(now), p.moves.shown(now));
             *moving |= t < 1.0 || p.going.is_some() || p.moves.moving(now);
             let there = p.going.map_or(ease(t), |run| 1.0 - run.at(now));
-            if t < 1.0 && look.open == Effect::Runes {
-                pen.appear(Effect::Runes, &p.picture.buffer, shown, t, &mut pane);
+            if t < 1.0 && look.open.magic() {
+                pen.appear(look.open, &p.picture.buffer, shown, t, &mut pane);
             } else {
                 picture(pen.renderer, &p.picture.buffer, shown.loc, Some(shown.size), there, &mut pane);
             }
@@ -552,7 +671,7 @@ impl Rune {
         let mut windows = Vec::new();
         let mut open_desktop = true;
         for (ws, offset, amount) in &scene {
-            let (offset, mut here) = (Point::from(*offset), Vec::new());
+            let (offset, mut here, mut below) = (Point::from(*offset), Vec::new(), Vec::new());
             for ghost in ghosts.iter().filter(|g| g.ws == *ws) {
                 pen.ghost(ghost, offset, &mut here);
             }
@@ -578,18 +697,19 @@ impl Rune {
                     }
                 }
                 let hot = hot.and_then(|(at, part)| (at == id).then_some(part));
-                *moving |= pen.window(win, offset, hot, &mut here);
+                *moving |= pen.window(win, offset, hot, &mut here, &mut below);
                 if carried == Some(id) {
                     here.append(&mut pane);
                 }
             }
+            here.append(&mut below);
             if *amount >= 1.0 {
                 windows.extend(here);
             } else if let Some(shot) = pen.fx.shoot(pen.renderer, screen, here, None, None) {
                 let whole = Rectangle::from_size(screen);
                 windows.push(match look.switch {
-                    Switch::Runes => pen.fx.letters(&shot, whole, *amount, 1.0, look, now),
-                    _ => pen.fx.plain(&shot, whole, *amount),
+                    Switch::Runes => pen.fx.magic(Effect::Runes, false, &shot, whole, *amount, 1.0, None, look, now),
+                    _ => pen.fx.plain(&shot, whole, look.switch_curve.map_or(*amount, |curve| curve.at(*amount)), None),
                 });
             }
         }
@@ -603,6 +723,10 @@ impl Rune {
         layers(pen.renderer, Layer::Top, &mut chrome);
         if bar.size.h > 0 {
             picture(pen.renderer, &ui.bar.buffer, bar.loc, None, 1.0, &mut chrome);
+            ui.pane_ids.resize_with(ui.panes.len().max(ui.pane_ids.len()), Id::new);
+            for (id, (at, radius)) in ui.pane_ids.iter().zip(&ui.panes) {
+                chrome.extend(pen.fx.pane(id, *at, Clip { area: *at, radius: *radius as f32 }, 1.0, screen));
+            }
         }
         let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
         out.extend(first);
@@ -654,16 +778,27 @@ impl Rune {
                 *moving = true;
                 let whole = Rectangle::from_size(screen);
                 intro.new = pen.fx.shoot(pen.renderer, screen, paper, None, intro.new.take());
-                out.extend(intro.new.as_ref().map(|new| pen.fx.letters(new, whole, intro.run.at(now), 1.0, look, now)));
+                out.extend(intro.new.as_ref().map(|new| pen.fx.magic(Effect::Runes, false, new, whole, intro.run.at(now), 1.0, None, look, now)));
                 match &intro.old {
-                    Some(old) => out.push(pen.fx.plain(old, whole, 1.0)),
+                    Some(old) => out.push(pen.fx.plain(old, whole, 1.0, None)),
                     None => out.push(solid(&ui.under, whole, look.theme.background, 1.0, look.stamp as usize)),
                 }
             }
             None => out.extend(paper),
         }
+        let turning = pen.turning;
+        // what is behind the glass, for the next frame
+        if fx.as_ref().is_some_and(|fx| fx.frosty.get()) {
+            let mut behind = Vec::new();
+            layers(renderer, Layer::Background, &mut behind);
+            picture(renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut behind);
+            *moving |= fx.as_mut().unwrap().frost(renderer, behind, screen, look);
+        }
         if falling && !*moving {
             self.wake_in(1, Duration::from_millis(33));
+        }
+        if turning && !self.moving {
+            self.wake_in(2, Duration::from_millis(33));
         }
         out
     }
@@ -678,9 +813,14 @@ impl Rune {
         let Some(win) = self.wm.get_mut(id) else { return };
         let Some(shot) = win.last.take() else { return };
         let area = win.moves.shown(now);
-        let (ws, content, frame) = (win.ws, win.geo.content(area), pieces(win));
-        let alpha = self.config.look.seen(win.had_focus as u8 as f32, win.opacity).0;
-        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, run: Run::new(now, self.config.look.close_time as u32, &self.config.look) });
+        let (ws, content, frame, focused, own) = (win.ws, win.geo.content(area), pieces(win), win.had_focus, win.look.clone());
+        let look = own.as_deref().unwrap_or(&self.config.look);
+        if look.close == Effect::Off {
+            return;
+        }
+        let alpha = look.seen(focused as u8 as f32, win.opacity).0;
+        let run = Run::new(now, look.close_time as u32, look);
+        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, focused, look: own, trim: Trim::default(), run });
     }
 
     /// Called when a surface is about to lose its picture.
@@ -786,7 +926,8 @@ impl Rune {
         }
     }
 
-    /// Draws again after a while: `which` is 0 for the next picture of an animated cursor, 1 for the snow.
+    /// Draws again after a while: `which` is 0 for the next picture of an animated cursor, 1 for the snow, 2 for frames that
+    /// turn, 3 for a shader over the whole screen.
     fn wake_in(&mut self, which: usize, after: Duration) {
         if !std::mem::replace(&mut self.timers[which], true) {
             let _ = self.handle.insert_source(Timer::from_duration(after), move |_, _, state| {

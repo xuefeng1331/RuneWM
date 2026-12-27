@@ -1,8 +1,11 @@
 //! The frames around windows: the room they take, what they look like, and which part the mouse is on.
 
+use std::time::Duration;
+
 use crate::{
     canvas::{Canvas, Picture, Px, px},
     config::{Buttons, Frame, Look, Side, Title},
+    shapes::{Blend, Paint},
     text::{CH, CW, Fonts, Rgb, fit, text_cols},
     theme::{ink, mix},
 };
@@ -32,17 +35,31 @@ const BUTTON: i32 = 26;
 const GRIP: i32 = 5;
 const CORNER: i32 = 30;
 
-/// As round as it gets before the square corners of the app show outside of it.
-fn radius(look: &Look) -> i32 {
-    if look.frame == Frame::Round { [4, 8, 11, 14][look.border.clamp(1, 4) as usize - 1] } else { 0 }
+pub fn radius(look: &Look) -> i32 {
+    if look.frame == Frame::Round { look.radius } else { 0 }
 }
 
-fn width(look: &Look) -> i32 {
+/// Half of what is between two windows. Retro is a grid of letters without any holes.
+fn gap(look: &Look) -> i32 {
+    match look.frame {
+        Frame::Retro => 0,
+        // letters are big, and the app needs some room, too
+        Frame::Own => (look.gaps / 2).min(12),
+        _ => look.gaps / 2,
+    }
+}
+
+/// Far enough from a corner that it doesn't get in the way.
+fn indent(look: &Look) -> i32 {
+    INDENT.max(radius(look) * 6 / 10)
+}
+
+pub fn width(look: &Look) -> i32 {
     // two lines and the space between them
     if look.frame == Frame::Double { 6 } else { look.border }
 }
 
-fn has_row(look: &Look) -> bool {
+pub fn has_row(look: &Look) -> bool {
     look.title != Title::Off || look.buttons != Buttons::Off
 }
 
@@ -53,10 +70,11 @@ fn lift(look: &Look) -> i32 {
 
 impl Geo {
     pub fn of(look: &Look) -> Self {
+        let gap = gap(look);
         if look.frame.written() {
-            return Self { side: CW, top: CH, bottom: CH };
+            return Self { side: gap + CW, top: gap + CH, bottom: gap + CH };
         }
-        let edge = look.gaps / 2 + width(look);
+        let edge = gap + width(look);
         Self { side: edge, top: if has_row(look) { lift(look) + CH } else { edge }, bottom: edge }
     }
 
@@ -75,10 +93,16 @@ impl Geo {
     }
 }
 
+/// What can be seen of a window with its frame, inside an area of this size.
+pub fn whole(look: &Look, w: i32, h: i32) -> Px {
+    let (gap, top) = (gap(look), if has_row(look) && !look.frame.written() { lift(look) } else { gap(look) });
+    px(gap, top, w - 2 * gap, h - top - gap)
+}
+
 /// The line itself, inside an area of this size.
-fn outline(look: &Look, w: i32, h: i32) -> Px {
-    let gap = look.gaps / 2;
-    let top = if has_row(look) { lift(look) + (CH - width(look)) / 2 } else { gap };
+pub fn line(look: &Look, w: i32, h: i32) -> Px {
+    let gap = gap(look);
+    let top = if has_row(look) && !look.frame.written() { lift(look) + (CH - width(look)) / 2 } else { gap };
     px(gap, top, w - 2 * gap, h - top - gap)
 }
 
@@ -111,7 +135,7 @@ fn buttons(look: &Look, w: i32) -> Vec<(Part, Px)> {
     }
     let texts = labels(look);
     let cols = texts.iter().map(|t| text_cols(t)).max().unwrap_or(1);
-    let (from, wide, y) = if look.frame.written() { (CW, cols * CW, 0) } else { (look.gaps / 2 + INDENT, BUTTON.max(cols * CW + 8), lift(look)) };
+    let (from, wide, y) = if look.frame.written() { (gap(look) + CW, cols * CW, gap(look)) } else { (gap(look) + indent(look), BUTTON.max(cols * CW + 8), lift(look)) };
     let order = match look.buttons_side {
         Side::Right => [Part::Close, Part::Maximize, Part::Minimize],
         Side::Left => [Part::Close, Part::Minimize, Part::Maximize],
@@ -141,7 +165,7 @@ pub fn part_at(look: &Look, (w, h): (i32, i32), (x, y): (i32, i32)) -> Option<Pa
     }
     let low = y >= h - bottom;
     // the corners reach a bit further, so they can be hit
-    let near = |far: i32| far < if low { CORNER } else { side };
+    let near = |far: i32| far < if low { CORNER.max(radius(look) + 8) } else { side };
     let corner = !low && y >= h - bottom - CORNER / 2;
     Some(Part::Edge { left: near(x), right: near(w - 1 - x), bottom: low || corner })
 }
@@ -157,85 +181,97 @@ pub struct Info<'a> {
     pub hot: Option<Part>,
 }
 
-/// Paints the four pieces of a frame, and tells where in the area each one goes.
+/// Paints what is written on a frame, and tells where in the area each piece goes: the title and the buttons, and all the
+/// letters if it is made of them. Lines are drawn by the graphics card, see `paint`.
 pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fonts) -> [(i32, i32); 4] {
     let (w, h) = info.size;
     let geo = Geo::of(look);
-    let written = look.frame.written();
-    let line = outline(look, w, h);
-    // a corner has to fit into one piece
-    let top = if written { CH } else { geo.top.max(line.loc.y + radius(look) + 1) };
-    let bottom = if written { CH } else { look.gaps / 2 + radius(look).max(width(look)) + 1 };
-    let tall = (h - top - bottom).max(1);
+    let line = line(look, w, h);
     let lit = (info.lit * 250.0) as u8;
     let all = (w, info.focused, lit, look.stamp);
-    let hue = |x: i32, y: i32| colour(look, info.focused, info.lit, line, x, y);
-
-    pieces[0].show((&all, h, info.title, info.maximized, info.hot), || {
-        let mut c = Canvas::new(w, top);
-        if written { written_top(&mut c, info, look, &hue, fonts) } else { chips(&mut c, info, look, line, &hue, fonts) }
-        c
-    });
-    if written {
-        let l = letters(look, info.focused);
-        pieces[1].show((all, h), || {
-            let mut canvas = Canvas::new(w, bottom);
-            row(&mut canvas, fonts, [l[6], l[5], l[4]], &|x, y| ink_of(look, info.focused, &hue, x, h - bottom + y), look.theme.background);
-            canvas
-        });
-        for (piece, (letter, x)) in pieces[2..].iter_mut().zip([(l[7], 0), (l[3], w - CW)]) {
-            piece.show((&all, tall, h, x), || {
-                let mut canvas = Canvas::new(CW, tall);
-                canvas.rect(px(0, 0, CW, tall), look.theme.background);
-                for y in (0..tall).step_by(CH as usize) {
-                    canvas.text(fonts, 0, y, &letter.to_string(), ink_of(look, info.focused, &hue, x, top + y), false);
-                }
-                canvas
-            });
-        }
-    } else {
-        // the same line every time, seen through three windows
-        for (piece, (x, y, w, h)) in pieces[1..].iter_mut().zip([
-            (0, h - bottom, w, bottom), (line.loc.x, top, width(look), tall),
-            (line.loc.x + line.size.w - width(look), top, width(look), tall),
-        ]) {
-            piece.show((&all, info.size.1, h), || {
-                let mut c = Canvas::new(w, h);
-                rings(&mut c, look, px(line.loc.x - x, line.loc.y - y, line.size.w, line.size.h), &|cx, cy| hue(cx + x, cy + y));
+    if !look.frame.written() {
+        pieces[1..].iter_mut().for_each(|p| *p = Picture::default());
+        if has_row(look) {
+            pieces[0].show((&all, info.title, info.maximized, info.hot), || {
+                let mut c = Canvas::new(w, geo.top);
+                chips(&mut c, info, look, line, fonts);
                 c
             });
+        } else {
+            pieces[0] = Picture::default();
         }
+        return Default::default();
     }
-    let (left, right) = if written { (0, w - CW) } else { (line.loc.x, line.loc.x + line.size.w - width(look)) };
-    [(0, 0), (0, h - bottom), (left, top), (right, top)]
+    let hue = |x: i32, y: i32| colour(look, info.focused, info.lit, line, x + line.loc.x, y + line.loc.y);
+    let (gap, w, h) = (line.loc.x, line.size.w, line.size.h);
+    let tall = (h - 2 * CH).max(1);
+    pieces[0].show((&all, h, info.title, info.maximized, info.hot), || {
+        let mut c = Canvas::new(w, CH);
+        written_top(&mut c, info, look, &hue, fonts);
+        c
+    });
+    let l = letters(look, info.focused);
+    pieces[1].show((all, h), || {
+        let mut canvas = Canvas::new(w, CH);
+        row(&mut canvas, fonts, [l[6], l[5], l[4]], &|x, y| ink_of(look, info.focused, &hue, x, h - CH + y), look.theme.background);
+        canvas
+    });
+    for (piece, (letter, x)) in pieces[2..].iter_mut().zip([(l[7], 0), (l[3], w - CW)]) {
+        piece.show((&all, tall, h, x), || {
+            let mut canvas = Canvas::new(CW, tall);
+            canvas.rect(px(0, 0, CW, tall), look.theme.background);
+            for y in (0..tall).step_by(CH as usize) {
+                canvas.text(fonts, 0, y, &letter.to_string(), ink_of(look, info.focused, &hue, x, CH + y), false);
+            }
+            canvas
+        });
+    }
+    [(gap, gap), (gap, gap + h - CH), (gap, gap + CH), (gap + w - CW, gap + CH)]
+}
+
+/// The colours of the line with the focus, and without it.
+fn blends(look: &Look) -> [Blend; 2] {
+    let t = &look.theme;
+    let or = |own: &Blend, usual: &[Rgb]| if own.colours.is_empty() { Blend::of(usual, 45.0) } else { own.clone() };
+    [or(&look.frame_colors, &[t.accent, t.accent2]), or(&look.frame_colors_inactive, &[t.line])]
+}
+
+/// How the line around a window is drawn. `lit` is how far the light has come since the focus came or went.
+pub fn paint(look: &Look, focused: bool, lit: f32, now: Duration) -> Paint {
+    let [mut own, rest] = blends(look);
+    if focused && look.frame_spin > 0.0 && look.animations {
+        own.angle += (now.as_secs_f64() / look.frame_spin as f64).fract() as f32 * 360.0;
+    }
+    let first = rest.at(0.0);
+    let blend = if focused { own } else if lit >= 1.0 { rest } else { own.towards(&rest, lit) };
+    Paint {
+        radius: radius(look) as f32, width: width(look) as f32, split: look.frame == Frame::Double, blend,
+        lit: (focused && lit < 1.0).then_some((lit, first, indent(look) as f32)), ..Paint::default()
+    }
 }
 
 /// The colour of a letter of a frame. The user's own ones get the light that runs around, too.
 fn ink_of(look: &Look, focused: bool, hue: &dyn Fn(i32, i32) -> Rgb, x: i32, y: i32) -> Rgb {
+    let own = if focused { &look.frame_colors } else { &look.frame_colors_inactive };
     match look.frame {
-        Frame::Own => hue(x + CW / 2, y + CH / 2),
+        _ if look.frame == Frame::Own || !own.colours.is_empty() => hue(x + CW / 2, y + CH / 2),
         _ if focused => look.theme.accent,
         _ => look.theme.dim,
     }
 }
 
-fn rings(c: &mut Canvas, look: &Look, line: Px, hue: &dyn Fn(i32, i32) -> Rgb) {
-    if look.frame == Frame::Double {
-        c.ring(line, 0, 2, hue);
-        c.ring(px(line.loc.x + 4, line.loc.y + 4, line.size.w - 8, line.size.h - 8), 0, 2, hue);
-    } else {
-        c.ring(line, radius(look), look.border, hue);
-    }
-}
-
 /// The colour of the line at a place in the area. With the focus, light runs both ways around from the title.
 fn colour(look: &Look, focused: bool, lit: f32, line: Px, x: i32, y: i32) -> Rgb {
-    let t = &look.theme;
+    let [own, rest] = blends(look);
     let (x, y) = ((x - line.loc.x) as f32, (y - line.loc.y) as f32);
     let (w, h) = (line.size.w as f32, line.size.h as f32);
-    let own = mix(t.accent, t.accent2, (x + y) / (w + h));
+    let at = |blend: &Blend| {
+        let (sin, cos) = blend.angle.to_radians().sin_cos();
+        blend.at(((x - w / 2.0) * cos + (y - h / 2.0) * sin) / (w * cos.abs() + h * sin.abs()).max(1.0) + 0.5)
+    };
+    let (own, rest) = (at(&own), at(&rest));
     if !focused {
-        return mix(own, t.line, lit);
+        return mix(own, rest, lit);
     }
     if lit >= 1.0 {
         return own;
@@ -248,29 +284,20 @@ fn colour(look: &Look, focused: bool, lit: f32, line: Px, x: i32, y: i32) -> Rgb
         else { (start + h + x).min(w - start + h + w - x) };
     let (way, front) = (way / (w + h), lit * 1.15);
     if way > front {
-        return t.line;
+        return rest;
     }
     mix(own, 0xffffff, (1.0 - (front - way) / 0.14).max(0.0) * 0.85)
 }
 
-/// The line on top with the title and the buttons on it.
-fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, hue: &dyn Fn(i32, i32) -> Rgb, fonts: &mut Fonts) {
+/// The title and the buttons that sit on the line on top.
+fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, fonts: &mut Fonts) {
     let t = &look.theme;
     let w = c.w;
-    let geo = Geo::of(look);
-    if has_row(look) {
-        // what the app doesn't cover below the line; its lower corners are hidden behind the app
-        let mut inside = Canvas::new(w, geo.top);
-        inside.round(px(line.loc.x, line.loc.y, line.size.w, line.size.h), radius(look), t.background);
-        *c = inside.grown(c.h);
-    }
-    rings(c, look, line, hue);
-
     let y = lift(look);
     let lit = if info.focused { info.lit } else { 1.0 - info.lit };
     let all = buttons(look, w);
     let (first, last) = (all.iter().map(|(_, r)| r.loc.x).min(), all.iter().map(|(_, r)| r.loc.x + r.size.w).max());
-    let (mut from, mut to) = (line.loc.x + INDENT, line.loc.x + line.size.w - INDENT);
+    let (mut from, mut to) = (line.loc.x + indent(look), line.loc.x + line.size.w - indent(look));
     if let (Some(first), Some(last)) = (first, last) {
         match look.buttons_side {
             Side::Right => to = first - 10,
@@ -357,7 +384,8 @@ fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) 
         c.rect(px(x, 0, text_cols(text) * CW, CH), back);
         c.text(fonts, x, 0, text, front, bold)
     };
-    let all = buttons(look, w);
+    let gap = gap(look);
+    let all: Vec<_> = buttons(look, w + 2 * gap).into_iter().map(|(part, r)| (part, px(r.loc.x - gap, 0, r.size.w, CH))).collect();
     for (part, r) in &all {
         let (front, back) = match info.hot == Some(*part) {
             true if *part == Part::Close => (t.background, t.alert),
@@ -425,7 +453,7 @@ mod tests {
         }
         assert_eq!((at(299, 10), at(395, 10), at(10, 20)), (Some(Part::Title), Some(Part::Title), None));
         // words of your own are as wide as the widest one
-        let l = look(|l| (l.frame, l.buttons, l.button_text) = (Frame::Own, Buttons::Text, "ᛚ ᛟᛟ x".into()));
+        let l = look(|l| (l.gaps, l.frame, l.buttons, l.button_text) = (0, Frame::Own, Buttons::Text, "ᛚ ᛟᛟ x".into()));
         let at = |x| part_at(&l, (400, 200), (x, 10));
         assert_eq!((at(330), at(350), at(389), at(329)), (Some(Part::Minimize), Some(Part::Maximize), Some(Part::Close), Some(Part::Title)));
     }

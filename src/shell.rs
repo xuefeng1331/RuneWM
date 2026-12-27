@@ -1,7 +1,7 @@
 //! Windows: where they go, which one has the keyboard, and what each command does to them.
 
 use smithay::{
-    backend::renderer::{element::Id, utils::with_renderer_surface_state},
+    backend::renderer::utils::with_renderer_surface_state,
     desktop::{PopupKind, PopupManager, Window, WindowSurface, layer_map_for_output},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as Tl,
@@ -18,7 +18,7 @@ use smithay::{
     },
     xwayland::xwm::WmWindowType,
 };
-use std::time::Duration;
+use std::{rc::Rc, time::Duration};
 
 use tracing::warn;
 
@@ -30,6 +30,8 @@ use crate::{
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
     motion::{Moves, Run, Shot, lerp},
     rules::{self, Rule},
+    shapes::Trim,
+    snap::Landing,
     state::Rune,
     text::{CH, CW},
 };
@@ -52,6 +54,8 @@ pub struct Win {
     pub opacity: Option<i32>,
     /// Where it is, frame included. Set by `arrange`.
     pub rect: Rect,
+    /// the same in pixels for a tile, which fills its part of the room to the last one
+    pub place: Option<Px>,
     /// Where it was, or would be, when floating.
     pub float_rect: Option<Rect>,
     /// what that was, and its slack, before the window was snapped to a part of the screen
@@ -65,9 +69,11 @@ pub struct Win {
     pub frame: [Picture; 4],
     /// where in its area each piece of the frame was last put
     pub places: [(i32, i32); 4],
-    /// fills what the app leaves empty, and what makes it darker
-    pub back: Id,
-    pub shade: Id,
+    pub trim: Trim,
+    /// it only comes when this name is called
+    pub pocket: Option<String>,
+    /// its own look, if a rule gave it one
+    pub look: Option<Rc<Look>>,
     pub moves: Moves,
     /// it changes size on the way, and is pulled along until the app has caught up
     pub stretch: bool,
@@ -90,6 +96,11 @@ impl Win {
 
     pub fn app_id(&self) -> String {
         app_id(&self.window)
+    }
+
+    /// How it looks: as all others do, unless a rule says something else.
+    pub fn look<'a>(&'a self, usual: &'a Look) -> &'a Look {
+        self.look.as_deref().unwrap_or(usual)
     }
 
     /// What its frame says.
@@ -116,14 +127,17 @@ impl Win {
             // the frame is there, just out of sight
             return self.geo.around(Rectangle::from_size(screen));
         }
+        if let Some(place) = self.place {
+            return place;
+        }
         let r = self.rect;
         let slack = if self.floating && !self.maximized { self.slack } else { (0, 0) };
         px(r.x * CW, r.y * CH, r.w * CW - slack.0, r.h * CH - slack.1)
     }
 
     /// Gives a floating window the cells an app of this size needs, with its corner at a cell.
-    pub fn fit(&mut self, look: &Look, size: Size<i32, Logical>, at: (i32, i32), area: Rect) {
-        let ((w, h), slack) = cells(look, size);
+    pub fn fit(&mut self, size: Size<i32, Logical>, at: (i32, i32), area: Rect) {
+        let ((w, h), slack) = cells(self.geo, size);
         let rect = Rect::new(at.0, at.1, w, h).clamp_to(area);
         self.slack = (if rect.w == w { slack.0 } else { 0 }, if rect.h == h { slack.1 } else { 0 });
         self.float_rect = Some(rect);
@@ -318,8 +332,8 @@ impl Wm {
 }
 
 /// The cells a floating window needs around an app of this size, and the pixels of them that are left over.
-fn cells(look: &Look, size: Size<i32, Logical>) -> ((i32, i32), (i32, i32)) {
-    let outer = Geo::of(look).around(px(0, 0, size.w.max(1), size.h.max(1))).size;
+fn cells(geo: Geo, size: Size<i32, Logical>) -> ((i32, i32), (i32, i32)) {
+    let outer = geo.around(px(0, 0, size.w.max(1), size.h.max(1))).size;
     let count = |len: i32, cell: i32, min: i32| {
         let n = ((len + cell - 1) / cell).max(min);
         // a tiny app keeps a frame that can be used
@@ -394,19 +408,32 @@ fn wants_float(window: &Window) -> bool {
     tool || fixed_size(window).is_some() || is_dialog(window)
 }
 
+/// The part of the room, in pixels, that belongs to these cells of the area.
+fn spot(cells: Rect, area: Rect, room: Px) -> Px {
+    let x = |n: i32| room.loc.x + (n - area.x) * room.size.w / area.w.max(1);
+    let y = |n: i32| room.loc.y + (n - area.y) * room.size.h / area.h.max(1);
+    let (left, top) = (x(cells.x), y(cells.y));
+    px(left, top, x(cells.x + cells.w) - left, y(cells.y + cells.h) - top)
+}
+
 impl Rune {
-    /// The cells windows may use: below the bar and clear of panels that reserve room.
-    pub fn usable(&self) -> Rect {
+    /// The pixels windows may use: beside the bar, clear of panels that reserve room, and away from the edge.
+    pub fn room(&self) -> Px {
         let zone = match &self.output {
             Some(output) => layer_map_for_output(output).non_exclusive_zone(),
             None => Rectangle::from_size(self.output_size()),
         };
         let screen = self.output_size();
-        let bar = crate::ui::bar_strip(&self.config.look, (screen.w, screen.h));
-        let below = if bar.loc.y == 0 { bar.size.h / CH } else { 0 };
-        let above = if bar.loc.y > 0 { bar.loc.y / CH } else { i32::MAX };
-        let (left, top) = ((zone.loc.x + CW - 1) / CW, ((zone.loc.y + CH - 1) / CH).max(below));
-        let (right, bottom) = ((zone.loc.x + zone.size.w) / CW, ((zone.loc.y + zone.size.h) / CH).min(above));
+        let free = crate::ui::beside_bar(&self.config.look, (screen.w, screen.h));
+        let out = self.config.look.gaps_out.clamp(0, screen.w.min(screen.h) / 5);
+        crate::shapes::inset(zone.intersection(free).unwrap_or(free), out)
+    }
+
+    /// The cells in there.
+    pub fn usable(&self) -> Rect {
+        let room = self.room();
+        let (left, top) = ((room.loc.x + CW - 1) / CW, (room.loc.y + CH - 1) / CH);
+        let (right, bottom) = ((room.loc.x + room.size.w) / CW, (room.loc.y + room.size.h) / CH);
         Rect::new(left, top, (right - left).max(MIN_W), (bottom - top).max(MIN_H))
     }
 
@@ -442,7 +469,8 @@ impl Rune {
         let window = window.clone();
         let rule = self.rule_for(&window);
         let (fullscreen, maximized) = (*fullscreen || rule.fullscreen, *maximized || rule.maximize);
-        let (area, geo) = (self.usable(), Geo::of(&self.config.look));
+        let (area, room) = (self.usable(), self.room());
+        let geo = Geo::of(self.config.window_look(&rule.look).as_deref().unwrap_or(&self.config.look));
         let ws = rule.workspace.unwrap_or(self.wm.ws);
         let size = if fullscreen {
             Some(self.output_size())
@@ -451,8 +479,14 @@ impl Rune {
             let floats = self.floats(&window, &rule);
             let tiled = !floats && tree.insert(0, self.split_target(ws), None, area);
             let asked = rule.size.filter(|_| !tiled && fixed_size(&window).is_none()).map(|_| rule.place(area, area, (CW, CH)));
-            let rect = if maximized { Some(area) } else if asked.is_some() { asked } else { tiled.then(|| tree.arrange(area)).and_then(|t| t.into_iter().find(|(id, _)| *id == 0)).map(|(_, r)| r) };
-            rect.map(|r| geo.content(px(0, 0, r.w * CW, r.h * CH)).size)
+            let tile = || tree.arrange(area).into_iter().find(|(id, _)| *id == 0).map(|(_, r)| spot(r, area, room));
+            let place = match asked {
+                _ if maximized => Some(room),
+                Some(r) => Some(px(0, 0, r.w * CW, r.h * CH)),
+                None if tiled => tile(),
+                None => None,
+            };
+            place.map(|r| geo.content(r).size)
         };
         let toplevel = window.toplevel().unwrap();
         toplevel.with_pending_state(|s| {
@@ -471,6 +505,15 @@ impl Rune {
     /// What the user's rules say about a window.
     fn rule_for(&self, window: &Window) -> Rule {
         rules::about(&self.config.rules, &app_id(window), &title(window))
+    }
+
+    /// Where the window in the air would land.
+    pub fn landing_place(&self) -> Option<Px> {
+        Some(match self.landing()? {
+            Landing::Tiles(_, r) => spot(r, self.usable(), self.room()),
+            Landing::Zone(r) => px(r.x * CW, r.y * CH, r.w * CW, r.h * CH),
+            Landing::Maximize(_) => self.room(),
+        })
     }
 
     fn floats(&self, window: &Window, rule: &Rule) -> bool {
@@ -494,7 +537,8 @@ impl Rune {
         let parent = self.wm.parent_of(&window);
         let ws = rule.workspace.or(parent.and_then(|p| self.wm.get(p)).map(|p| p.ws)).unwrap_or(self.wm.ws);
         let area = self.usable();
-        let mut floating = self.floats(&window, &rule);
+        let pocket = parent.is_none().then(|| self.for_pocket(&window)).flatten();
+        let mut floating = pocket.is_some() || self.floats(&window, &rule);
         if !floating {
             let target = self.split_target(ws);
             // no room for another tile
@@ -504,22 +548,29 @@ impl Rune {
         let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
         // a game keeps the keyboard when something unrelated opens behind it
         let hidden = ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
-        let (now, look) = (self.time(), &self.config.look);
+        let (now, own) = (self.time(), self.config.window_look(&rule.look));
+        let look = own.as_deref().unwrap_or(&self.config.look);
+        let geo = Geo::of(look);
         let mut win = Win {
             above: is_dialog(&window), top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
-            rect: area, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo: Geo::of(look),
-            frame: Default::default(), places: Default::default(), back: Id::new(), shade: Id::new(), moves: Moves::default(), stretch: false,
-            open: (look.open != Effect::Off).then(|| Run::new(now, look.open_time as u32, look)),
-            had_focus: false, lit: None, old: None, live: None, last: None,
+            rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
+            frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
+            open: (look.open != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
+            had_focus: false, lit: None, old: None, live: None, last: None, look: own, pocket: None,
         };
         if floating {
-            let (w, h) = cells(look, drawn).0;
-            win.fit(look, drawn, (around.x + (around.w - w) / 2, around.y + (around.h - h) / 2), area);
+            let (w, h) = cells(geo, drawn).0;
+            win.fit(drawn, (around.x + (around.w - w) / 2, around.y + (around.h - h) / 2), area);
             if let Some(at) = win.float_rect {
                 let place = rule.place(at, area, (CW, CH));
                 // an app that doesn't do as it is told keeps its size
                 win.float_rect = Some(Rect::new(place.x, place.y, at.w, at.h).clamp_to(area));
             }
+            if pocket.is_some() && rule.size.is_none() && fixed_size(&win.window).is_none() {
+                let r = Rect::centred_in(area.w * 7 / 10, area.h * 7 / 10, area);
+                win.float_rect = Some(if rule.at.is_some() { rule.place(r, area, (CW, CH)) } else { r });
+            }
+            win.pocket = pocket;
             win.rect = win.float_rect.unwrap_or(area);
         }
         self.wm.wins.push(win);
@@ -577,7 +628,7 @@ impl Rune {
         }
         if drawn != win.content(screen).size {
             let before = (win.float_rect, win.slack);
-            win.fit(&self.config.look, drawn, (win.rect.x, win.rect.y), area);
+            win.fit(drawn, (win.rect.x, win.rect.y), area);
             if (win.float_rect, win.slack) != before {
                 self.arrange();
             }
@@ -590,9 +641,12 @@ impl Rune {
         // on another screen everything comes back into view; otherwise a window may go on hanging over the edge
         let moved = std::mem::replace(&mut self.wm.screen, screen) != screen;
         for win in &mut self.wm.wins {
-            win.geo = Geo::of(&self.config.look);
+            // the rule may be another one now, or gone
+            let changes = rules::about(&self.config.rules, &app_id(&win.window), &title(&win.window)).look;
+            win.look = self.config.window_look(&changes);
+            win.geo = Geo::of(win.look(&self.config.look));
             if win.floating && let Some(at) = win.float_rect {
-                win.fit(&self.config.look, win.window.geometry().size, (at.x, at.y), area);
+                win.fit(win.window.geometry().size, (at.x, at.y), area);
                 if !moved {
                     win.float_rect = win.float_rect.map(|r| Rect { x: at.x, y: at.y, ..r }.within_reach(area));
                 }
@@ -604,18 +658,19 @@ impl Rune {
     pub fn arrange(&mut self) {
         let (area, screen, ws) = (self.usable(), self.output_size(), self.wm.ws);
         let focused = self.wm.focused();
-        let tiles = self.wm.trees[ws].arrange(area);
+        let (tiles, room) = (self.wm.trees[ws].arrange(area), self.room());
         let (now, look, jump) = (self.time(), &self.config.look, std::mem::take(&mut self.wm.jump));
         let resizing = self.drag.as_ref().filter(|d| matches!(d, crate::input::Drag::Resize { .. })).is_some();
         for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized) {
+            win.place = None;
             if win.maximized {
-                win.rect = area;
+                (win.rect, win.place) = (area, Some(room));
             } else if let Some((_, tile)) = tiles.iter().find(|(id, _)| *id == win.id) {
-                win.rect = *tile;
+                (win.rect, win.place) = (*tile, Some(spot(*tile, area, room)));
             } else if let Some(rect) = win.float_rect {
                 win.rect = rect;
             }
-            win.geo = Geo::of(look);
+            win.geo = Geo::of(win.look(look));
             let (place, content) = (win.area(screen), win.content(screen));
             if jump || win.open.is_some_and(|run| !run.over(now)) {
                 win.moves.jump(place);
@@ -776,7 +831,9 @@ impl Rune {
     fn show_one(&mut self, id: u64) {
         let Some(win) = self.wm.get_mut(id) else { return };
         if std::mem::take(&mut win.minimized) && self.config.look.open != Effect::Off {
-            win.open = Some(Run::new(self.clock.now().into(), self.config.look.open_time as u32, &self.config.look));
+            let look = win.look.clone();
+            let look = look.as_deref().unwrap_or(&self.config.look);
+            win.open = Some(Run::new(self.clock.now().into(), look.open_time as u32, look).along(look.open_curve));
         }
         let ws = win.ws;
         if !win.floating && !self.wm.trees[ws].has(id) {
@@ -828,7 +885,7 @@ impl Rune {
         let camera = self.wm.camera_at(now);
         (self.wm.camera, self.wm.leaving, self.wm.jump) = (None, None, true);
         match look.switch {
-            Switch::Slide => self.wm.camera = Some((camera, Run::new(now, look.switch_time as u32, look))),
+            Switch::Slide => self.wm.camera = Some((camera, Run::new(now, look.switch_time as u32, look).along(look.switch_curve))),
             Switch::Runes => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32, look))),
             Switch::Fade => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32 / 2, look))),
             Switch::Off => {}
@@ -896,7 +953,7 @@ impl Rune {
 
     /// Some apps only say after a window is shown that it is a dialog or can't change size.
     pub fn float_late(&mut self, id: u64) {
-        let (area, look) = (self.usable(), self.config.look.clone());
+        let area = self.usable();
         if let Some(win) = self.wm.get_mut(id).filter(|w| !w.above && is_dialog(&w.window)) {
             win.above = true;
             self.arrange();
@@ -906,8 +963,8 @@ impl Rune {
         if win.window.is_x11() {
             win.drawn = fixed_size(&win.window).unwrap_or(win.drawn);
         }
-        let ((w, h), middle) = (cells(&look, win.drawn).0, (area.x + area.w / 2, area.y + area.h / 2));
-        win.fit(&look, win.drawn, (middle.0 - w / 2, middle.1 - h / 2), area);
+        let ((w, h), middle) = (cells(win.geo, win.drawn).0, (area.x + area.w / 2, area.y + area.h / 2));
+        win.fit(win.drawn, (middle.0 - w / 2, middle.1 - h / 2), area);
         let ws = win.ws;
         self.wm.trees[ws].remove(id);
         self.arrange();
@@ -970,9 +1027,64 @@ impl Rune {
         self.refocus();
     }
 
-    /// Brings every minimised window back, onto this workspace.
+    /// The pocket this new window was asked for, if it was.
+    fn for_pocket(&mut self, window: &Window) -> Option<String> {
+        let (_, program, since) = self.pocket.as_ref()?;
+        let ours = self.pid_of(window).is_some_and(|pid| {
+            // SAFETY: plain calls that only look
+            unsafe { libc::getpgid(pid) == *program }
+        });
+        // a program that was running already has opened it, and the one we started is gone
+        let handed_over = || self.time().saturating_sub(*since) < Duration::from_secs(10) && unsafe { libc::kill(-*program, 0) } != 0;
+        if ours || handed_over() { self.pocket.take().map(|p| p.0) } else { None }
+    }
+
+    /// Takes a window out of its pocket, or puts it back. The first time, a command opens it.
+    pub fn pocket(&mut self, name: &str, command: &str) {
+        let Some(id) = self.wm.wins.iter().find(|w| w.pocket.as_deref() == Some(name)).map(|w| w.id) else {
+            // one that is still starting isn't started twice
+            let coming = self.pocket.as_ref().is_some_and(|(n, _, since)| n == name && self.time().saturating_sub(*since) < Duration::from_secs(3));
+            if !coming && let Some(program) = self.start(command, &[]) {
+                self.pocket = Some((name.into(), program, self.time()));
+            }
+            return;
+        };
+        let win = self.wm.get(id).unwrap();
+        let there = win.ws == self.wm.ws && !win.minimized && !self.wm.bare;
+        if there && self.wm.focused().is_some_and(|f| self.wm.family(id).contains(&f)) {
+            return self.minimize(id);
+        }
+        for one in self.wm.family(id) {
+            self.send_one(one, self.wm.ws, false);
+        }
+        self.show(id);
+    }
+
+    /// Makes a window so many letters wider and taller.
+    pub fn grow(&mut self, id: u64, dw: i32, dh: i32) {
+        let (area, ws) = (self.usable(), self.wm.ws);
+        let Some(win) = self.wm.get_mut(id).filter(|w| !w.fullscreen && !w.maximized) else { return };
+        let r = win.rect;
+        if win.floating {
+            let (w, h) = ((r.w + dw).clamp(MIN_W, area.w), (r.h + dh).clamp(MIN_H, area.h));
+            // the middle stays where it is
+            let to = Rect::new(r.x - (w - r.w) / 2, r.y - (h - r.h) / 2, w, h).clamp_to(area);
+            (win.float_rect, win.slack, win.unsnapped) = (Some(to), (0, 0), None);
+        } else {
+            let tree = &mut self.wm.trees[ws];
+            if dw != 0 && !tree.set_edge(id, Dir::Right, r.x + r.w + dw, area) {
+                tree.set_edge(id, Dir::Left, r.x - dw, area);
+            }
+            if dh != 0 && !tree.set_edge(id, Dir::Down, r.y + r.h + dh, area) {
+                tree.set_edge(id, Dir::Up, r.y - dh, area);
+            }
+        }
+        self.arrange();
+    }
+
+    /// Brings every minimised window back, onto this workspace. What is in a pocket stays there.
     pub fn restore_all(&mut self) {
-        let ids: Vec<_> = self.wm.wins.iter().filter(|w| w.minimized).map(|w| w.id).collect();
+        let ids: Vec<_> = self.wm.wins.iter().filter(|w| w.minimized && w.pocket.is_none()).map(|w| w.id).collect();
         for id in &ids {
             self.wm.get_mut(*id).unwrap().ws = self.wm.ws;
         }
@@ -989,14 +1101,19 @@ impl Rune {
         }
     }
 
-    pub fn kill(&mut self, id: u64) {
-        let Some(win) = self.wm.get(id) else { return };
-        let pid = match win.window.underlying_surface() {
+    /// The program a window belongs to.
+    fn pid_of(&self, window: &Window) -> Option<i32> {
+        match window.underlying_surface() {
             WindowSurface::Wayland(t) => {
                 t.wl_surface().client().and_then(|c| c.get_credentials(&self.dh).ok()).map(|c| c.pid)
             }
             WindowSurface::X11(x) => x.get_client_pid().ok().or(x.pid()).map(|p| p as i32),
-        };
+        }
+    }
+
+    pub fn kill(&mut self, id: u64) {
+        let Some(win) = self.wm.get(id) else { return };
+        let pid = self.pid_of(&win.window);
         // 0 and 1 are never an app, and killing ourselves would end the session
         match pid.filter(|p| *p > 1 && *p != std::process::id() as i32) {
             Some(pid) => {

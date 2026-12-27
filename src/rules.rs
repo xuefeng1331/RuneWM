@@ -43,6 +43,8 @@ pub struct Rule {
     pub at: Option<(Len, Len)>,
     /// percent
     pub opacity: Option<i32>,
+    /// settings that are different for it
+    pub look: Vec<(String, String)>,
 }
 
 /// Words, where "a few of them" can stand together.
@@ -76,6 +78,10 @@ impl Rule {
                 continue;
             }
             does = true;
+            if let Some((key, value)) = word.split_once('=') {
+                rule.look.push((key.into(), value.into()));
+                continue;
+            }
             let mut two = || Some((Len::parse(words.next()?)?, Len::parse(words.next()?)?));
             match word {
                 "float" => rule.float = Some(true),
@@ -123,7 +129,7 @@ pub fn about(rules: &[Rule], app: &str, title: &str) -> Rule {
     let mut all = rules.iter().filter(|r| r.fits(&app, &title)).fold(Rule::default(), |all, r| Rule {
         float: r.float.or(all.float), top: r.top || all.top, maximize: r.maximize || all.maximize, fullscreen: r.fullscreen || all.fullscreen,
         workspace: r.workspace.or(all.workspace), stay: r.stay || all.stay, size: r.size.or(all.size), at: r.at.or(all.at),
-        opacity: r.opacity.or(all.opacity), ..all
+        opacity: r.opacity.or(all.opacity), look: [all.look, r.look.clone()].concat(), app: all.app, title: all.title,
     });
     // a small film from the browser is there to be seen while doing something else
     if title.replace('-', " ").contains("picture in picture") && all.float != Some(false) {

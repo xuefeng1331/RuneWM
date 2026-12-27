@@ -84,8 +84,8 @@ fn read(text: &str) -> Result<Theme, String> {
             "accent" => &mut t.accent,
             "accent2" => &mut t.accent2,
             "alert" => &mut t.alert,
-            _ => return Err(format!("there is no colour called {key:?}")),
-        } = parse(value).ok_or(format!("{key} needs a colour such as #9fd8ff, got {value:?}"))?;
+            _ => return Err(format!("there is no color called {key:?}")),
+        } = parse(value).ok_or(format!("{key} needs a color such as #9fd8ff, got {value:?}"))?;
     }
     Ok(t)
 }

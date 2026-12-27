@@ -23,6 +23,12 @@ def lift(n, w, *to):
     return tuple(map(int, n.raw["landing"])) if "landing" in n.raw else None
 
 
+def spot(rect):
+    """letters to pixels"""
+    x, y, w, h = rect
+    return x * 10, y * 20, w * 10, h * 20
+
+
 def let_go(n):
     n.msg("button", LEFT, 0)
     n.still()
@@ -44,13 +50,13 @@ def test_tiles_show_where_they_land(n):
     seen = lift(n, w["c"], x + 40, y + tall // 2)
     n.state()
     a = by(n.state())["a"]
-    assert seen == (0, 2, 48, 52), seen
+    assert seen == spot((0, 2, 48, 52)), seen
     assert rect(a) == (0, 2, 96, 52), "nothing moves before it is let go"
     w = let_go(n)
-    assert rect(w["c"]) == seen and "floating" not in w["c"].flags
+    assert spot(rect(w["c"])) == seen == w["c"].area and "floating" not in w["c"].flags
     # an edge of the screen: beside everything
     for to, place in [((1919, 500), (96, 2, 96, 52)), ((0, 500), (0, 2, 96, 52)), ((900, 1079), (0, 28, 192, 26)), ((900, 42), (0, 2, 192, 26))]:
-        assert lift(n, by(n.state())["b"], *to) == place, (to, place)
+        assert lift(n, by(n.state())["b"], *to) == spot(place), (to, place)
         assert rect(let_go(n)["b"]) == place
         n.settle()
     # back in the middle of nothing: a tile again, wherever it is dropped
@@ -66,7 +72,7 @@ def test_floating_zones(n):
     before = by(n.state())["a"]
     zones = [((0, 500), (0, 2, 96, 52)), ((1919, 500), (96, 2, 96, 52)), ((0, 42), (0, 2, 96, 26)), ((1919, 1079), (96, 28, 96, 26)), ((900, 1079), (0, 28, 192, 26))]
     for to, place in zones:
-        assert lift(n, by(n.state())["a"], *to) == place, to
+        assert lift(n, by(n.state())["a"], *to) == spot(place), to
         assert rect(let_go(n)["a"]) == place
         # away from there it is what it was
         assert lift(n, by(n.state())["a"], 900, 500) is None
@@ -84,9 +90,9 @@ def test_zones_of_your_own(n):
     n.app("a")
     n.msg("do", "float")
     time.sleep(.2)
-    assert lift(n, by(n.state())["a"], 0, 500) == (0, 2, 48, 52)
+    assert lift(n, by(n.state())["a"], 0, 500) == spot((0, 2, 48, 52))
     n.go(1919, 500), n.state()
-    assert tuple(map(int, n.raw["landing"])) == (58, 7, 76, 26), n.raw["landing"]
+    assert tuple(map(int, n.raw["landing"])) == spot((58, 7, 76, 26)), n.raw["landing"]
     n.go(900, 41), n.state()
     assert "landing" not in n.raw
     let_go(n)

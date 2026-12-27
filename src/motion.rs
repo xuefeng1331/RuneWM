@@ -1,6 +1,11 @@
 //! Movement: how things come, go and change places.
 
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
+    time::Duration,
+};
 
 use smithay::{
     backend::{
@@ -10,7 +15,7 @@ use smithay::{
             damage::OutputDamageTracker,
             element::{Element, Id, Kind, RenderElement, UnderlyingStorage, memory::MemoryRenderBuffer, solid::SolidColorRenderElement},
             gles::{
-                GlesError, GlesFrame, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
+                GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, GlesTexProgram, GlesTexture, Uniform, UniformName, UniformType,
                 UniformValue,
             },
             utils::CommitCounter,
@@ -24,6 +29,7 @@ use crate::{
     canvas::{Canvas, Picture, Px},
     config::{Effect, Look},
     render::Elem,
+    shapes::{self, Clip, Trim},
     text::{CH, CW, Fonts, char_cols},
 };
 
@@ -81,6 +87,11 @@ impl Run {
         Self { start: now, seconds: if look.animations { millis as f32 / 1000.0 / look.speed } else { 0.0 }, curve: look.curve }
     }
 
+    /// One with a curve of its own, if there is one.
+    pub fn along(self, curve: Option<Curve>) -> Self {
+        Self { curve: curve.unwrap_or(self.curve), ..self }
+    }
+
     /// How far it has got, 0 to 1.
     pub fn at(&self, now: Duration) -> f32 {
         if self.seconds <= 0.0 {
@@ -118,7 +129,7 @@ impl Moves {
         if before == to || (self.held.is_some() && before.size == to.size) {
             return false;
         }
-        (self.from, self.run) = (shown, Some(Run::new(now, millis, look)));
+        (self.from, self.run) = (shown, Some(Run::new(now, millis, look).along(look.move_curve)));
         shown.size != to.size
     }
 
@@ -176,23 +187,65 @@ pub struct Shot {
 
 const SHADES: &str = " .:-=+*#%@";
 
-/// What the shader needs besides the picture.
+/// How much smaller the blurred picture behind the glass is.
+const FROST: i32 = 4;
+
+/// What the shaders need besides the picture.
 pub struct Fx {
-    program: Option<GlesTexProgram>,
+    runes: Option<GlesTexProgram>,
+    pub clip: Option<GlesTexProgram>,
+    blur: Option<GlesTexProgram>,
+    pub shape: Option<GlesPixelProgram>,
+    /// the user's own, for windows and for the whole screen
+    effect: Option<GlesTexProgram>,
+    pub screen: Option<GlesTexProgram>,
+    pub screen_shot: Option<Shot>,
+    /// which of those two don't work
+    pub wrong: Vec<&'static str>,
     /// all the letters it uses, in one row
     letters: Picture,
     /// how many come after the shades
     magic: usize,
     frame: usize,
+    /// what lies under the windows, blurred, what it was made of, and how often it was made
+    frost: Option<(u64, Shot)>,
+    frosts: usize,
+    /// something of it would be seen
+    pub frosty: Cell<bool>,
+}
+
+/// Compiles a shader for pictures. All of them can cut round corners.
+fn texture_shader(renderer: &mut GlesRenderer, code: &str, names: &[(&'static str, UniformType)]) -> Option<GlesTexProgram> {
+    let names: Vec<_> = names.iter().chain(&shapes::CLIP).map(|(name, kind)| UniformName::new(*name, *kind)).collect();
+    renderer.compile_custom_texture_shader(code.replace("//_CLIP_", include_str!("clip.glsl")), &names)
+        .inspect_err(|err| warn!("a shader doesn't work: {err}")).ok()
+}
+
+fn pair(w: i32, h: i32) -> UniformValue {
+    UniformValue::_2f(w as f32, h as f32)
 }
 
 impl Fx {
     pub fn new(renderer: &mut GlesRenderer, look: &Look, fonts: &mut Fonts) -> Self {
-        let uniforms = ["full", "size", "origin"].map(|name| UniformName::new(name, UniformType::_2f)).into_iter()
-            .chain(["amount", "time", "runes"].map(|name| UniformName::new(name, UniformType::_1f)))
-            .chain([UniformName::new("ink", UniformType::_3f)]);
-        let program = renderer.compile_custom_texture_shader(include_str!("runes.frag"), &uniforms.collect::<Vec<_>>())
-            .inspect_err(|err| warn!("windows will fade instead: {err}")).ok();
+        use UniformType::{_1f, _2f, _3f, _4f};
+        let runes = texture_shader(renderer, include_str!("runes.frag"),
+            &[("full", _2f), ("size", _2f), ("origin", _2f), ("amount", _1f), ("time", _1f), ("runes", _1f), ("ink", _3f)]);
+        let clip = texture_shader(renderer, include_str!("clip.frag"), &[]);
+        let blur = texture_shader(renderer, include_str!("blur.frag"), &[("full", _2f), ("step_", _2f), ("stain", _4f)]);
+        let shape = shapes::compile(renderer).inspect_err(|err| warn!("windows have no lines around them: {err}")).ok();
+        let mut wrong = Vec::new();
+        let mut own = |code: &str, name| {
+            if code.is_empty() {
+                return None;
+            }
+            let program = texture_shader(renderer, &include_str!("own.frag").replace("//_OWN_", code),
+                &[("full", _2f), ("size", _2f), ("time", _1f), ("amount", _1f), ("closing", _1f), ("accent", _3f)]);
+            if program.is_none() {
+                wrong.push(name);
+            }
+            program
+        };
+        let (effect, screen) = (own(&look.effect_code, "effect_shader"), own(&look.screen_code, "screen_shader"));
         let mut letters = Picture::default();
         let magic = look.magic();
         letters.show((), || {
@@ -210,11 +263,15 @@ impl Fx {
             }
             canvas
         });
-        Self { program, letters, magic: magic.len(), frame: 0 }
+        Self {
+            runes, clip, blur, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0, frost: None, frosts: 0,
+            frosty: Cell::new(false),
+        }
     }
 
     pub fn next_frame(&mut self) {
         self.frame += 1;
+        self.frosty.set(false);
     }
 
     /// Paints elements, given at (0, 0) and cut to `size`, into a picture of their own, on `back` if there is one.
@@ -224,14 +281,6 @@ impl Fx {
     ) -> Option<Shot> {
         let size: Size<i32, Logical> = (size.w.max(1), size.h.max(1)).into();
         let letters_wide = (SHADES.len() + self.magic) as i32 * CW;
-        let full = Size::<i32, Buffer>::from((size.w.max(letters_wide), size.h + CH));
-        let mut shot = match into.filter(|s| s.size == size) {
-            Some(shot) => shot,
-            None => {
-                let texture = renderer.create_buffer(Fourcc::Abgr8888, full).inspect_err(|err| warn!("no picture: {err}")).ok()?;
-                Shot { id: Id::new(), texture, size }
-            }
-        };
         let mut all = Vec::new();
         crate::render::picture(renderer, &self.letters.buffer, (0, size.h).into(), None, 1.0, &mut all);
         all.extend(elements);
@@ -239,10 +288,24 @@ impl Fx {
             let whole = Rectangle::from_size((size.w, size.h).into());
             all.push(SolidColorRenderElement::new(Id::new(), whole, CommitCounter::default(), back, Kind::Unspecified).into());
         }
+        self.paint(renderer, size, (size.w.max(letters_wide), size.h + CH).into(), &all, into)
+    }
+
+    /// The same without any extras, in a texture that is `full` big.
+    pub fn paint<E: RenderElement<GlesRenderer>>(
+        &self, renderer: &mut GlesRenderer, size: Size<i32, Logical>, full: Size<i32, Buffer>, elements: &[E], into: Option<Shot>,
+    ) -> Option<Shot> {
+        let mut shot = match into.filter(|s| s.size == size) {
+            Some(shot) => shot,
+            None => {
+                let texture = renderer.create_buffer(Fourcc::Abgr8888, full).inspect_err(|err| warn!("no picture: {err}")).ok()?;
+                Shot { id: Id::new(), texture, size }
+            }
+        };
         let area: Size<i32, Physical> = (full.w, full.h).into();
         let drawn = renderer.bind(&mut shot.texture).map_err(|err| err.to_string()).and_then(|mut target| {
             OutputDamageTracker::new(area, 1.0, Transform::Normal)
-                .render_output(renderer, &mut target, 0, &all, Color32F::TRANSPARENT)
+                .render_output(renderer, &mut target, 0, elements, Color32F::TRANSPARENT)
                 .map(|_| ()).map_err(|err| err.to_string())
         });
         if let Err(err) = drawn {
@@ -252,54 +315,134 @@ impl Fx {
         Some(shot)
     }
 
-    /// The picture in letters: `amount` 0 is nothing, 1 is the picture itself.
-    pub fn letters(&self, shot: &Shot, at: Px, amount: f32, alpha: f32, look: &Look, time: Duration) -> Elem {
-        let Some(program) = &self.program else { return self.plain(shot, at, amount * alpha) };
-        let pair = |w: i32, h: i32| UniformValue::_2f(w as f32, h as f32);
+    /// The picture on its way, by a shader: `amount` 0 is nothing, 1 is the picture itself.
+    #[allow(clippy::too_many_arguments)]
+    pub fn magic(&self, effect: Effect, closing: bool, shot: &Shot, at: Px, amount: f32, alpha: f32, clip: Option<Clip>, look: &Look, time: Duration) -> Elem {
+        let [r, g, b, _] = shapes::parts(look.theme.accent);
         let full = smithay::backend::renderer::Texture::size(&shot.texture);
-        let ink = look.theme.accent;
-        let part = |shift: u32| ((ink >> shift) & 255) as f32 / 255.0;
-        let uniforms = vec![
+        // small numbers, or the shader runs out of digits
+        let time = UniformValue::_1f((time.as_millis() % 60_000) as f32 / 1000.0 * look.speed);
+        let mut uniforms = vec![
             Uniform::new("full", pair(full.w, full.h)),
             Uniform::new("size", pair(shot.size.w, shot.size.h)),
-            Uniform::new("origin", pair(shot.size.w / 2, shot.size.h / 2)),
             Uniform::new("amount", UniformValue::_1f(amount)),
-            // small numbers, or the shader runs out of digits
-            Uniform::new("time", UniformValue::_1f((time.as_millis() % 60_000) as f32 / 1000.0 * look.speed)),
-            Uniform::new("runes", UniformValue::_1f(self.magic as f32)),
-            Uniform::new("ink", UniformValue::_3f(part(16), part(8), part(0))),
+            Uniform::new("time", time),
         ];
-        self.element(shot, at, alpha, Some((program.clone(), uniforms)))
+        if effect == Effect::Own && let Some(program) = &self.effect {
+            uniforms.extend([Uniform::new("closing", UniformValue::_1f(closing as u8 as f32)), Uniform::new("accent", UniformValue::_3f(r, g, b))]);
+            return self.element(shot, at, alpha, clip, Some((program.clone(), uniforms)));
+        }
+        let Some(program) = &self.runes else { return self.plain(shot, at, amount * alpha, clip) };
+        uniforms.extend([
+            Uniform::new("origin", pair(shot.size.w / 2, shot.size.h / 2)),
+            Uniform::new("runes", UniformValue::_1f(self.magic as f32)),
+            Uniform::new("ink", UniformValue::_3f(r, g, b)),
+        ]);
+        self.element(shot, at, alpha, clip, Some((program.clone(), uniforms)))
+    }
+
+    /// The whole screen as the user's shader shows it. `size` is in pixels of the monitor.
+    pub fn through_screen(&mut self, shot: Shot, look: &Look, time: Duration) -> Option<Elem> {
+        let program = self.screen.clone()?;
+        let [r, g, b, _] = shapes::parts(look.theme.accent);
+        let uniforms = vec![
+            Uniform::new("full", pair(shot.size.w, shot.size.h)), Uniform::new("size", pair(shot.size.w, shot.size.h)),
+            Uniform::new("amount", UniformValue::_1f(1.0)), Uniform::new("closing", UniformValue::_1f(0.0)),
+            Uniform::new("time", UniformValue::_1f((time.as_millis() % 60_000) as f32 / 1000.0)),
+            Uniform::new("accent", UniformValue::_3f(r, g, b)),
+        ];
+        let elem = self.element(&shot, Rectangle::from_size(shot.size), 1.0, None, Some((program, uniforms)));
+        self.screen_shot = Some(shot);
+        Some(elem)
     }
 
     /// The picture as it is, stretched to `at`.
-    pub fn plain(&self, shot: &Shot, at: Px, alpha: f32) -> Elem {
-        self.element(shot, at, alpha, None)
+    pub fn plain(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>) -> Elem {
+        let round = clip.filter(|c| c.radius > 0.0);
+        self.element(shot, at, alpha, round, self.clip.as_ref().filter(|_| round.is_some()).map(|p| (p.clone(), Vec::new())))
     }
 
-    fn element(&self, shot: &Shot, at: Px, alpha: f32, program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>) -> Elem {
-        Glass { shot: shot.clone(), at: at.to_physical(1), alpha: alpha.clamp(0.0, 1.0), program, commit: CommitCounter::from(self.frame) }.into()
+    fn element(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>, program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>) -> Elem {
+        let src = Rectangle::from_size((shot.size.w as f64, shot.size.h as f64).into());
+        Glass {
+            id: shot.id.clone(), shot: shot.clone(), src, at: at.to_physical(1), alpha: alpha.clamp(0.0, 1.0), clip, program, commit: CommitCounter::from(self.frame),
+        }.into()
+    }
+
+    // ---- frosted glass
+
+    /// Makes the picture behind the glass, if what it shows has changed. Returns whether it did.
+    pub fn frost(&mut self, renderer: &mut GlesRenderer, behind: Vec<Elem>, screen: Size<i32, Logical>, look: &Look) -> bool {
+        let Some(blur) = self.blur.clone() else { return false };
+        let mut hasher = DefaultHasher::new();
+        for elem in &behind {
+            (elem.id(), format!("{:?}", elem.current_commit()), format!("{:?}", elem.geometry(1.0.into()))).hash(&mut hasher);
+        }
+        (screen.w, screen.h, look.glass_blur, look.glass_tint, look.theme.background).hash(&mut hasher);
+        let key = hasher.finish();
+        if self.frost.as_ref().is_some_and(|(old, _)| *old == key) {
+            return false;
+        }
+        let size = Size::<i32, Logical>::from(((screen.w / FROST).max(1), (screen.h / FROST).max(1)));
+        let full = Size::<i32, Buffer>::from((size.w, size.h));
+        let small = crate::render::zoomed(behind, 1.0 / FROST as f64);
+        let old = self.frost.take().map(|(_, shot)| shot);
+        let Some(mut from) = self.paint(renderer, size, full, &small, old) else { return false };
+        let mut spare = None;
+        // three rounds of a small blur look like one big one
+        let apart = look.glass_blur as f32 / 27.0;
+        let [r, g, b, _] = shapes::parts(look.theme.background);
+        for round in 0..6 {
+            let (x, y) = if round % 2 == 0 { (apart, 0.0) } else { (0.0, apart) };
+            let stain = if round == 5 { look.glass_tint as f32 / 100.0 } else { 0.0 };
+            let uniforms = vec![
+                Uniform::new("full", pair(full.w, full.h)), Uniform::new("step_", UniformValue::_2f(x, y)),
+                Uniform::new("stain", UniformValue::_4f(r, g, b, stain)),
+            ];
+            let elem = self.element(&from, Rectangle::from_size(size), 1.0, None, Some((blur.clone(), uniforms)));
+            let Some(to) = self.paint(renderer, size, full, &[elem], spare.take()) else { return false };
+            spare = Some(std::mem::replace(&mut from, to));
+        }
+        self.frosts += 1;
+        self.frost = Some((key, from));
+        true
+    }
+
+    /// A pane of frosted glass, if the picture behind it has been made. It will be for the next frame.
+    pub fn pane(&self, id: &Id, at: Px, clip: Clip, alpha: f32, screen: Size<i32, Logical>) -> Option<Elem> {
+        self.frosty.set(true);
+        let (_, shot) = self.frost.as_ref()?;
+        let at = at.intersection(Rectangle::from_size(screen)).filter(|r| !r.is_empty())?;
+        let part = |n: i32| n as f64 / FROST as f64;
+        let src = Rectangle::new((part(at.loc.x), part(at.loc.y)).into(), (part(at.size.w), part(at.size.h)).into());
+        Some(Glass {
+            id: id.clone(), shot: shot.clone(), src, at: at.to_physical(1), alpha, clip: Some(clip),
+            program: self.clip.clone().map(|p| (p, Vec::new())), commit: CommitCounter::from(self.frosts * 1001 + (alpha * 1000.0) as usize),
+        }.into())
     }
 }
 
 /// A [`Shot`] on its way to the screen.
 pub struct Glass {
+    id: Id,
     shot: Shot,
+    src: Rectangle<f64, Buffer>,
     at: Rectangle<i32, Physical>,
     alpha: f32,
+    clip: Option<Clip>,
     program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>,
     commit: CommitCounter,
 }
 
 impl Element for Glass {
     fn id(&self) -> &Id {
-        &self.shot.id
+        &self.id
     }
     fn current_commit(&self) -> CommitCounter {
         self.commit
     }
     fn src(&self) -> Rectangle<f64, Buffer> {
-        Rectangle::from_size((self.shot.size.w as f64, self.shot.size.h as f64).into())
+        self.src
     }
     fn geometry(&self, _: Scale<f64>) -> Rectangle<i32, Physical> {
         self.at
@@ -318,10 +461,10 @@ impl RenderElement<GlesRenderer> for Glass {
         damage: &[Rectangle<i32, Physical>], opaque: &[Rectangle<i32, Physical>],
     ) -> Result<(), GlesError> {
         let (program, uniforms) = match &self.program {
-            Some((program, uniforms)) => (Some(program), uniforms.as_slice()),
-            None => (None, &[][..]),
+            Some((program, uniforms)) => (Some(program), [uniforms.clone(), shapes::clip_uniforms(frame, self.clip, self.at, dst)?].concat()),
+            None => (None, Vec::new()),
         };
-        frame.render_texture_from_to(&self.shot.texture, src, dst, damage, opaque, Transform::Normal, self.alpha, program, uniforms)
+        frame.render_texture_from_to(&self.shot.texture, src, dst, damage, opaque, Transform::Normal, self.alpha, program, &uniforms)
     }
     fn underlying_storage(&self, _: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
         None
@@ -339,7 +482,7 @@ pub fn pose(effect: Effect, area: Px, t: f32) -> (Px, f32) {
         }
         Effect::Slide => (Rectangle::new(area.loc + Point::from((0, (90.0 * (1.0 - t)) as i32)), area.size), t),
         Effect::Fade => (area, t),
-        Effect::Runes | Effect::Off => (area, 1.0),
+        Effect::Runes | Effect::Own | Effect::Off => (area, 1.0),
     }
 }
 
@@ -353,6 +496,9 @@ pub struct Ghost {
     pub frame: Vec<(MemoryRenderBuffer, Px)>,
     /// how solid it was
     pub alpha: f32,
+    pub focused: bool,
+    pub look: Option<Rc<Look>>,
+    pub trim: Trim,
     pub run: Run,
 }
 

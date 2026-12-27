@@ -8,13 +8,13 @@ use smithay::{
         drm::DrmDeviceFd,
         egl::{EGLContext, EGLDisplay},
         renderer::{
-            Bind, Offscreen,
+            Bind, ExportMem, Offscreen, Texture,
             damage::OutputDamageTracker,
             element::RenderElementStates,
             gles::{GlesRenderer, GlesTexture},
         },
     },
-    utils::{DeviceFd, Physical, Size, Transform},
+    utils::{DeviceFd, Physical, Rectangle, Size, Transform},
 };
 use tracing::error;
 
@@ -53,6 +53,14 @@ impl Headless {
         self.target = self.renderer.create_buffer(Fourcc::Xrgb8888, size.to_logical(1).to_buffer(1, Transform::Normal))?;
         self.damage = OutputDamageTracker::new(size, 1.0, Transform::Normal);
         Ok(())
+    }
+
+    /// What a monitor would show now, put together from all the changes since the start.
+    pub fn shown(&mut self) -> Result<Vec<u8>, Box<dyn Error>> {
+        let all = Rectangle::from_size(self.target.size());
+        let target = self.renderer.bind(&mut self.target)?;
+        let mapping = self.renderer.copy_framebuffer(&target, all, Fourcc::Xrgb8888)?;
+        Ok(self.renderer.map_texture(&mapping)?.to_vec())
     }
 
     pub fn draw(&mut self, elements: &[Final]) -> Option<(bool, RenderElementStates)> {

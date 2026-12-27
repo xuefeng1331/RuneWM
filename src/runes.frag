@@ -29,6 +29,7 @@ uniform float amount;
 uniform float time;
 uniform float runes;
 uniform vec3 ink;
+//_CLIP_
 
 const vec2 CELL = vec2(10.0, 20.0);
 const float SHADES = 10.0;
@@ -82,7 +83,7 @@ void main() {
 #if defined(NO_ALPHA)
     color = vec4(color.rgb, 1.0);
 #endif
-    color *= alpha;
+    color *= alpha * clipped();
 #if defined(DEBUG_FLAGS)
     if (tint == 1.0)
         color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;

@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Buttons, Corner, Effect, Frame, NewWindows, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewWindows, Side, Switch, Title},
 };
 
 /// What a setting can be.
@@ -51,12 +51,13 @@ const fn n(from: f32, to: f32, step: f32, unit: &'static str) -> What {
 use What::{Colour, Ideas, Lines, Names, Refresh, Resolution, Text, Theme};
 const ON: What = What::Switch;
 const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 50 50", "25 10 50 80", "maximize", "off"]);
+const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 
 pub const PAGES: &[Page] = &[
     Page { name: "Look", icon: '\u{f03d8}', all: &[
-        s("theme", "Theme", Theme, "a theme of yours is a file in the folder themes beside this one, with colours like the ones below"),
-        s("background", "Background", Colour, "your own colours, on top of the theme"),
+        s("theme", "Theme", Theme, "a theme of yours is a file in the folder themes beside this one, with colors like the ones below"),
+        s("background", "Background", Colour, "your own colors, on top of the theme"),
         s("surface", "Panels", Colour, ""),
         s("raised", "Raised", Colour, ""),
         s("line", "Lines", Colour, ""),
@@ -83,7 +84,19 @@ pub const PAGES: &[Page] = &[
         s("frame_text", "Own frame", Ideas(&["╔═╗║╝═╚║", "╭─╮│╯─╰│", "┏━┓┃┛━┗┃", "+-+|+-+|", "/~\\|/~\\|", "████████", "*·*·*·*·"]),
             "eight letters: top left, top, top right, right, bottom right, bottom, bottom left, left"),
         s("border", "Frame width", n(1.0, 4.0, 1.0, "px"), ""),
-        s("gaps", "Gaps", n(0.0, 40.0, 2.0, "px"), ""),
+        s("radius", "Round corners", n(0.0, 60.0, 1.0, "px"), "for the round frame"),
+        s("gaps", "Gaps", n(0.0, 40.0, 2.0, "px"), "between windows"),
+        s("gaps_out", "Gap to the edge", n(0.0, 200.0, 2.0, "px"), "between windows and the edge of the screen, on top of the other one"),
+        s("shadow", "Shadow", n(0.0, 100.0, 2.0, "px"), "how far it reaches; 0 is none"),
+        s("shadow_strength", "How dark it is", n(0.0, 100.0, 5.0, "%"), ""),
+        s("shadow_color", "Shadow color", Colour, ""),
+        s("frame_colors", "Frame colors", Ideas(&["", "#ff9ec4 #9fd8ff 45deg", "#f5c2e7 #cba6f7 #89b4fa 90deg", "#ffd166 #ef476f 0deg"]),
+            "one to four colors and an angle, such as #ff9ec4 #9fd8ff 45deg; empty is the theme's"),
+        s("frame_colors_inactive", "Of the others", Ideas(&["", "#444444", "#44444480"]), "one to four colors and an angle; two more letters make a color see-through"),
+        s("frame_spin", "The colors turn", n(0.0, 120.0, 1.0, "s"), "seconds once around; 0 is still"),
+        s("behind", "Behind see-through windows", Names(Behind::NAMES), "glass is the wallpaper, blurred; clear is whatever is there"),
+        s("glass_blur", "Glass blur", n(0.0, 100.0, 4.0, "px"), ""),
+        s("glass_tint", "Glass tint", n(0.0, 100.0, 5.0, "%"), "how much of the background color is in it"),
         s("title", "Title", Names(Title::NAMES), ""),
         s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]), "{title}, {app} and {ws} are filled in"),
         s("buttons", "Buttons", Names(Buttons::NAMES), "text shows what is in button_text"),
@@ -124,13 +137,23 @@ pub const PAGES: &[Page] = &[
         s("switch", "Workspaces change", Names(Switch::NAMES), ""),
         s("switch_time", "Changing takes", n(0.0, 3000.0, 20.0, "ms"), ""),
         s("curve", "Curve", CURVES, "soft, or the four numbers of a cubic-bezier; below 0 and above 1 it swings"),
+        s("open_curve", "Curve of opening", OWN_CURVES, "one of its own; empty is the one above"),
+        s("close_curve", "Curve of closing", OWN_CURVES, ""),
+        s("move_curve", "Curve of moving", OWN_CURVES, ""),
+        s("switch_curve", "Curve of changing", OWN_CURVES, ""),
+        s("effect_shader", "Own effect", Text, "a file with a shader, for open = own and close = own"),
+        s("screen_shader", "Shader over the screen", Text, "a file with a shader that everything goes through"),
     ]},
     Page { name: "Bar", icon: '\u{f035c}', all: &[
         s("bar", "Bar", Names(Bar::NAMES), ""),
         s("bar_style", "Style", Names(BarStyle::NAMES), ""),
+        s("bar_height", "Height", n(24.0, 80.0, 2.0, "px"), "not for the slim one"),
+        s("bar_margin", "Away from the edge", n(0.0, 100.0, 2.0, "px"), ""),
+        s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "of what is behind the parts"),
         s("bar_left", "Left", Text, "apps, workspaces, title, clock, cpu, ram, volume, settings, power, sharing, and your own from below"),
         s("bar_center", "Middle", Text, ""),
         s("bar_right", "Right", Text, ""),
+        s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "always; the ones after that show up when they are used"),
         s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%I:%M %p", "%d/%m/%Y %H:%M", "ᛏ %H:%M"]), "the same letters as `date` uses"),
         s("module", "Your own parts", Lines, "a name, how many seconds between two looks, and a command; what it prints is shown.\n\
             # A command that keeps running can print a new line whenever it likes. The name goes into bar_left and so on.\n\
@@ -180,6 +203,9 @@ pub const PAGES: &[Page] = &[
         s("lock", "Lock screen", Text, ""),
         s("start", "Started with the desktop", Lines, "as many as you like"),
         s("env", "Variables for programs", Lines, "NAME=value"),
+        s("on", "When something happens", Lines, "an event and a command: open, close, focus, title, state, move, workspace, mode, lock, unlock, screen, settings, share, quit.\n\
+            # The command knows more from RUNEWM_WINDOW, RUNEWM_APP, RUNEWM_TITLE, RUNEWM_WORKSPACE and RUNEWM_MODE.\n\
+            # on = open notify-send \"$RUNEWM_APP\" \"$RUNEWM_TITLE\""),
     ]},
 ];
 

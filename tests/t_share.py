@@ -91,6 +91,9 @@ def test_share_window(n):
     n.until(lambda: any(l.startswith("node ") for l in n.heard("call")), "the stream")
     size = lambda: "%dx%d" % tuple(n.win("blue").drawn)  # noqa: E731
     sees(n, "call", BLUE, size())
+    # nothing moves in it, but whoever missed the first picture gets another one
+    before = len(frames(n, "call"))
+    n.until(lambda: len(frames(n, "call")) > before + 1, "more than one picture", 4)
     # another size, and another workspace: it stays in view
     n.click(*n.win("blue").middle)
     n.keys("super", "f")

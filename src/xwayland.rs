@@ -185,7 +185,7 @@ impl XwmHandler for Rune {
         let dragged = self.drag.as_ref().is_some_and(|d| d.id() == id);
         let win = self.wm.wins.iter_mut().find(|w| w.id == id).unwrap();
         if win.floating && !win.maximized && !win.fullscreen && !dragged && asked.size != window.geometry().size {
-            win.fit(&self.config.look, asked.size, (win.rect.x, win.rect.y), area);
+            win.fit(asked.size, (win.rect.x, win.rect.y), area);
             win.drawn = asked.size;
             self.arrange();
         }
