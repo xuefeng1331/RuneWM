@@ -1,0 +1,29 @@
+[package]
+name = "glyphwm"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+ab_glyph = "0.2"
+fontdb = "0.24"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-width = "0.2"
+xcursor = "0.3"
+
+[dependencies.smithay]
+version = "0.7.1"
+default-features = false
+features = [
+    "backend_drm", "backend_egl", "backend_gbm", "backend_libinput", "backend_session_libseat",
+    "backend_udev", "backend_winit", "desktop", "renderer_gl", "use_system_lib",
+    "wayland_frontend", "xwayland",
+]
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
