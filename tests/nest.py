@@ -66,6 +66,7 @@ class Nest:
             "XCURSOR_PATH": f"{real}/.local/share/icons:/usr/share/icons", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
             "RUST_BACKTRACE": "1", "NO_COLOR": "1", **env,
         }
+        self.expected = []  # parts of error lines that are fine in this test
         self.kids, self.apps = [], {}
         self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
         self.wm = self.spawn([str(BINARY), "--headless"])
@@ -80,13 +81,15 @@ class Nest:
         for kid in reversed(self.kids):
             if kid.poll() is None:
                 os.killpg(kid.pid, signal.SIGTERM)
+        end = time.time() + 3
         for kid in self.kids:
             try:
-                kid.wait(3)
+                kid.wait(max(0, end - time.time()))
             except subprocess.TimeoutExpired:
                 os.killpg(kid.pid, signal.SIGKILL)
         text = self.log.read_text(errors="replace")
-        bad = [l for l in text.splitlines() if ("glyphwm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)]
+        bad = [l for l in text.splitlines() if ("glyphwm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)
+               and not any(e in l for e in self.expected)]
         for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l}):
             print("note:", line[:300])
         if kind or not alive or bad:
@@ -201,6 +204,11 @@ class Nest:
 
     def go(self, x, y):
         self.msg("motion", x, y)
+
+    def use_x11(self):
+        """Apps started from now on can only find the X server."""
+        display = self.until(lambda: re.search(r"^x11 (:\d+)$", self.msg("state"), re.M), "Xwayland")[1]
+        self.env |= dict(DISPLAY=display, GDK_BACKEND="x11", SDL_VIDEODRIVER="x11", QT_QPA_PLATFORM="xcb")
 
     def click(self, x, y, button=LEFT):
         self.go(x, y)

@@ -445,6 +445,7 @@ impl Glyph {
     }
 
     pub fn on_key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        self.proto.idle.notify_activity(&self.seat);
         let keyboard = self.keyboard.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if self.repeat.as_ref().is_some_and(|(held, _)| *held == code || state == KeyState::Pressed) {
@@ -534,6 +535,13 @@ impl Glyph {
         if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
             return hit;
         }
+        let loose = |w: &smithay::xwayland::X11Surface| {
+            let (surface, origin) = under_from_surface_tree(&w.wl_surface()?, at, w.geometry().loc, WindowSurfaceType::ALL)?;
+            Some(Hit::App(surface, origin.to_f64()))
+        };
+        if let Some(hit) = self.x11.loose.iter().rev().find_map(loose) {
+            return hit;
+        }
         let windows = self.wm.visible();
         let in_window = |win: &crate::shell::Win, kinds| {
             let origin = win.origin(screen);
@@ -583,6 +591,7 @@ impl Glyph {
     }
 
     pub fn on_motion(&mut self, delta: Point<f64, Logical>, delta_unaccel: Point<f64, Logical>, utime: u64) {
+        self.proto.idle.notify_activity(&self.seat);
         let pointer = self.pointer.clone();
         let at = pointer.current_location();
         let under = if self.drag.is_some() { None } else { self.app_under(at) };
@@ -625,6 +634,7 @@ impl Glyph {
     }
 
     pub fn on_motion_to(&mut self, at: Point<f64, Logical>, time: u32) {
+        self.proto.idle.notify_activity(&self.seat);
         let at = self.clamp_to_output(at);
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
@@ -695,6 +705,7 @@ impl Glyph {
     }
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        self.proto.idle.notify_activity(&self.seat);
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if state == ButtonState::Released {
@@ -778,6 +789,7 @@ impl Glyph {
     }
 
     pub fn on_axis(&mut self, frame: AxisFrame, notches: f64) {
+        self.proto.idle.notify_activity(&self.seat);
         let pointer = self.pointer.clone();
         let hit = self.hit(pointer.current_location());
         if let Some(menu) = &mut self.ui.menu {

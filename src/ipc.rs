@@ -164,6 +164,13 @@ impl Glyph {
                 let _ = writeln!(out, "menu-row{y} {row}");
             }
         }
+        for window in &self.x11.loose {
+            let r = window.geometry();
+            let _ = writeln!(out, "popup {} {} {} {}", r.loc.x, r.loc.y, r.size.w, r.size.h);
+        }
+        if let Some(display) = self.x11.wm.as_ref().and(self.x11.display) {
+            let _ = writeln!(out, "x11 :{display}");
+        }
         for note in &self.ui.notes {
             let r = note.rect;
             let rows: Vec<_> = (0..r.h).map(|y| note.panel.grid().row(y)).collect();

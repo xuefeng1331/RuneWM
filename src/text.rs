@@ -394,9 +394,12 @@ impl Panel {
         }
         let resized = (new.w, new.h) != (self.grid.w, self.grid.h);
         let size = (new.w * CW, new.h * CH);
+        if resized {
+            // not resize(): that keeps the old texture when only the shape changes and not the area
+            self.buffer = MemoryRenderBuffer::new(Fourcc::Argb8888, size, 1, Transform::Normal, None);
+        }
         let mut render = self.buffer.render();
         if resized {
-            render.resize(size);
             render.update_opaque_regions(Some(vec![Rectangle::from_size(size.into())]));
         }
         let old = &self.grid;

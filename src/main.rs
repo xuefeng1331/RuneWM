@@ -17,6 +17,7 @@ mod state;
 mod stats;
 mod text;
 mod ui;
+mod xwayland;
 
 use std::{
     error::Error,
@@ -69,6 +70,7 @@ fn run(headless: bool) -> Result<(), Box<dyn Error>> {
     state.set_screen(name, size, refresh);
     state.offer_formats();
     state.poke_stats = Some(stats::start(&handle));
+    state.start_xwayland();
     // in a window, the desktop around it already does these
     if !state.backend.is_window() {
         notes::start(&handle);

@@ -1,4 +1,4 @@
-"""Speaks the Wayland protocol by hand: asks for a screen picture once something changes, and misbehaves on request."""
+"""Speaks the Wayland protocol by hand: asks for screen pictures (well or badly), or to hear when nobody is there."""
 
 import os
 import socket
@@ -71,6 +71,15 @@ def bind(interface, version):
     send(registry, 0, names[interface], interface, version, i)
     return i
 
+
+if "idle" in sys.argv:
+    seat, notifier, note = bind("wl_seat", 1), bind("ext_idle_notifier_v1", 1), new()
+    send(notifier, 1, note, 400, seat)
+    print("idler ready", flush=True)
+    while True:
+        for word in ("idle", "back"):
+            wait(note, word == "back")
+            print("idler", word, flush=True)
 
 shm, output, manager = bind("wl_shm", 1), bind("wl_output", 1), bind("zwlr_screencopy_manager_v1", 3)
 fd = os.memfd_create("x")

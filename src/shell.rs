@@ -42,7 +42,7 @@ pub struct Win {
     /// Where it was, or would be, when floating.
     pub float_rect: Option<Rect>,
     /// The last size the app drew, to notice when it changes its own size.
-    drawn: Size<i32, Logical>,
+    pub drawn: Size<i32, Logical>,
     /// top, bottom, left, right
     pub frame: [Panel; 4],
     /// fills what the app leaves empty
@@ -163,7 +163,7 @@ impl Wm {
     }
 }
 
-fn cells(size: Size<i32, Logical>) -> (i32, i32) {
+pub fn cells(size: Size<i32, Logical>) -> (i32, i32) {
     let up = |px: i32, cell: i32| (px.max(1) + cell - 1) / cell + 2;
     (up(size.w, CW).max(MIN_W), up(size.h, CH).max(MIN_H))
 }
@@ -402,6 +402,25 @@ impl Glyph {
                 }
             }
         }
+        // the ones that can't be seen aren't active either
+        for win in self.wm.wins.iter().filter(|w| w.ws != ws || w.minimized) {
+            match win.window.underlying_surface() {
+                WindowSurface::Wayland(t) => {
+                    t.with_pending_state(|s| s.states.unset(Tl::Activated));
+                    if t.is_initial_configure_sent() {
+                        t.send_pending_configure();
+                    }
+                }
+                WindowSurface::X11(x) => { let _ = x.set_activated(false); }
+            }
+        }
+        // X11 keeps an order of its own, bottom to top
+        if let Some(wm) = &mut self.x11.wm {
+            let order: Vec<_> = self.wm.visible().into_iter().rev().filter_map(|w| w.window.x11_surface().cloned()).collect();
+            if let Err(err) = wm.update_stacking_order_downwards(order.iter()) {
+                warn!("X11 stacking: {err}");
+            }
+        }
         // the space only knows what can be seen; it tells apps which screen they are on
         let seen: Vec<_> = self.wm.visible().iter().rev().map(|w| (w.window.clone(), w.content(screen).loc)).collect();
         let gone: Vec<_> = self.space.elements().filter(|e| !seen.iter().any(|(w, _)| w == *e)).cloned().collect();
@@ -436,7 +455,9 @@ impl Glyph {
         } else if let Some(layer) = layer {
             Some(KeyFocus::Layer(layer))
         } else {
-            self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| KeyFocus::Window(w.window.clone()))
+            // an X11 window has no surface at first, and would never hear that it got the keyboard
+            let ready = |w: &&Win| w.window.wl_surface().is_some();
+            self.wm.focused().and_then(|id| self.wm.get(id)).filter(ready).map(|w| KeyFocus::Window(w.window.clone()))
         };
         self.set_focus(focus);
     }
@@ -583,6 +604,21 @@ impl Glyph {
         }
     }
 
+    /// Some X11 apps only say after they are shown that they are a dialog or can't change size.
+    pub fn float_late(&mut self, id: u64) {
+        let area = self.usable();
+        let Some(win) = self.wm.get_mut(id).filter(|w| !w.floating && wants_float(&w.window)) else { return };
+        win.floating = true;
+        if let Some(x) = win.window.x11_surface() {
+            win.drawn = x.max_size().filter(|max| Some(*max) == x.min_size()).unwrap_or(win.drawn);
+        }
+        let (w, h) = cells(win.drawn);
+        win.float_rect = Some(Rect::centred_in(w, h, area).clamp_to(area));
+        let ws = win.ws;
+        self.wm.trees[ws].remove(id);
+        self.arrange();
+    }
+
     pub fn toggle_float(&mut self, id: u64) {
         let area = self.usable();
         let Some(win) = self.wm.get_mut(id) else { return };
@@ -719,6 +755,10 @@ impl Glyph {
             self.unmap(id);
         }
         self.wm.waiting.retain(|w| w.window.alive());
+        self.x11.loose.retain(|w| w.alive());
+        if !self.awake.is_empty() {
+            self.check_awake();
+        }
         if self.dnd_icon.as_ref().is_some_and(|(icon, _)| !icon.alive()) {
             self.dnd_icon = None;
         }

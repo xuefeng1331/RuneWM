@@ -9,7 +9,7 @@ use smithay::{
     delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
     delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_shm,
     delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
+    delegate_idle_inhibit, delegate_idle_notify, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         LayerSurface, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab, PopupUngrabStrategy, Window,
         WindowSurface, WindowSurfaceType, find_popup_root_surface, get_popup_toplevel_coords, layer_map_for_output,
@@ -46,12 +46,14 @@ use smithay::{
         dmabuf::{DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier, get_dmabuf},
         drm_syncobj::{DrmSyncobjCachedState, DrmSyncobjHandler, DrmSyncobjState},
         fractional_scale::FractionalScaleHandler,
+        idle_inhibit::IdleInhibitHandler,
+        idle_notify::{IdleNotifierHandler, IdleNotifierState},
         input_method::{InputMethodHandler, PopupSurface as ImePopup},
         output::OutputHandler,
         pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint},
         seat::WaylandFocus,
         selection::{
-            SelectionHandler,
+            SelectionHandler, SelectionSource, SelectionTarget,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus,
             },
@@ -336,6 +338,35 @@ impl PointerConstraintsHandler for Glyph {
 }
 delegate_pointer_constraints!(Glyph);
 
+impl IdleNotifierHandler for Glyph {
+    fn idle_notifier_state(&mut self) -> &mut IdleNotifierState<Self> {
+        &mut self.proto.idle
+    }
+}
+delegate_idle_notify!(Glyph);
+
+impl IdleInhibitHandler for Glyph {
+    fn inhibit(&mut self, surface: WlSurface) {
+        self.awake.push(surface);
+        self.check_awake();
+    }
+    fn uninhibit(&mut self, surface: WlSurface) {
+        if let Some(i) = self.awake.iter().position(|s| *s == surface) {
+            self.awake.swap_remove(i);
+        }
+        self.check_awake();
+    }
+}
+delegate_idle_inhibit!(Glyph);
+
+impl Glyph {
+    /// Looks whether anything still keeps the screen on; crashed apps don't say goodbye.
+    pub fn check_awake(&mut self) {
+        self.awake.retain(|s| s.alive());
+        self.proto.idle.set_is_inhibited(!self.awake.is_empty());
+    }
+}
+
 impl FractionalScaleHandler for Glyph {
     fn new_fractional_scale(&mut self, _: WlSurface) {}
 }
@@ -348,6 +379,23 @@ delegate_output!(Glyph);
 
 impl SelectionHandler for Glyph {
     type SelectionUserData = ();
+
+    fn new_selection(&mut self, target: SelectionTarget, source: Option<SelectionSource>, _: Seat<Self>) {
+        if let Some(wm) = &mut self.x11.wm
+            && let Err(err) = wm.new_selection(target, source.map(|s| s.mime_types()))
+        {
+            warn!("could not offer the clipboard to X11 apps: {err}");
+        }
+    }
+
+    /// Only X11 apps leave a selection with us instead of with a Wayland client.
+    fn send_selection(&mut self, target: SelectionTarget, mime: String, fd: OwnedFd, _: Seat<Self>, _: &()) {
+        if let Some(wm) = &mut self.x11.wm
+            && let Err(err) = wm.send_selection(target, mime, fd, self.handle.clone())
+        {
+            warn!("could not paste from an X11 app: {err}");
+        }
+    }
 }
 impl DataDeviceHandler for Glyph {
     fn data_device_state(&self) -> &DataDeviceState {

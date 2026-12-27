@@ -36,6 +36,8 @@ use smithay::{
         selection::{
             data_device::DataDeviceState, primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
+        idle_inhibit::IdleInhibitManagerState,
+        idle_notify::IdleNotifierState,
         shell::{
             kde::decoration::KdeDecorationState,
             wlr_layer::WlrLayerShellState,
@@ -50,11 +52,14 @@ use smithay::{
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
+        xwayland_keyboard_grab::XWaylandKeyboardGrabState,
+        xwayland_shell::XWaylandShellState,
     },
 };
 use tracing::{error, info, warn};
 
 use crate::{
+    xwayland::X11,
     backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock, render::Redraw, screencopy, shell::Wm, stats::Poke,
     text::Fonts, ui::Ui,
 };
@@ -84,6 +89,8 @@ pub struct Protocols {
     pub dmabuf_global: Option<DmabufGlobal>,
     pub syncobj: Option<DrmSyncobjState>,
     pub lock: SessionLockManagerState,
+    pub xwayland_shell: XWaylandShellState,
+    pub idle: IdleNotifierState<Glyph>,
     /// kept alive, never read
     _rest: (
         OutputManagerState, ViewporterState, XdgDecorationState, PresentationState, FractionalScaleManagerState,
@@ -132,6 +139,9 @@ pub struct Glyph {
     pub poke_stats: Option<Poke>,
 
     pub lock: Lock,
+    pub x11: X11,
+    /// windows that keep the screen on, such as a film
+    pub awake: Vec<WlSurface>,
     pub copies: Vec<screencopy::Waiting>,
     /// the session bus, once connected
     pub bus: Option<zbus::Connection>,
@@ -188,6 +198,8 @@ impl Glyph {
         PointerConstraintsState::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
         crate::screencopy::offer(&dh);
+        IdleInhibitManagerState::new::<Self>(&dh);
+        XWaylandKeyboardGrabState::new::<Self>(&dh);
 
         let proto = Protocols {
             compositor: CompositorState::new::<Self>(&dh),
@@ -204,6 +216,8 @@ impl Glyph {
             dmabuf_global: None,
             syncobj: None,
             lock: SessionLockManagerState::new::<Self, _>(&dh, |_| true),
+            xwayland_shell: XWaylandShellState::new::<Self>(&dh),
+            idle: IdleNotifierState::new(&dh, handle.clone()),
             _rest: (
                 OutputManagerState::new_with_xdg_output::<Self>(&dh),
                 ViewporterState::new::<Self>(&dh),
@@ -246,6 +260,8 @@ impl Glyph {
             repeat: None,
             poke_stats: None,
             lock: Lock::default(),
+            x11: X11::default(),
+            awake: Vec::new(),
             copies: Vec::new(),
             bus: None,
             telling: None,
@@ -272,10 +288,13 @@ impl Glyph {
             .env("XCURSOR_THEME", &self.config.cursor)
             .env("XCURSOR_SIZE", self.config.cursor_size.to_string())
             .envs(self.config.env.iter().map(|(k, v)| (k, v)))
-            .env_remove("DISPLAY")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .stdin(std::process::Stdio::null())
             .process_group(0);
+        match self.x11.display {
+            Some(n) => cmd.env("DISPLAY", format!(":{n}")),
+            None => cmd.env_remove("DISPLAY"),
+        };
         match cmd.spawn() {
             // someone has to collect the exit status, or it stays around as a zombie
             Ok(mut child) => { std::thread::spawn(move || child.wait()); }

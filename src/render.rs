@@ -209,6 +209,11 @@ impl Glyph {
             text(renderer, &note.panel, (note.rect.x, note.rect.y), &mut out);
         }
         // menus go over every window, whichever they belong to
+        for window in self.x11.loose.iter().rev() {
+            if let Some(surface) = window.wl_surface() {
+                out.extend(tree(renderer, &surface, window.geometry().loc.to_physical(1), Kind::Unspecified));
+            }
+        }
         for win in seen.iter().filter_map(|id| self.wm.get(*id)) {
             let Some(surface) = win.window.wl_surface() else { continue };
             let base = win.origin(screen) + win.window.geometry().loc;
@@ -303,6 +308,9 @@ impl Glyph {
                 f(lock.wl_surface());
             }
             return;
+        }
+        for surface in self.x11.loose.iter().filter_map(|w| w.wl_surface()) {
+            f(&surface);
         }
         for win in self.wm.visible() {
             if let Some(surface) = win.window.wl_surface() {

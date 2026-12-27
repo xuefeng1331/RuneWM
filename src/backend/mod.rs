@@ -96,6 +96,7 @@ impl Glyph {
         smithay::desktop::layer_map_for_output(output).arrange();
         self.pointer.set_location(self.clamp_to_output(self.pointer.current_location()));
         self.resize_lock();
+        self.dress_x11();
         self.arrange();
     }
 

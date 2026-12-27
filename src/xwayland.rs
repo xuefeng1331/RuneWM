@@ -1,0 +1,313 @@
+//! X11 apps and most games, through Xwayland. Their windows live in the same list as all others.
+
+use std::{os::fd::OwnedFd, process::Stdio, time::Duration};
+
+use smithay::{
+    delegate_xwayland_keyboard_grab, delegate_xwayland_shell,
+    desktop::Window,
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_server::protocol::wl_surface::WlSurface,
+    },
+    utils::{Logical, Rectangle},
+    wayland::{
+        selection::{
+            SelectionTarget,
+            data_device::{
+                clear_data_device_selection, current_data_device_selection_userdata, request_data_device_client_selection,
+                set_data_device_selection,
+            },
+            primary_selection::{
+                clear_primary_selection, current_primary_selection_userdata, request_primary_client_selection,
+                set_primary_selection,
+            },
+        },
+        xwayland_keyboard_grab::XWaylandKeyboardGrabHandler,
+        xwayland_shell::{XWaylandShellHandler, XWaylandShellState},
+    },
+    xwayland::{
+        X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler,
+        xwm::{Reorder, ResizeEdge, WmWindowProperty, XwmId},
+    },
+};
+use tracing::{info, warn};
+
+use crate::{
+    handlers::KeyFocus,
+    input::Edges,
+    shell::{Waiting, cells},
+    state::Glyph,
+};
+
+#[derive(Default)]
+pub struct X11 {
+    pub display: Option<u32>,
+    pub wm: Option<X11Wm>,
+    /// menus, tooltips and the like, which place themselves; bottom to top
+    pub loose: Vec<X11Surface>,
+}
+
+impl Glyph {
+    pub fn start_xwayland(&mut self) {
+        let env = std::iter::empty::<(String, String)>();
+        let (server, client) = match XWayland::spawn(&self.dh, None, env, true, Stdio::null(), Stdio::null(), |_| {}) {
+            Ok(started) => started,
+            Err(err) => {
+                warn!("no X11 apps, Xwayland did not start: {err}");
+                return;
+            }
+        };
+        self.x11.display = Some(server.display_number());
+        let added = self.handle.clone().insert_source(server, move |event, _, state| match event {
+            XWaylandEvent::Ready { x11_socket, display_number } => {
+                match X11Wm::start_wm(state.handle.clone(), x11_socket, client.clone()) {
+                    Ok(wm) => {
+                        info!("X11 apps on :{display_number}");
+                        state.x11.wm = Some(wm);
+                        state.dress_x11();
+                    }
+                    Err(err) => warn!("no X11 apps: {err}"),
+                }
+            }
+            XWaylandEvent::Error => {
+                warn!("Xwayland stopped while starting");
+                state.x11 = X11::default();
+            }
+        });
+        if let Err(err) = added {
+            warn!("no X11 apps: {err}");
+        }
+    }
+
+    /// The arrow over X11 windows that don't set one, and which screen is the main one.
+    pub fn dress_x11(&mut self) {
+        let Some(wm) = &mut self.x11.wm else { return };
+        // smithay skips every event that follows this request, until the next one: so never last
+        if let Err(err) = wm.set_randr_primary_output(self.output.as_ref()) {
+            tracing::debug!("no main screen for X11 apps: {err}");
+        }
+        let image = &self.cursor.frame(Default::default(), Duration::ZERO).0.image;
+        let size = (image.width as u16, image.height as u16).into();
+        if let Err(err) = wm.set_cursor(&image.pixels_rgba, size, (image.xhot as u16, image.yhot as u16).into()) {
+            warn!("no arrow for X11 apps: {err}");
+        }
+    }
+
+    fn x11_id(&self, surface: &X11Surface) -> Option<u64> {
+        self.wm.wins.iter().find(|w| w.window.x11_surface() == Some(surface)).map(|w| w.id)
+    }
+
+    /// The window an X11 app may drag now: only while the button is down on one of its own.
+    fn x11_drag(&self, surface: &X11Surface) -> Option<u64> {
+        let (focus, _) = self.pointer.grab_start_data()?.focus?;
+        (Some(focus) == surface.wl_surface()).then(|| self.x11_id(surface)).flatten()
+    }
+}
+
+impl XWaylandShellHandler for Glyph {
+    fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
+        &mut self.proto.xwayland_shell
+    }
+    /// Only from here on is there something to draw and to type into.
+    fn surface_associated(&mut self, _: XwmId, _: WlSurface, _: X11Surface) {
+        self.refocus();
+        self.queue_redraw();
+    }
+}
+delegate_xwayland_shell!(Glyph);
+
+impl XWaylandKeyboardGrabHandler for Glyph {
+    fn keyboard_focus_for_xsurface(&self, surface: &WlSurface) -> Option<KeyFocus> {
+        self.wm.window_of(surface).map(|w| KeyFocus::Window(w.clone()))
+    }
+}
+delegate_xwayland_keyboard_grab!(Glyph);
+
+impl XwmHandler for Glyph {
+    fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
+        self.x11.wm.as_mut().expect("X11 events only come while it runs")
+    }
+
+    fn new_window(&mut self, _: XwmId, _: X11Surface) {}
+    fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
+
+    fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Err(err) = window.set_mapped(true) {
+            warn!("X11 window: {err}");
+            return;
+        }
+        if self.x11_id(&window).is_some() {
+            return;
+        }
+        // old games don't ask for fullscreen, they make a bare window as big as the screen
+        let fills = window.is_decorated() && window.geometry().size == self.output_size();
+        let (fullscreen, maximized) = (window.is_fullscreen() || fills, window.is_maximized());
+        self.map(Waiting { window: Window::new_x11_window(window), fullscreen, maximized });
+    }
+
+    fn mapped_override_redirect_window(&mut self, _: XwmId, window: X11Surface) {
+        self.x11.loose.push(window);
+        self.queue_redraw();
+    }
+
+    fn unmapped_window(&mut self, _: XwmId, window: X11Surface) {
+        self.x11.loose.retain(|w| *w != window);
+        if let Some(id) = self.x11_id(&window) {
+            self.unmap(id);
+        }
+        if !window.is_override_redirect() {
+            let _ = window.set_mapped(false);
+        }
+        self.queue_redraw();
+        self.pointer_moved();
+    }
+
+    fn destroyed_window(&mut self, xwm: XwmId, window: X11Surface) {
+        self.unmapped_window(xwm, window);
+    }
+
+    fn configure_request(
+        &mut self, _: XwmId, window: X11Surface, x: Option<i32>, y: Option<i32>, w: Option<u32>, h: Option<u32>,
+        _: Option<Reorder>,
+    ) {
+        let mut asked = window.geometry();
+        asked.size = (w.map_or(asked.size.w, |w| w as i32), h.map_or(asked.size.h, |h| h as i32)).into();
+        let Some(id) = self.x11_id(&window) else {
+            asked.loc = (x.unwrap_or(asked.loc.x), y.unwrap_or(asked.loc.y)).into();
+            let _ = window.configure(asked);
+            return;
+        };
+        // windows don't choose their place here, and only floating ones their size
+        let area = self.usable();
+        let dragged = self.drag.as_ref().is_some_and(|d| d.id() == id);
+        let win = self.wm.get_mut(id).unwrap();
+        if win.floating && !win.maximized && !win.fullscreen && !dragged && asked.size != window.geometry().size {
+            let (w, h) = cells(asked.size);
+            win.float_rect = Some(crate::layout::Rect::new(win.rect.x, win.rect.y, w, h).clamp_to(area));
+            win.drawn = asked.size;
+            self.arrange();
+        }
+        // it waits for an answer, also when that is no
+        let _ = window.configure(None);
+    }
+
+    fn configure_notify(&mut self, _: XwmId, window: X11Surface, _: Rectangle<i32, Logical>, above: Option<u32>) {
+        if let Some(i) = self.x11.loose.iter().position(|w| *w == window) {
+            let window = self.x11.loose.remove(i);
+            let to = above.and_then(|a| self.x11.loose.iter().position(|w| w.window_id() == a)).map_or(i, |below| below + 1);
+            self.x11.loose.insert(to.min(self.x11.loose.len()), window);
+            self.queue_redraw();
+        }
+    }
+
+    fn property_notify(&mut self, _: XwmId, window: X11Surface, property: WmWindowProperty) {
+        use WmWindowProperty as P;
+        match property {
+            P::Title => self.queue_redraw(),
+            P::NormalHints | P::TransientFor | P::WindowType => {
+                if let Some(id) = self.x11_id(&window) {
+                    self.float_late(id);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn maximize_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.set_maximized(id, true);
+        }
+    }
+    fn unmaximize_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.set_maximized(id, false);
+        }
+    }
+    fn fullscreen_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.set_fullscreen(id, true);
+        }
+    }
+    fn unfullscreen_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.set_fullscreen(id, false);
+        }
+    }
+    fn minimize_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.minimize(id);
+        }
+    }
+    fn unminimize_request(&mut self, _: XwmId, window: X11Surface) {
+        if let Some(id) = self.x11_id(&window) {
+            self.show(id);
+        }
+    }
+
+    fn move_request(&mut self, _: XwmId, window: X11Surface, _: u32) {
+        if let Some(id) = self.x11_drag(&window) {
+            self.start_move(id);
+        }
+    }
+    fn resize_request(&mut self, _: XwmId, window: X11Surface, _: u32, edge: ResizeEdge) {
+        use ResizeEdge as E;
+        if let Some(id) = self.x11_drag(&window) {
+            self.start_resize(id, Edges {
+                left: matches!(edge, E::Left | E::TopLeft | E::BottomLeft),
+                right: matches!(edge, E::Right | E::TopRight | E::BottomRight),
+                top: matches!(edge, E::Top | E::TopLeft | E::TopRight),
+                bottom: matches!(edge, E::Bottom | E::BottomLeft | E::BottomRight),
+            });
+        }
+    }
+
+    // ---- the clipboard, shared both ways
+
+    fn allow_selection_access(&mut self, _: XwmId, _: SelectionTarget) -> bool {
+        // the same rule as for Wayland apps: only the one in front may look
+        matches!(self.keyboard.current_focus(), Some(KeyFocus::Window(w)) if w.is_x11())
+    }
+
+    fn send_selection(&mut self, _: XwmId, target: SelectionTarget, mime: String, fd: OwnedFd) {
+        let sent = match target {
+            SelectionTarget::Clipboard => request_data_device_client_selection(&self.seat, mime, fd).map_err(|e| e.to_string()),
+            SelectionTarget::Primary => request_primary_client_selection(&self.seat, mime, fd).map_err(|e| e.to_string()),
+        };
+        if let Err(err) = sent {
+            info!("nothing to paste into an X11 app: {err}");
+        }
+    }
+
+    fn new_selection(&mut self, _: XwmId, target: SelectionTarget, mimes: Vec<String>) {
+        match target {
+            SelectionTarget::Clipboard => set_data_device_selection(&self.dh, &self.seat, mimes, ()),
+            SelectionTarget::Primary => set_primary_selection(&self.dh, &self.seat, mimes, ()),
+        }
+    }
+
+    fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
+        match target {
+            SelectionTarget::Clipboard if current_data_device_selection_userdata(&self.seat).is_some() => {
+                clear_data_device_selection(&self.dh, &self.seat);
+            }
+            SelectionTarget::Primary if current_primary_selection_userdata(&self.seat).is_some() => {
+                clear_primary_selection(&self.dh, &self.seat);
+            }
+            _ => {}
+        }
+    }
+
+    fn disconnected(&mut self, _: XwmId) {
+        warn!("Xwayland is gone, starting it again");
+        self.x11 = X11::default();
+        let gone: Vec<_> = self.wm.wins.iter().filter(|w| w.window.is_x11()).map(|w| w.id).collect();
+        for id in gone {
+            self.unmap(id);
+        }
+        let again = |_, _: &mut (), state: &mut Glyph| {
+            state.start_xwayland();
+            TimeoutAction::Drop
+        };
+        let _ = self.handle.insert_source(Timer::from_duration(Duration::from_secs(1)), again);
+    }
+}
