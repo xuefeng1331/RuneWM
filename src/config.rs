@@ -62,7 +62,7 @@ named!(BarStyle { Pills = "pills", Solid = "solid", Slim = "slim" });
 named!(/// How windows come and go.
     Effect { Runes = "runes", Pop = "pop", Slide = "slide", Fade = "fade", Own = "own", Off = "off" });
 named!(/// What shows where a window can be seen through.
-    Behind { Glass = "glass", Clear = "clear", Colour = "color" });
+    Behind { Clear = "clear", Colour = "color" });
 named!(/// How workspaces change.
     Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
 named!(/// What becomes of a window that has no wish of its own.
@@ -148,8 +148,6 @@ pub struct Look {
     pub shadow_strength: i32,
     pub shadow_color: Rgb,
     pub behind: Behind,
-    pub glass_blur: i32,
-    pub glass_tint: i32,
     pub title: Title,
     pub title_text: String,
     pub buttons: Buttons,
@@ -304,9 +302,7 @@ impl Default for Look {
             shadow: 20,
             shadow_strength: 35,
             shadow_color: 0,
-            behind: Behind::Glass,
-            glass_blur: 24,
-            glass_tint: 45,
+            behind: Behind::Clear,
             title: Title::Left,
             title_text: "{title}".into(),
             buttons: Buttons::Icons,
@@ -544,7 +540,7 @@ fields! {
     "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "radius" => look.radius,
     "frame_colors" => look.frame_colors, "frame_colors_inactive" => look.frame_colors_inactive, "frame_spin" => look.frame_spin,
     "shadow" => look.shadow, "shadow_strength" => look.shadow_strength, "shadow_color" => look.shadow_color,
-    "behind" => look.behind, "glass_blur" => look.glass_blur, "glass_tint" => look.glass_tint,
+    "behind" => look.behind,
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,

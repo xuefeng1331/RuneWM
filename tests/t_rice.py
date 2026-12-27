@@ -1,4 +1,4 @@
-"""Looks for people who want more: frames with many colours, glass, shadows, own shaders, and a look for each window."""
+"""Looks for people who want more: frames with many colours, see-through windows, shadows, own shaders, and a look for each window."""
 
 import json
 import time
@@ -160,20 +160,19 @@ def test_look_of_one(n):
 test_look_of_one.nest = dict(config=NEW)
 
 
-def test_glass(n):
-    setup(n, "opacity = 50\nopacity_inactive = 50\nbehind = clear\nglass_tint = 0\nwallpaper = plain\nbackground = #ffffff\nshadow = 0")
+def test_see_through(n):
+    setup(n, "opacity = 50\nopacity_inactive = 50\nbehind = clear\nwallpaper = plain\nbackground = #ffffff\nshadow = 0")
     n.app("a", "--color", "#000000")
     n.settle()
     clear = pixels(n)(700, 600)
     assert near(clear, (128, 128, 128), 30), clear
-    for look in ["behind = glass\nglass_blur = 60", "behind = glass\nglass_blur = 0\nglass_tint = 100", "behind = color", "behind = glass\nbar_opacity = 20\nbar_margin = 20", "behind = glass\nscale = 1.5",
-                 "behind = glass\nrotate = 90"]:
+    for look in ["behind = color", "behind = clear\nbar_opacity = 20\nbar_margin = 20", "behind = clear\nscale = 1.5", "behind = color\nrotate = 90"]:
         setup(n, "opacity = 50\nopacity_inactive = 50\n" + look)
         n.until(lambda: all(w.drawn == w.content[2:] for w in n.state()), f"it to fit in {look!r}")
         n.still()
         clicks_land(n, "a")
     # a float over a tile, both see-through, moved around
-    setup(n, "opacity = 40\nopacity_inactive = 40\nbehind = glass\nanimations = on\nsnow = on")
+    setup(n, "opacity = 40\nopacity_inactive = 40\nbehind = clear\nanimations = on\nsnow = on")
     n.app("b", "--fixed", "400x300")
     for i in range(6):
         n.msg("do", "push left" if i % 2 else "push down")
@@ -182,4 +181,4 @@ def test_glass(n):
     assert json.loads(n.msg("json"))["windows"]
 
 
-test_glass.nest = dict(config=NEW)
+test_see_through.nest = dict(config=NEW)

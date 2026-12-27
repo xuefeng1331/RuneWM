@@ -1,4 +1,4 @@
-//! What the graphics card draws by itself: lines around windows, their shadows, round corners and frosted glass.
+//! What the graphics card draws by itself: lines around windows, their shadows, and round corners.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -342,7 +342,6 @@ pub struct Trim {
     pub shadow: [Id; 4],
     /// behind the title, behind the app, and what makes it darker
     pub row: Id,
-    pub under_row: Id,
     pub back: Id,
     pub shade: Id,
 }
@@ -350,7 +349,7 @@ pub struct Trim {
 impl Default for Trim {
     fn default() -> Self {
         let four = || std::array::from_fn(|_| Id::new());
-        Self { ring: four(), shadow: four(), row: Id::new(), under_row: Id::new(), back: Id::new(), shade: Id::new() }
+        Self { ring: four(), shadow: four(), row: Id::new(), back: Id::new(), shade: Id::new() }
     }
 }
 

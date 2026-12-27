@@ -262,7 +262,7 @@ pub struct Preview {
     pub going: Option<Run>,
 }
 
-/// The edge of a pane of glass, with runes along it.
+/// An empty pane with runes along its edge.
 pub fn preview(size: (i32, i32), look: &Look, fonts: &mut Fonts) -> Canvas {
     let (w, h) = size;
     let (t, gap) = (&look.theme, look.gaps / 2);

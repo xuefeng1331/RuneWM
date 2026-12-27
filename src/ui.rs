@@ -7,7 +7,7 @@ use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 use crate::{
     snap::Preview,
     canvas::{Canvas, Picture, Px, px},
-    config::{Bar, BarStyle, Behind, Look, Module},
+    config::{Bar, BarStyle, Look, Module},
     menu::Menu,
     motion::{Run, Shot, lerp},
     notes::{Note, Leaving},
@@ -50,9 +50,6 @@ pub struct Ui {
     pub bar: Picture,
     /// where on screen each part of the bar was drawn
     pub parts: Vec<(Px, BarPart)>,
-    /// where the bar is made of glass, and how round
-    pub panes: Vec<(Px, i32)>,
-    pub pane_ids: Vec<Id>,
     /// the chip on the current workspace: where it came from, where it goes
     chip: (f32, usize, Option<Run>),
     pub wallpaper: Panel,
@@ -92,7 +89,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), panes: Vec::new(), pane_ids: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
+            bar: Picture::default(), parts: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, language: String::new(), mode: String::new(),
         }
@@ -291,11 +288,6 @@ impl Ui {
         // a bar away from the edges is a pill itself
         let bend = if look.bar_margin > 0 && !slim { look.radius.min(strip.size.h / 2) } else { 0 };
         let pills = look.bar_style == BarStyle::Pills;
-        self.panes = match look.bar_opacity < 100 && look.behind == Behind::Glass {
-            true if pills => spots.iter().map(|r| (on_screen(r), 8)).collect(),
-            true => vec![(strip, bend)],
-            false => Vec::new(),
-        };
 
         let t = look.theme;
         let used: Vec<bool> = (0..slots).map(|ws| wm.occupied(ws)).collect();

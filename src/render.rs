@@ -47,7 +47,7 @@ use crate::{
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
-    motion::{Fx, Ghost, Glass, Moves, Run, ease, pose},
+    motion::{Fx, Ghost, Moves, Run, Shown, ease, pose},
     shapes::{self, Blend, Clip, Paint, Rounded, Shape, Trim, inset},
     shell::Win,
     snap::{self, Preview},
@@ -64,18 +64,18 @@ render_elements! {
     Rounded=Rounded,
     Text=MemoryRenderBufferRenderElement<GlesRenderer>,
     Solid=SolidColorRenderElement,
-    Glass=Glass,
+    Shown=Shown,
     Shape=Shape,
 }
 
 render_elements! {
-    /// What goes to the monitor: everything as big as the user wants it, under a tinted glass.
+    /// What goes to the monitor: everything as big as the user wants it, in the light the user wants.
     pub Final<=GlesRenderer>;
     Elem=RescaleRenderElement<Elem>,
     Tint=Tint,
 }
 
-/// Colours the light of the whole screen, as real glass would: each part of it is multiplied.
+/// Colours the light of the whole screen, as a colour filter would: each part of it is multiplied.
 pub struct Tint {
     id: Id,
     area: Rectangle<i32, Physical>,
@@ -331,9 +331,6 @@ impl Pen<'_> {
             let row = px(whole.loc.x, whole.loc.y, whole.size.w, to.loc.y - whole.loc.y);
             let paint = Paint { area: whole, radius, blend: Blend::of(&[look.theme.background], 0.0), ..Paint::default() };
             self.shape(std::slice::from_ref(&win.trim.row), [row], &paint, alpha * solid_part, out);
-            if solid_part < 1.0 && look.behind == Behind::Glass {
-                out.extend(self.fx.pane(&win.trim.under_row, row, edge, alpha, self.screen));
-            }
         }
         // on tiles a shadow would only make the others dirty
         let below = if win.floating && !win.maximized { out } else { under };
@@ -346,13 +343,10 @@ impl Pen<'_> {
     fn behind(&self, look: &Look, trim: &Trim, at: Px, edge: Clip, solid_part: f32, empty: bool, out: &mut Vec<Elem>) {
         let paint = Paint { area: edge.area, radius: edge.radius, blend: Blend::of(&[look.theme.background], 0.0), ..Paint::default() };
         let plain = |alpha: f32, out: &mut Vec<Elem>| self.shape(std::slice::from_ref(&trim.back), [at], &paint, alpha, out);
-        match look.behind {
-            Behind::Colour => plain(1.0, out),
-            Behind::Clear => if empty { plain(solid_part, out) },
-            Behind::Glass => match self.fx.pane(&trim.back, at, edge, 1.0, self.screen) {
-                Some(pane) => out.push(pane),
-                None => plain(1.0, out),
-            },
+        if look.behind == Behind::Colour {
+            plain(1.0, out);
+        } else if empty {
+            plain(solid_part, out);
         }
     }
 
@@ -723,10 +717,6 @@ impl Rune {
         layers(pen.renderer, Layer::Top, &mut chrome);
         if bar.size.h > 0 {
             picture(pen.renderer, &ui.bar.buffer, bar.loc, None, 1.0, &mut chrome);
-            ui.pane_ids.resize_with(ui.panes.len().max(ui.pane_ids.len()), Id::new);
-            for (id, (at, radius)) in ui.pane_ids.iter().zip(&ui.panes) {
-                chrome.extend(pen.fx.pane(id, *at, Clip { area: *at, radius: *radius as f32 }, 1.0, screen));
-            }
         }
         let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
         out.extend(first);
@@ -804,13 +794,6 @@ impl Rune {
             None => out.extend(paper),
         }
         let turning = pen.turning;
-        // what is behind the glass, for the next frame
-        if fx.as_ref().is_some_and(|fx| fx.frosty.get()) {
-            let mut behind = Vec::new();
-            layers(renderer, Layer::Background, &mut behind);
-            picture(renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut behind);
-            *moving |= fx.as_mut().unwrap().frost(renderer, behind, screen, look);
-        }
         if falling && !*moving {
             self.wake_in(1, Duration::from_millis(33));
         }

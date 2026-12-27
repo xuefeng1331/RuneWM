@@ -211,10 +211,7 @@ pub const PAGES: &[Page] = &[
             s("opacity", "Opacity of the active window", n(20.0, 100.0, 5.0, "%"), "Less than 100% lets the wallpaper shine through"),
             s("opacity_inactive", "Opacity of other windows", n(20.0, 100.0, 5.0, "%"), "The same for windows that are not active"),
             s("darken", "Darken other windows", n(0.0, 80.0, 5.0, "%|not at all"), "Makes it easier to see which window is active"),
-            s("behind", "Behind see-through windows", Names(Behind::NAMES), "Glass blurs what is behind, clear shows it as it is")
-                .note("glass is the wallpaper, blurred; clear is whatever is there; color is the background color"),
-            s("glass_blur", "Glass blur", n(0.0, 100.0, 4.0, "px|none"), "How blurred it is behind the glass").when("behind=glass"),
-            s("glass_tint", "Glass tint", n(0.0, 100.0, 5.0, "%|none"), "How much background color is in the glass").when("behind=glass"),
+            s("behind", "Behind see-through windows", Names(Behind::NAMES), "Clear shows what is there, color is only the background color"),
         ]),
         g("Behavior", &[
             s("new_windows", "New windows", Names(NewWindows::NAMES), "Tiles fill the screen, floating windows lie on top"),

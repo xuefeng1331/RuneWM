@@ -1,11 +1,6 @@
 //! Movement: how things come, go and change places.
 
-use std::{
-    cell::Cell,
-    hash::{DefaultHasher, Hash, Hasher},
-    rc::Rc,
-    time::Duration,
-};
+use std::{rc::Rc, time::Duration};
 
 use smithay::{
     backend::{
@@ -187,15 +182,10 @@ pub struct Shot {
 
 const SHADES: &str = " .:-=+*#%@";
 
-/// How much smaller the blurred picture behind the glass is.
-const FROST: i32 = 4;
-
 /// What the shaders need besides the picture.
 pub struct Fx {
     runes: Option<GlesTexProgram>,
     pub clip: Option<GlesTexProgram>,
-    /// made when there is glass for the first time; nothing in it when it doesn't work
-    blur: Option<Option<GlesTexProgram>>,
     pub shape: Option<GlesPixelProgram>,
     /// the user's own, for windows and for the whole screen
     effect: Option<GlesTexProgram>,
@@ -208,11 +198,6 @@ pub struct Fx {
     /// how many come after the shades
     magic: usize,
     frame: usize,
-    /// what lies under the windows, blurred, what it was made of, and how often it was made
-    frost: Option<(u64, Shot)>,
-    frosts: usize,
-    /// something of it would be seen
-    pub frosty: Cell<bool>,
 }
 
 /// Compiles a shader for pictures. All of them can cut round corners.
@@ -266,14 +251,12 @@ impl Fx {
             canvas
         });
         Self {
-            runes, clip, blur: None, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0, frost: None, frosts: 0,
-            frosty: Cell::new(false),
+            runes, clip, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0,
         }
     }
 
     pub fn next_frame(&mut self) {
         self.frame += 1;
-        self.frosty.set(false);
     }
 
     /// Paints elements, given at (0, 0) and cut to `size`, into a picture of their own, on `back` if there is one.
@@ -366,70 +349,14 @@ impl Fx {
 
     fn element(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>, program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>) -> Elem {
         let src = Rectangle::from_size((shot.size.w as f64, shot.size.h as f64).into());
-        Glass {
+        Shown {
             id: shot.id.clone(), shot: shot.clone(), src, at: at.to_physical(1), alpha: alpha.clamp(0.0, 1.0), clip, program, commit: CommitCounter::from(self.frame),
         }.into()
-    }
-
-    // ---- frosted glass
-
-    /// Makes the picture behind the glass, if what it shows has changed. Returns whether it did.
-    pub fn frost(&mut self, renderer: &mut GlesRenderer, behind: Vec<Elem>, screen: Size<i32, Logical>, look: &Look) -> bool {
-        let blur = self.blur.get_or_insert_with(|| {
-            use UniformType::{_2f, _4f};
-            texture_shader(renderer, include_str!("blur.frag"), &[("full", _2f), ("step_", _2f), ("stain", _4f)])
-        });
-        let Some(blur) = blur.clone() else { return false };
-        let mut hasher = DefaultHasher::new();
-        for elem in &behind {
-            (elem.id(), format!("{:?}", elem.current_commit()), format!("{:?}", elem.geometry(1.0.into()))).hash(&mut hasher);
-        }
-        (screen.w, screen.h, look.glass_blur, look.glass_tint, look.theme.background).hash(&mut hasher);
-        let key = hasher.finish();
-        if self.frost.as_ref().is_some_and(|(old, _)| *old == key) {
-            return false;
-        }
-        let size = Size::<i32, Logical>::from(((screen.w / FROST).max(1), (screen.h / FROST).max(1)));
-        let full = Size::<i32, Buffer>::from((size.w, size.h));
-        let small = crate::render::zoomed(behind, 1.0 / FROST as f64);
-        let old = self.frost.take().map(|(_, shot)| shot);
-        let Some(mut from) = self.paint(renderer, size, full, &small, old) else { return false };
-        let mut spare = None;
-        // three rounds of a small blur look like one big one
-        let apart = look.glass_blur as f32 / 27.0;
-        let [r, g, b, _] = shapes::parts(look.theme.background);
-        for round in 0..6 {
-            let (x, y) = if round % 2 == 0 { (apart, 0.0) } else { (0.0, apart) };
-            let stain = if round == 5 { look.glass_tint as f32 / 100.0 } else { 0.0 };
-            let uniforms = vec![
-                Uniform::new("full", pair(full.w, full.h)), Uniform::new("step_", UniformValue::_2f(x, y)),
-                Uniform::new("stain", UniformValue::_4f(r, g, b, stain)),
-            ];
-            let elem = self.element(&from, Rectangle::from_size(size), 1.0, None, Some((blur.clone(), uniforms)));
-            let Some(to) = self.paint(renderer, size, full, &[elem], spare.take()) else { return false };
-            spare = Some(std::mem::replace(&mut from, to));
-        }
-        self.frosts += 1;
-        self.frost = Some((key, from));
-        true
-    }
-
-    /// A pane of frosted glass, if the picture behind it has been made. It will be for the next frame.
-    pub fn pane(&self, id: &Id, at: Px, clip: Clip, alpha: f32, screen: Size<i32, Logical>) -> Option<Elem> {
-        self.frosty.set(true);
-        let (_, shot) = self.frost.as_ref()?;
-        let at = at.intersection(Rectangle::from_size(screen)).filter(|r| !r.is_empty())?;
-        let part = |n: i32| n as f64 / FROST as f64;
-        let src = Rectangle::new((part(at.loc.x), part(at.loc.y)).into(), (part(at.size.w), part(at.size.h)).into());
-        Some(Glass {
-            id: id.clone(), shot: shot.clone(), src, at: at.to_physical(1), alpha, clip: Some(clip),
-            program: self.clip.clone().map(|p| (p, Vec::new())), commit: CommitCounter::from(self.frosts * 1001 + (alpha * 1000.0) as usize),
-        }.into())
     }
 }
 
 /// A [`Shot`] on its way to the screen.
-pub struct Glass {
+pub struct Shown {
     id: Id,
     shot: Shot,
     src: Rectangle<f64, Buffer>,
@@ -440,7 +367,7 @@ pub struct Glass {
     commit: CommitCounter,
 }
 
-impl Element for Glass {
+impl Element for Shown {
     fn id(&self) -> &Id {
         &self.id
     }
@@ -461,7 +388,7 @@ impl Element for Glass {
     }
 }
 
-impl RenderElement<GlesRenderer> for Glass {
+impl RenderElement<GlesRenderer> for Shown {
     fn draw(
         &self, frame: &mut GlesFrame<'_, '_>, src: Rectangle<f64, Buffer>, dst: Rectangle<i32, Physical>,
         damage: &[Rectangle<i32, Physical>], opaque: &[Rectangle<i32, Physical>],
