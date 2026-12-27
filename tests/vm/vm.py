@@ -1,0 +1,63 @@
+"""A virtual PC with its own monitor, keyboard and mouse, to test what a hidden session can't: the real screen.
+Needs QEMU: installed (qemu-system-x86, qemu-hw-display-virtio-vga), or its packages unpacked in $GLYPHWM_QEMU."""
+import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+Q = Path(os.environ.get("GLYPHWM_QEMU", "/")) / "usr"
+BIN = str(HERE.parents[1] / "target/debug/glyphwm")
+
+class VM:
+    def __init__(self, gpu="virtio-vga,xres=1280,yres=800"):
+        self.d = Path(tempfile.mkdtemp(prefix="glyphwm-vm-"))
+        subprocess.run(["bash", HERE / "mkinit.sh", self.d / "init", self.d / "init.img"], check=True)
+        env = dict(os.environ, LD_LIBRARY_PATH=str(Q / "lib"), QEMU_MODULE_DIR=str(Q / "lib/qemu"))
+        self.p = subprocess.Popen([Q / "bin/qemu-system-x86_64", "-L", Q / "share/qemu", "-L", Q / "share/seabios", "-L", Q / "share/qemu-firmware",
+            "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", "2048", "-nodefaults", "-no-user-config", "-nic", "none", "-display", "none",
+            "-device", gpu, "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci", "-device", "virtio-tablet-pci",
+            "-kernel", next(Path("/boot").glob("vmlinuz-*")), "-initrd", self.d / "init.img", "-append", "console=ttyS0 quiet loglevel=4 panic=-1 vt.global_cursor_default=0",
+            "-virtfs", "local,path=/,mount_tag=root,security_model=none,readonly=on,multidevs=remap",
+            "-serial", f"file:{self.d}/console", "-serial", f"unix:{self.d}/shell,server=on,wait=off", "-qmp", f"unix:{self.d}/qmp,server=on,wait=off"],
+            env=env, stdout=open(self.d / "qemu", "w"), stderr=subprocess.STDOUT, start_new_session=True)
+        self.q = self.connect("qmp"); self.qf = self.q.makefile("rw"); self.qf.readline(); self.qmp("qmp_capabilities")
+        self.s = self.connect("shell"); self.s.settimeout(30)
+        end = time.time() + 40
+        while "guest is up" not in self.console():
+            assert time.time() < end and self.p.poll() is None, "no boot\n" + self.console()[-3000:] + (self.d / "qemu").read_text()
+            time.sleep(.1)
+        time.sleep(.3)
+    def console(self): return (self.d / "console").read_text(errors="replace")
+    def connect(self, name):
+        for _ in range(100):
+            try:
+                s = socket.socket(socket.AF_UNIX); s.connect(str(self.d / name)); return s
+            except OSError: time.sleep(.05)
+        raise RuntimeError((self.d / "qemu").read_text())
+    def qmp(self, cmd, **args):
+        self.qf.write(json.dumps(dict(execute=cmd, arguments=args)) + "\n"); self.qf.flush()
+        while True:
+            r = json.loads(self.qf.readline())
+            if "return" in r: return r["return"]
+            if "error" in r: raise RuntimeError(r["error"])
+    def run(self, cmd, timeout=30):
+        self.s.settimeout(timeout); self.s.sendall(cmd.encode() + b"\n"); got = b""
+        while not (m := re.search(rb"<<done (\d+)>>", got)): got += self.s.recv(65536)
+        out = got[:m.start()].decode(errors="replace").replace("\r", "")
+        return "\n".join(l for l in out.split("\n") if l.strip() and l.strip() != cmd.strip())
+    def shot(self, png):
+        self.qmp("screendump", filename=str(self.d / "s.ppm")); subprocess.run(["magick", self.d / "s.ppm", png], check=True)
+    def key(self, *names):
+        ev = lambda n, d: dict(type="key", data=dict(down=d, key=dict(type="qcode", data=n)))
+        self.qmp("input-send-event", events=[ev(n, True) for n in names]); time.sleep(.03)
+        self.qmp("input-send-event", events=[ev(n, False) for n in reversed(names)]); time.sleep(.03)
+    def type(self, text):
+        for c in text: self.key({" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash"}.get(c, c))
+    def move(self, dx, dy): self.qmp("input-send-event", events=[dict(type="rel", data=dict(axis=a, value=v)) for a, v in (("x", dx), ("y", dy))]); time.sleep(.02)
+    def button(self, down, b="left"): self.qmp("input-send-event", events=[dict(type="btn", data=dict(down=down, button=b))]); time.sleep(.03)
+    def start(self, env=""):
+        self.run(f"openvt -f -c 3 -s -- env RUST_BACKTRACE=1 {env} {BIN}")
+    def log(self): return self.run("cat /run/state/glyphwm/log")
+    def msg(self, *a): return self.run("env WAYLAND_DISPLAY=$(ls /run/user/0 | grep -m1 -x 'wayland-[0-9]') " + BIN + " msg " + " ".join(map(str, a)))
+    def __enter__(self): return self
+    def __exit__(self, *_):
+        os.killpg(self.p.pid, signal.SIGKILL); self.p.wait(); shutil.rmtree(self.d, ignore_errors=True)

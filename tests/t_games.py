@@ -188,8 +188,9 @@ def test_fullscreen_game_x11(n):
 def test_gpu_programs(n):
     n.spawn(["/usr/bin/vkcube", "--wsi", "wayland"])
     n.until(lambda: len(n.settle()) == 1, "vkcube")
-    n.spawn(["/usr/bin/es2gears_wayland"])
-    n.until(lambda: len(n.settle()) == 2, "es2gears")
+    # not es2gears: it waits forever when the driver has already read the message it waits for
+    n.spawn(["/usr/bin/mpv", "--no-config", "--no-audio", "--really-quiet", "--loop", "--gpu-context=wayland", "av://lavfi:testsrc2=size=960x540:rate=60"])
+    n.until(lambda: len(n.settle()) == 2, "mpv")
     n.use_x11()
     n.spawn(["/usr/bin/vkcube", "--wsi", "xcb"])
     n.until(lambda: len(n.settle()) == 3, "vkcube on X11")
@@ -228,7 +229,8 @@ def test_wine(n):
     n.use_x11()
     n.env |= dict(WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
     n.spawn(["/usr/bin/wine", "notepad"])
-    n.until(lambda: any("Notepad" in w.title for w in n.settle()), "notepad", 50)
+    # the first start also shows a "please wait" window
+    n.until(lambda: ["Notepad" in w.title for w in n.settle()] == [True], "notepad", 50)
     time.sleep(1)
     n.keys("h"), n.keys("i")
     n.keys("alt", "f")
@@ -237,7 +239,7 @@ def test_wine(n):
     n.until(lambda: not popups(n), "it to close")
     n.keys("super", "q")
     # it asks whether to save, in a dialog
-    dialog = n.until(lambda: len(n.settle()) == 2 and n.state()[-1], "the question")
-    assert "floating" in dialog.flags, dialog
+    n.until(lambda: any("floating" in w.flags for w in n.settle()), "the question")
+    time.sleep(.5)
     n.keys("tab"), n.keys("enter")
     n.until(lambda: not n.state(), "notepad to close")

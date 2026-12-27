@@ -149,11 +149,15 @@ impl Glyph {
             }
             None => Outcome::Paused,
         };
+        if backend.take_failed() {
+            self.redraw = Redraw::Waiting { again: true };
+        }
         self.backend = backend;
         if !matches!(outcome, Outcome::Paused) {
             self.send_frames(&output);
-            self.confirm_lock();
         }
+        // a screen that shows nothing at all hides everything too
+        self.confirm_lock();
         if drew {
             self.finish_copies();
         }

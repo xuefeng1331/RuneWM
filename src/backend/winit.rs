@@ -35,7 +35,7 @@ impl Winit {
         handle
             .insert_source(events, |event, _, state| match event {
                 WinitEvent::Resized { size, .. } => {
-                    state.set_screen("window", size, 60_000);
+                    state.set_screen("window", size, 60_000, (0, 0));
                     // the old frame may never be shown at all now
                     state.frame_done();
                     state.queue_redraw();

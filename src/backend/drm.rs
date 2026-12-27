@@ -1,0 +1,411 @@
+//! The real screen, straight from the kernel, with the keyboard and mouse next to it.
+
+use std::{error::Error, io::ErrorKind, path::Path, time::Duration};
+
+use smithay::{
+    backend::{
+        allocator::{
+            Fourcc,
+            format::FormatSet,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventTime, DrmNode,
+            compositor::{FrameError, FrameFlags, PrimaryPlaneElement},
+            exporter::gbm::GbmFramebufferExporter,
+            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
+        },
+        egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::{ImportDma, element::RenderElementStates, gles::GlesRenderer},
+        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    desktop::utils::OutputPresentationFeedback,
+    input::keyboard::LedState,
+    reexports::{
+        calloop::LoopHandle,
+        drm::control::{Device as _, Mode as DrmMode, ModeFlags, ModeTypeFlags, connector, crtc},
+        input::{Device as InputDevice, DeviceCapability, Libinput},
+        rustix::fs::OFlags,
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+    },
+    output::OutputModeSource,
+    utils::{Clock, DeviceFd, Monotonic, Physical, Size, Transform},
+    wayland::presentation::Refresh,
+};
+use tracing::{error, info, warn};
+
+use crate::{
+    backend::Backend,
+    render::{BACKGROUND, Elem},
+    state::Glyph,
+    text::color,
+};
+
+type Allocator = GbmAllocator<DrmDeviceFd>;
+type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
+type Feedback = Option<OutputPresentationFeedback>;
+
+const FORMATS: [Fourcc; 4] = [Fourcc::Xrgb8888, Fourcc::Xbgr8888, Fourcc::Argb8888, Fourcc::Abgr8888];
+
+pub struct Drm {
+    // dropped top to bottom: the screen before the card it is on
+    screen: Option<Screen>,
+    manager: DrmOutputManager<Allocator, Exporter, Feedback, DrmDeviceFd>,
+    pub renderer: GlesRenderer,
+    pub node: DrmNode,
+    pub fd: DrmDeviceFd,
+    session: LibSeatSession,
+    keyboards: Vec<InputDevice>,
+    /// The last frame didn't make it to the screen.
+    failed: bool,
+    /// so a problem that comes back every frame is logged once
+    last_error: String,
+}
+
+struct Screen {
+    connector: connector::Handle,
+    mode: DrmMode,
+    output: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
+}
+
+/// What the rest of the WM wants to know about a monitor.
+pub struct Monitor {
+    pub name: String,
+    pub size: Size<i32, Physical>,
+    pub refresh: i32,
+    pub millimetres: (i32, i32),
+}
+
+/// The size the monitor asks for, as fast as it goes. Monitors often ask for 60 Hz and can do more.
+fn best_mode(modes: &[DrmMode]) -> Option<DrmMode> {
+    let wanted = modes.iter().find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).or(modes.first())?;
+    modes
+        .iter()
+        .filter(|m| m.size() == wanted.size() && !m.flags().contains(ModeFlags::INTERLACE))
+        .max_by_key(|m| refresh(m))
+        .or(Some(wanted))
+        .copied()
+}
+
+/// In thousandths of a hertz.
+fn refresh(mode: &DrmMode) -> i32 {
+    smithay::output::Mode::from(*mode).refresh
+}
+
+impl Drm {
+    pub fn new(handle: &LoopHandle<'static, Glyph>) -> Result<Self, Box<dyn Error>> {
+        let (mut session, session_events) = LibSeatSession::new()
+            .map_err(|err| format!("can't take over the screen, is this a text console (Ctrl+Alt+F3)? {err}"))?;
+        let seat = session.seat();
+
+        let card = primary_gpu(&seat)?
+            .into_iter()
+            .chain(all_gpus(&seat)?)
+            .find(|path| DrmNode::from_path(path).is_ok())
+            .ok_or("there is no graphics card")?;
+        info!("using {}", card.display());
+        let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
+        let fd = DrmDeviceFd::new(DeviceFd::from(session.open(Path::new(&card), flags)?));
+        let (device, vblanks) = DrmDevice::new(fd.clone(), true)?;
+        let card_id = DrmNode::from_file(&fd)?.dev_id();
+        let gbm = GbmDevice::new(fd.clone())?;
+
+        // SAFETY: the display and context are made here and only used on this thread
+        let display = unsafe { EGLDisplay::new(gbm.clone())? };
+        let node = EGLDevice::device_for_display(&display)
+            .and_then(|device| device.try_get_render_node())
+            .ok()
+            .flatten()
+            .unwrap_or(DrmNode::from_file(&fd)?);
+        let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
+        let formats = context.dmabuf_render_formats().clone();
+        // SAFETY: as above
+        let renderer = unsafe { GlesRenderer::new(context)? };
+
+        let manager = DrmOutputManager::new(
+            device,
+            GbmAllocator::new(gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT),
+            GbmFramebufferExporter::new(gbm.clone(), Some(node)),
+            Some(gbm),
+            FORMATS,
+            formats,
+        );
+
+        handle.insert_source(vblanks, |event, meta, state| match event {
+            DrmEvent::VBlank(crtc) => {
+                let time = meta.as_ref().and_then(|m| match m.time {
+                    DrmEventTime::Monotonic(time) if !time.is_zero() => Some(time),
+                    _ => None,
+                });
+                let frame = state.frame_time();
+                if let Backend::Drm(drm) = &mut state.backend
+                    && drm.shown(crtc, time, meta.as_ref().map_or(0, |m| m.sequence), &state.clock, frame)
+                {
+                    let lost = drm.take_failed();
+                    state.frame_done();
+                    if lost {
+                        state.queue_redraw();
+                    }
+                }
+            }
+            DrmEvent::Error(err) => error!("graphics card: {err}"),
+        })?;
+
+        let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
+        libinput.udev_assign_seat(&seat).map_err(|()| "can't open the keyboard and mouse")?;
+        handle.insert_source(LibinputInputBackend::new(libinput.clone()), |mut event, _, state| {
+            if let Backend::Drm(drm) = &mut state.backend {
+                match &mut event {
+                    InputEvent::DeviceAdded { device } if device.has_capability(DeviceCapability::Keyboard) => {
+                        device.led_update(state.keyboard.led_state().into());
+                        drm.keyboards.push(device.clone());
+                    }
+                    InputEvent::DeviceRemoved { device } => drm.keyboards.retain(|k| k != device),
+                    _ => {}
+                }
+            }
+            state.input(event);
+        }).map_err(|err| err.error)?;
+
+        handle.insert_source(session_events, move |event, (), state| match event {
+            // another console is in front now
+            SessionEvent::PauseSession => {
+                info!("leaving the screen");
+                libinput.suspend();
+                state.release_keys();
+                if let Backend::Drm(drm) = &mut state.backend {
+                    drm.manager.pause();
+                }
+            }
+            SessionEvent::ActivateSession => {
+                info!("back on the screen");
+                if libinput.resume().is_err() {
+                    error!("can't open the keyboard and mouse again");
+                }
+                if let Backend::Drm(drm) = &mut state.backend {
+                    if let Err(err) = drm.manager.activate(false) {
+                        error!("can't take the screen back: {err}");
+                    }
+                    // what was on its way to the screen when we left may never have arrived
+                    if let Some(screen) = &drm.screen {
+                        let _ = screen.output.frame_submitted();
+                    }
+                    drm.forget_frames();
+                }
+                state.find_monitor();
+            }
+        }).map_err(|err| err.error)?;
+
+        handle.insert_source(UdevBackend::new(&seat)?, move |event, _, state| match event {
+            UdevEvent::Changed { device_id } if device_id == card_id => state.find_monitor(),
+            UdevEvent::Removed { device_id } if device_id == card_id => {
+                error!("the graphics card is gone");
+                state.running = false;
+            }
+            // shortcut: one card, the one the PC started with; more would need copying between them
+            _ => {}
+        }).map_err(|err| err.error)?;
+
+        Ok(Self {
+            screen: None,
+            manager,
+            renderer,
+            node,
+            fd,
+            session,
+            keyboards: Vec::new(),
+            failed: false,
+            last_error: String::new(),
+        })
+    }
+
+    fn complain(&mut self, what: &str, err: impl std::fmt::Display) {
+        let text = format!("{what}: {err}");
+        if text != self.last_error {
+            error!("{text}");
+            self.last_error = text;
+        }
+    }
+
+    /// Finds a plugged in monitor and turns it on. The one in use stays while it is there.
+    pub fn find_monitor(&mut self) -> Option<Monitor> {
+        if !self.manager.device().is_active() {
+            return None;
+        }
+        let resources = match self.manager.device().resource_handles() {
+            Ok(resources) => resources,
+            Err(err) => {
+                self.complain("can't list the monitors", err);
+                return None;
+            }
+        };
+        let current = self.screen.as_ref().map(|s| s.connector);
+        let mut plugged: Vec<_> = resources
+            .connectors()
+            .iter()
+            .filter_map(|c| self.manager.device().get_connector(*c, true).ok())
+            .filter(|c| c.state() == connector::State::Connected)
+            .collect();
+        plugged.sort_by_key(|c| Some(c.handle()) != current);
+
+        for monitor in plugged {
+            let Some(mode) = best_mode(monitor.modes()) else { continue };
+            let name = format!("{}-{}", monitor.interface().as_str(), monitor.interface_id());
+            let known = self.screen.as_ref().is_some_and(|s| s.connector == monitor.handle() && s.mode == mode);
+            if !known && let Err(err) = self.turn_on(&monitor, mode) {
+                self.complain(&format!("can't use the monitor on {name}"), err);
+                continue;
+            }
+            let (w, h) = mode.size();
+            let (mm_w, mm_h) = monitor.size().unwrap_or_default();
+            if !known {
+                info!("{name}: {w}x{h} at {} Hz", refresh(&mode) as f64 / 1000.0);
+            }
+            return Some(Monitor {
+                name,
+                size: (w as i32, h as i32).into(),
+                refresh: refresh(&mode),
+                millimetres: (mm_w as i32, mm_h as i32),
+            });
+        }
+        if self.screen.take().is_some() {
+            info!("no monitor is plugged in");
+            self.failed = true;
+        }
+        None
+    }
+
+    fn turn_on(&mut self, monitor: &connector::Info, mode: DrmMode) -> Result<(), Box<dyn Error>> {
+        self.screen = None;
+        let device = self.manager.device();
+        let resources = device.resource_handles()?;
+        let crtc = monitor
+            .encoders()
+            .iter()
+            .filter_map(|e| device.get_encoder(*e).ok())
+            .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
+            .next()
+            .ok_or("nothing on the card can drive it")?;
+        let mut planes = device.planes(&crtc)?;
+        // overlay planes are trouble on NVIDIA, and there is nothing here to put on them
+        planes.overlay.clear();
+        let size = (mode.size().0 as i32, mode.size().1 as i32).into();
+        let output = self.manager.initialize_output::<_, Elem>(
+            crtc,
+            mode,
+            &[monitor.handle()],
+            OutputModeSource::Static { size, scale: 1.0.into(), transform: Transform::Normal },
+            Some(planes),
+            &mut self.renderer,
+            &DrmOutputRenderElements::default(),
+        )?;
+        self.screen = Some(Screen { connector: monitor.handle(), mode, output });
+        self.failed = true;
+        Ok(())
+    }
+
+    /// Formats a full-screen app can hand to the monitor directly.
+    pub fn screen_formats(&self) -> Option<FormatSet> {
+        let usable = self.renderer.dmabuf_formats();
+        self.screen.as_ref().map(|screen| {
+            screen.output.with_compositor(|c| c.surface().plane_info().formats.iter().filter(|f| usable.contains(f)).copied().collect())
+        })
+    }
+
+    pub fn draw(&mut self, elements: &[Elem]) -> Option<(bool, RenderElementStates)> {
+        if !self.manager.device().is_active() {
+            return None;
+        }
+        let screen = self.screen.as_mut()?;
+        let flags = FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT | FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT;
+        match screen.output.render_frame(&mut self.renderer, elements, color(BACKGROUND), flags) {
+            Ok(frame) => {
+                if frame.needs_sync()
+                    && let PrimaryPlaneElement::Swapchain(element) = &frame.primary_element
+                    && let Err(err) = element.sync.wait()
+                {
+                    warn!("could not wait for the GPU: {err}");
+                }
+                Some((!frame.is_empty, frame.states))
+            }
+            Err(err) => {
+                self.complain("drawing failed", err);
+                self.forget_frames();
+                Some((false, RenderElementStates::default()))
+            }
+        }
+    }
+
+    /// Sends the frame off. False when the screen didn't take it.
+    pub fn submit(&mut self, feedback: OutputPresentationFeedback) -> bool {
+        let Some(screen) = &mut self.screen else { return false };
+        match screen.output.queue_frame(Some(feedback)) {
+            Ok(()) => {
+                self.last_error.clear();
+                true
+            }
+            Err(err) => {
+                // the kernel gives the screen to another console a moment before we hear of it
+                let taken = matches!(&err, FrameError::DrmError(DrmError::Access(err)) if err.source.kind() == ErrorKind::PermissionDenied);
+                if !taken {
+                    self.complain("the screen didn't take the frame", err);
+                }
+                self.forget_frames();
+                false
+            }
+        }
+    }
+
+    /// Start over with a whole new picture.
+    fn forget_frames(&mut self) {
+        self.failed = true;
+        if let Some(screen) = &self.screen {
+            screen.output.with_compositor(|c| {
+                c.reset_buffers();
+                if let Err(err) = c.reset_state() {
+                    warn!("could not reset the screen: {err}");
+                }
+            });
+        }
+    }
+
+    pub fn take_failed(&mut self) -> bool {
+        std::mem::take(&mut self.failed)
+    }
+
+    /// The monitor started showing a frame. False if that wasn't ours.
+    fn shown(&mut self, crtc: crtc::Handle, time: Option<Duration>, count: u32, clock: &Clock<Monotonic>, frame: Duration) -> bool {
+        let Some(screen) = self.screen.as_ref().filter(|s| s.output.crtc() == crtc) else { return false };
+        match screen.output.frame_submitted() {
+            Ok(feedback) => {
+                if let Some(mut feedback) = feedback.flatten() {
+                    let (time, exact) = match time {
+                        Some(time) => (time.into(), Kind::Vsync | Kind::HwClock | Kind::HwCompletion),
+                        None => (clock.now(), Kind::Vsync),
+                    };
+                    feedback.presented(time, Refresh::fixed(frame), count as u64, exact);
+                }
+            }
+            Err(err) => {
+                self.complain("the screen lost a frame", err);
+                self.forget_frames();
+            }
+        }
+        true
+    }
+
+    pub fn set_leds(&mut self, leds: LedState) {
+        for keyboard in &mut self.keyboards {
+            keyboard.led_update(leds.into());
+        }
+    }
+
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Err(err) = self.session.change_vt(vt) {
+            warn!("could not switch to console {vt}: {err}");
+        }
+    }
+}

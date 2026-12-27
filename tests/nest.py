@@ -78,6 +78,7 @@ class Nest:
 
     def __exit__(self, kind, *_):
         alive = self.wm.poll() is None
+        ran = len(self.log.read_text(errors="replace"))
         for kid in reversed(self.kids):
             if kid.poll() is None:
                 os.killpg(kid.pid, signal.SIGTERM)
@@ -88,9 +89,11 @@ class Nest:
             except subprocess.TimeoutExpired:
                 os.killpg(kid.pid, signal.SIGKILL)
         text = self.log.read_text(errors="replace")
+        # Xwayland closing at the end is how it should be
+        text = text[:ran] + "\n".join(l for l in text[ran:].splitlines() if "x11rb: Event thread" not in l)
         bad = [l for l in text.splitlines() if ("glyphwm" in l or "smithay" in l) and ("ERROR" in l or "panicked" in l)
                and not any(e in l for e in self.expected)]
-        for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l}):
+        for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l and "become drm master" not in l}):
             print("note:", line[:300])
         if kind or not alive or bad:
             print(f"---- log: {self.log}\n" + "\n".join(text.splitlines()[-40:]))

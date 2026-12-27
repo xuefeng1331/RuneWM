@@ -5,11 +5,11 @@ use smithay::{
     desktop::{PopupKind, PopupManager, Window, WindowSurface, layer_map_for_output},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as Tl,
-        wayland_server::{Resource, protocol::wl_surface::WlSurface},
+        wayland_server::{DisplayHandle, Resource, protocol::wl_surface::WlSurface},
     },
     utils::{IsAlive, Logical, Point, Rectangle, SERIAL_COUNTER, Size},
     wayland::{
-        compositor::with_states,
+        compositor::{Cacheable, with_states},
         seat::WaylandFocus,
         shell::{
             wlr_layer::{KeyboardInteractivity, Layer},
@@ -82,6 +82,20 @@ impl Win {
 
     fn x11_id(&self) -> Option<u32> {
         self.window.x11_surface().map(|x| x.window_id())
+    }
+}
+
+/// The size a picture was drawn for. Kept with the picture, which can arrive long after: it waits for the GPU, and by
+/// then the app may have answered newer sizes.
+#[derive(Default)]
+pub struct Answered(pub Option<Size<i32, Logical>>);
+
+impl Cacheable for Answered {
+    fn commit(&mut self, _: &DisplayHandle) -> Self {
+        Self(self.0)
+    }
+    fn merge_into(self, into: &mut Self, _: &DisplayHandle) {
+        *into = self;
     }
 }
 
@@ -329,7 +343,7 @@ impl Glyph {
 
     /// A floating app that picked another size than it was given gets a frame that fits.
     fn follow_app_size(&mut self, id: u64, toplevel: &ToplevelSurface) {
-        let area = self.usable();
+        let (area, screen) = (self.usable(), self.output_size());
         let resizing = self.drag.as_ref().is_some_and(|d| d.id() == id);
         let Some(win) = self.wm.get_mut(id) else { return };
         let drawn = win.window.geometry().size;
@@ -338,11 +352,8 @@ impl Glyph {
         }
         win.drawn = drawn;
         // an answer to an older size says nothing about the newest one
-        let up_to_date = !toplevel.has_pending_changes()
-            && with_states(toplevel.wl_surface(), |states| {
-                let data = states.data_map.get::<XdgToplevelSurfaceData>().unwrap().lock().unwrap();
-                data.pending_configures().is_empty()
-            });
+        let answered = with_states(toplevel.wl_surface(), |s| s.cached_state.get::<Answered>().current().0);
+        let up_to_date = answered == Some(win.content(screen).size);
         if !win.floating || win.maximized || win.fullscreen || !up_to_date {
             return;
         }

@@ -1,5 +1,6 @@
 //! Where the picture goes: nowhere (tests), a window, or the real screen.
 
+pub mod drm;
 pub mod headless;
 pub mod winit;
 
@@ -7,6 +8,7 @@ use std::time::Duration;
 
 use smithay::{
     backend::{
+        drm::DrmDeviceFd,
         egl::EGLDevice,
         renderer::{
             ImportDma, ImportMemWl,
@@ -17,9 +19,16 @@ use smithay::{
     desktop::utils::OutputPresentationFeedback,
     input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
+    reexports::wayland_protocols::wp::{
+        linux_dmabuf::zv1::server::zwp_linux_dmabuf_feedback_v1::TrancheFlags,
+        presentation_time::server::wp_presentation_feedback::Kind,
+    },
     utils::{Clock, Monotonic, Physical, Size},
-    wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
+    wayland::{
+        dmabuf::DmabufFeedbackBuilder,
+        drm_syncobj::{DrmSyncobjState, supports_syncobj_eventfd},
+        presentation::Refresh,
+    },
 };
 use tracing::warn;
 
@@ -30,6 +39,7 @@ pub enum Backend {
     Busy,
     Headless(Box<headless::Headless>),
     Winit(Box<winit::Winit>),
+    Drm(Box<drm::Drm>),
 }
 
 impl Backend {
@@ -47,6 +57,7 @@ impl Backend {
             Self::Busy => None,
             Self::Headless(b) => Some(&mut b.renderer),
             Self::Winit(b) => Some(b.graphics.renderer()),
+            Self::Drm(b) => Some(&mut b.renderer),
         }
     }
 
@@ -56,6 +67,7 @@ impl Backend {
             Self::Busy => None,
             Self::Headless(b) => b.draw(elements),
             Self::Winit(b) => b.draw(elements),
+            Self::Drm(b) => b.draw(elements),
         }
     }
 
@@ -65,26 +77,49 @@ impl Backend {
             Self::Busy => return false,
             Self::Headless(_) => false,
             Self::Winit(b) => b.submit(),
+            Self::Drm(b) => return b.submit(feedback),
         };
         feedback.presented(clock.now(), Refresh::fixed(frame), 0, Kind::Vsync);
         shown
     }
 
-    pub fn set_leds(&mut self, _: LedState) {}
+    /// Whether the last frame got lost, so it has to be drawn again.
+    pub fn take_failed(&mut self) -> bool {
+        if let Self::Drm(b) = self { b.take_failed() } else { false }
+    }
 
-    pub fn change_vt(&mut self, _: i32) {}
+    pub fn set_leds(&mut self, leds: LedState) {
+        if let Self::Drm(b) = self {
+            b.set_leds(leds);
+        }
+    }
+
+    pub fn change_vt(&mut self, vt: i32) {
+        if let Self::Drm(b) = self {
+            b.change_vt(vt);
+        }
+    }
+
+    /// The card, for apps that say themselves when the GPU is done with a picture.
+    fn card(&self) -> Option<DrmDeviceFd> {
+        match self {
+            Self::Drm(b) => Some(b.fd.clone()),
+            Self::Headless(b) => Some(b.fd.clone()),
+            _ => None,
+        }
+    }
 }
 
 impl Glyph {
     /// Adds the monitor, or gives it a new size.
-    pub fn set_screen(&mut self, name: &str, size: Size<i32, Physical>, refresh: i32) {
+    pub fn set_screen(&mut self, name: &str, size: Size<i32, Physical>, refresh: i32, millimetres: (i32, i32)) {
         let mode = Mode { size, refresh };
         if self.output.is_none() {
             self.pointer.set_location((size.w as f64 / 2.0, size.h as f64 / 2.0).into());
         }
         let output = self.output.get_or_insert_with(|| {
             let physical = PhysicalProperties {
-                size: (0, 0).into(), subpixel: Subpixel::Unknown, make: "glyphwm".into(), model: name.into(),
+                size: millimetres.into(), subpixel: Subpixel::Unknown, make: "glyphwm".into(), model: name.into(),
             };
             let output = Output::new(name.into(), physical);
             output.create_global::<Glyph>(&self.dh);
@@ -100,6 +135,20 @@ impl Glyph {
         self.arrange();
     }
 
+    /// Looks which monitor is plugged in. Without one everything stays as it was, just unseen.
+    pub fn find_monitor(&mut self) {
+        let Backend::Drm(drm) = &mut self.backend else { return };
+        let found = drm.find_monitor();
+        if drm.take_failed() {
+            // the frame on its way to the old one won't arrive
+            self.frame_done();
+        }
+        if let Some(m) = found {
+            self.set_screen(&m.name, m.size, m.refresh, m.millimetres);
+            self.queue_redraw();
+        }
+    }
+
     /// Tells apps which picture formats the GPU takes.
     pub fn offer_formats(&mut self) {
         let dh = self.dh.clone();
@@ -109,9 +158,21 @@ impl Glyph {
         let node = EGLDevice::device_for_display(renderer.egl_context().display())
             .and_then(|device| device.try_get_render_node());
         let feedback = match node {
-            Ok(Some(node)) => DmabufFeedbackBuilder::new(node.dev_id(), formats.clone()).build().ok(),
+            Ok(Some(node)) => {
+                let mut builder = DmabufFeedbackBuilder::new(node.dev_id(), formats.clone());
+                // so a full-screen game can go to the monitor without being copied first
+                if let Backend::Drm(drm) = &self.backend
+                    && let Some(direct) = drm.screen_formats()
+                {
+                    builder = builder.add_preference_tranche(node.dev_id(), Some(TrancheFlags::Scanout), direct);
+                }
+                builder.build().ok()
+            }
             _ => None,
         };
+        if let Some(card) = self.backend.card().filter(supports_syncobj_eventfd) {
+            self.proto.syncobj = Some(DrmSyncobjState::new::<Glyph>(&dh, card));
+        }
         self.proto.dmabuf_global = Some(match feedback {
             Some(feedback) => self.proto.dmabuf.create_global_with_default_feedback::<Glyph>(&dh, &feedback),
             None => {

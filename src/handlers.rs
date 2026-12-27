@@ -64,7 +64,7 @@ use smithay::{
             kde::decoration::{KdeDecorationHandler, KdeDecorationState},
             wlr_layer::{Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
             xdg::{
-                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
                 decoration::XdgDecorationHandler,
             },
         },
@@ -78,7 +78,7 @@ use tracing::warn;
 
 use crate::{
     input::Edges,
-    shell::Waiting,
+    shell::{Answered, Waiting},
     state::{ClientState, Glyph},
 };
 
@@ -185,6 +185,10 @@ impl CompositorHandler for Glyph {
         // don't show a GPU buffer before the GPU has finished drawing it
         add_pre_commit_hook::<Self, _>(surface, |state, _, surface| {
             let (acquire, dmabuf) = with_states(surface, |states| {
+                if let Some(data) = states.data_map.get::<XdgToplevelSurfaceData>() {
+                    let size = data.lock().unwrap().last_acked.as_ref().and_then(|s| s.size);
+                    states.cached_state.get::<Answered>().pending().0 = size;
+                }
                 let acquire = states.cached_state.get::<DrmSyncobjCachedState>().pending().acquire_point.clone();
                 let dmabuf = match states.cached_state.get::<SurfaceAttributes>().pending().buffer.as_ref() {
                     Some(BufferAssignment::NewBuffer(buffer)) => get_dmabuf(buffer).cloned().ok(),
