@@ -437,11 +437,13 @@ impl Menu {
             return None;
         }
         let mut names: Vec<String> = self.items.iter().filter_map(|i| i.tile.as_ref()).map(|t| t.icon.clone()).filter(|n| !n.is_empty()).collect();
-        names.dedup();
+        // the same one three times would be made three times at once
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.clone()));
         Some((names, self.tile_size()))
     }
 
-    fn tile_size(&self) -> i32 {
+    pub fn tile_size(&self) -> i32 {
         if self.cards() { self.set.apps_icon_size.min(self.cells.1 - 8).min(self.cells.2 - CH - 34).max(8) } else { self.set.row - 12 }
     }
 

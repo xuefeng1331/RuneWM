@@ -3,7 +3,6 @@
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     rc::Rc,
     sync::{Arc, Mutex, atomic::{AtomicI32, Ordering::Relaxed}},
 };
@@ -301,14 +300,14 @@ fn find_in(name: &str, own: Option<PathBuf>, sizes: &[&str]) -> Option<PathBuf> 
 
 /// A picture file as what a canvas has, `size` wide and high.
 pub fn load(file: &Path, size: i32) -> Option<Vec<u8>> {
-    let done = Command::new("magick")
-        // a huge picture must not take all the memory, nor all day
-        .args(["-limit", "memory", "256MiB", "-limit", "map", "256MiB", "-limit", "time", "20", "-background", "none"])
-        .arg(format!("{}[0]", file.display()))
-        .args(["-auto-orient", "-resize", &format!("{size}x{size}"), "-gravity", "center", "-extent", &format!("{size}x{size}"), "-depth", "8", "bgra:-"])
-        .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    let square = format!("{size}x{size}");
+    // a huge picture must not take all the memory, nor all day
+    let first = ["-limit", "memory", "256MiB", "-limit", "map", "256MiB", "-limit", "time", "20", "-background", "none"];
+    let then = ["-auto-orient", "-resize", &square, "-gravity", "center", "-extent", &square, "-depth", "8", "bgra:-"];
+    let done = crate::art::magick(file, Some((size, size)), &first, &then.map(String::from)).ok()?;
     let mut data = done.stdout;
     if data.len() != (size * size * 4) as usize {
+        tracing::warn!("{} is no picture: {:?} {}", file.display(), done.status, String::from_utf8_lossy(&done.stderr).trim());
         return None;
     }
     for dot in data.as_chunks_mut::<4>().0 {

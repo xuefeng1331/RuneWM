@@ -1,6 +1,11 @@
 //! The wallpapers, all characters.
 
-use std::process::{Command, Stdio};
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Output, Stdio},
+    sync::Mutex,
+};
 
 use crate::{
     config::{Fit, Inks, Keep, Look, Paper},
@@ -94,12 +99,40 @@ pub fn source(look: &Look, cells: (i32, i32)) -> Source {
     (file, saved, look.wallpaper_letters.clone(), look.theme, cells, how)
 }
 
+/// Runs ImageMagick on a picture file, with `first` before its name and `then` after it. A drawing is made as big as
+/// `size` before that, or as big as it says itself.
+pub fn magick(file: &Path, size: Option<(i32, i32)>, first: &[&str], then: &[String]) -> std::io::Result<Output> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let mut make = Command::new("magick");
+    make.args(first);
+    if !file.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz")) {
+        return make.arg(format!("{}[0]", file.display())).args(then).stdin(Stdio::null()).output();
+    }
+    let mut draw = Command::new("rsvg-convert");
+    if let Some((wide, high)) = size {
+        draw.args(["-a", "-w", &wide.to_string(), "-h", &high.to_string()]);
+    }
+    match draw.arg("--").arg(file).stdin(Stdio::null()).stderr(Stdio::null()).output() {
+        Ok(done) if done.status.success() && !done.stdout.is_empty() => {
+            let mut run = make.arg("png:-").args(then).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+            // it reads everything before it writes anything; if it doesn't want to, it says why
+            let _ = run.stdin.take().unwrap().write_all(&done.stdout);
+            run.wait_with_output()
+        }
+        // magick may start all of Inkscape for it, and two of those at once don't get along
+        _ => {
+            let _one = ONE.lock();
+            make.arg(file).args(then).stdin(Stdio::null()).output()
+        }
+    }
+}
+
 /// How a picture becomes as big as the screen, for ImageMagick.
-fn sized(look: &Look, file: &str, w: i32, h: i32) -> Vec<String> {
+fn sized(look: &Look, w: i32, h: i32) -> Vec<String> {
     let t = &look.theme;
     let (screen, back) = (format!("{w}x{h}"), format!("#{:06x}", t.background));
     let side = match look.wallpaper_keep { Keep::Center => "center", Keep::Top => "north", Keep::Bottom => "south", Keep::Left => "west", Keep::Right => "east" };
-    let mut all: Vec<String> = vec![format!("{file}[0]"), "-auto-orient".into(), "-background".into(), back.clone(), "-alpha".into(), "remove".into()];
+    let mut all: Vec<String> = vec!["-auto-orient".into(), "-background".into(), back.clone(), "-alpha".into(), "remove".into()];
     let mut add = |words: &[&str]| all.extend(words.iter().map(|w| w.to_string()));
     match look.wallpaper_fit {
         Fit::Fill => add(&["-resize", &format!("{screen}^"), "-gravity", side, "-extent", &screen]),
@@ -134,13 +167,14 @@ pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Made, String> {
     let (w, h) = (cols * 10, rows * 20);
     let photo = look.wallpaper_as == Paper::Picture;
     let (small, kind, all) = if photo { (format!("{w}x{h}!"), "bgra:-", w * h * 4) } else { (format!("{cols}x{rows}!"), "rgb:-", cols * rows * 3) };
-    let mut make = Command::new("magick");
-    make.args(sized(look, &file, w, h));
+    let mut then = sized(look, w, h);
     if photo && look.wallpaper_dim > 0 {
-        make.args(["-fill", &format!("#{:06x}", look.theme.background), "-colorize", &look.wallpaper_dim.to_string()]);
+        then.extend(["-fill".into(), format!("#{:06x}", look.theme.background), "-colorize".into(), look.wallpaper_dim.to_string()]);
     }
-    make.args(["-resize", &small, "-colorspace", "sRGB", "-alpha", "off", "-depth", "8", kind]);
-    let out = make.stdin(Stdio::null()).output().map_err(|err| format!("ImageMagick: {err}"))?;
+    then.extend(["-resize", &small, "-colorspace", "sRGB", "-alpha", "off", "-depth", "8", kind].map(String::from));
+    // these two show it as big as it is
+    let size = (![Fit::Center, Fit::Tile].contains(&look.wallpaper_fit)).then_some((w.max(h), w.max(h)));
+    let out = magick(Path::new(&file), size, &[], &then).map_err(|err| format!("ImageMagick: {err}"))?;
     if photo && out.stdout.len() == all as usize {
         return Ok(Made::Photo(out.stdout));
     }

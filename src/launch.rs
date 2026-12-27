@@ -4,7 +4,6 @@ use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
     sync::{Mutex, mpsc},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -264,11 +263,9 @@ fn made(name: &str, real: i32, folder: &Path) -> Option<Vec<u8>> {
 fn smaller(file: &Path, (wide, high): (i32, i32)) -> Option<Vec<u8>> {
     let size = format!("{wide}x{high}");
     // big pictures would take all threads and a lot of memory for something this small
-    let mut make = Command::new("magick");
-    make.env("MAGICK_THREAD_LIMIT", "2").args(["-limit", "memory", "256MiB", "-limit", "map", "512MiB", "-define", &format!("jpeg:size={}x{}", wide * 2, high * 2)])
-        .arg(format!("{}[0]", file.display()))
-        .args(["-auto-orient", "-thumbnail", &format!("{size}^"), "-gravity", "center", "-extent", &size, "-colorspace", "sRGB", "-background", "black", "-alpha", "remove", "-alpha", "on", "-depth", "8", "bgra:-"]);
-    make.stdin(Stdio::null()).stderr(Stdio::null()).output().ok().map(|out| out.stdout)
+    let first = ["-limit", "thread", "2", "-limit", "memory", "256MiB", "-limit", "map", "512MiB", "-define", &format!("jpeg:size={}x{}", wide * 2, high * 2)];
+    let then = ["-auto-orient", "-thumbnail", &format!("{size}^"), "-gravity", "center", "-extent", &size, "-colorspace", "sRGB", "-background", "black", "-alpha", "remove", "-alpha", "on", "-depth", "8", "bgra:-"];
+    crate::art::magick(file, Some((wide.max(high), wide.max(high))), &first, &then.map(String::from)).ok().map(|out| out.stdout)
 }
 
 impl Rune {
@@ -307,7 +304,7 @@ impl Rune {
         let (out, news) = channel::channel::<(String, Option<Vec<u8>>)>();
         let added = self.handle.insert_source(news, move |event, _, state| {
             // it may be closed again, or another size
-            if let (channel::Event::Msg((name, data)), Some(menu)) = (event, &mut state.ui.menu) {
+            if let (channel::Event::Msg((name, data)), Some(menu)) = (event, state.ui.menu.as_mut().filter(|m| m.kind == crate::menu::Kind::Apps && m.tile_size() == size)) {
                 let mut canvas = Canvas::new(size, size);
                 let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d));
                 menu.icons.insert(name, fits.map(|()| canvas));

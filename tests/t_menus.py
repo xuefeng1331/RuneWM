@@ -227,5 +227,36 @@ def test_icons_come(n):
     assert n.menu() and 1 <= len(kept()) <= 2
 
 
+def drawings(n):
+    """twelve apps with a drawing each, and a drawing program that must not be started for them"""
+    many(n)
+    icons = n.dir / "home/.local/share/icons/hicolor/scalable/apps"
+    icons.mkdir(parents=True)
+    for i, name in enumerate("Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima".split()):
+        (icons / f"own{i}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="rgb(255,{i * 9},0)"/></svg>')
+        entry(n, name, Icon=f"own{i}")
+    (icons / "broken.svg").write_text("<svg")
+    entry(n, "Zulu", Icon="broken")
+    # the first in the PATH
+    stub = next(p for p in n.env["PATH"].split(":") if str(n.dir) in p)
+    (__import__("pathlib").Path(stub) / "inkscape").write_text(f'#!/bin/sh\necho inkscape >> {n.dir}/stubs\nexit 1\n')
+    (__import__("pathlib").Path(stub) / "inkscape").chmod(0o755)
+
+
+def test_drawings(n):
+    do(n, "set apps_icons pictures"), n.keys("super", "space"), n.still()
+    kept = lambda: len(list((n.dir / "home/.cache/runewm/icons").glob("*")))
+    n.until(lambda: kept() == 12, f"all twelve")
+    n.still()
+    left = int(n.raw_line("menu")[2])
+    for i, (_, y, text) in enumerate(n.menu()[1:9]):
+        r, g, b = n.pixel(left + 30, y)
+        assert r > 230 and abs(g - i * 9) < 8 and b < 8, (i, text, (r, g, b))
+    # only for the one that is none
+    calls = (n.dir / "stubs").read_text().split() if (n.dir / "stubs").exists() else []
+    assert calls.count("inkscape") <= 1, calls
+
+
+test_drawings.nest = dict(config=NEW, before=drawings)
 for test in [test_grid, test_order, test_typing, test_power, test_windows_as_pictures, test_window_list_without_alt, test_places_and_sizes, test_icons_come]:
     test.nest = dict(config=NEW, before=many)
