@@ -10,7 +10,7 @@ use smithay::{
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventTime, DrmNode,
+            DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmError, DrmEvent, DrmEventTime, DrmNode,
             compositor::{FrameError, FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
@@ -112,6 +112,22 @@ fn has_monitor(all: &Path, card: &Path) -> bool {
     })
 }
 
+/// Opens the card. Whoever opens it is asked only once whether it may be ours, so after a no it has to be given back and opened again.
+fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result<(DrmDeviceFd, (DrmDevice, DrmDeviceNotifier)), Box<dyn Error>> {
+    let raw = DeviceFd::from(session.open(card, flags)?);
+    let fd = DrmDeviceFd::new(raw.clone());
+    match DrmDevice::new(fd.clone(), true) {
+        Ok(device) => Ok((fd, device)),
+        Err(err) => {
+            drop(fd);
+            if let Ok(raw) = raw.try_into() {
+                session.close(raw)?;
+            }
+            Err(err.into())
+        }
+    }
+}
+
 impl Drm {
     pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<Self, Box<dyn Error>> {
         let (mut session, mut session_events) = LibSeatSession::new()
@@ -127,12 +143,12 @@ impl Drm {
         info!("using {}", card.display());
         session_events.wait_active(Duration::from_secs(10));
         let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
-        let fd = DrmDeviceFd::new(DeviceFd::from(session.open(Path::new(&card), flags)?));
         let mut tries = 0;
-        let (device, vblanks) = loop {
-            match DrmDevice::new(fd.clone(), true) {
-                // the consoles were switched just now, and the card belongs to somebody else for a moment
-                Err(err) if tries < 10 => {
+        let (fd, (device, vblanks)) = loop {
+            let done = take_card(&mut session, Path::new(&card), flags);
+            match done {
+                // the desktop before is still leaving or the consoles were switched, and the card belongs to somebody else for a moment
+                Err(err) if tries < 20 => {
                     warn!("the graphics card isn't ready: {err}");
                     tries += 1;
                     std::thread::sleep(Duration::from_millis(100));

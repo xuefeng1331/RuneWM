@@ -125,7 +125,8 @@ class Nest:
         else:
             left = [p.name for p in (self.dir / "run").iterdir() if p.name.startswith(("wayland-", "runewm-"))]
             assert self.wm.returncode or not left, f"left behind: {left}"
-            shutil.rmtree(self.dir)
+            # a stub that was called at the very end may still write its line in there
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     def spawn(self, command, **env):
         with open(self.log, "ab") as log:

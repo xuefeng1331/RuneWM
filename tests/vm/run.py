@@ -124,6 +124,28 @@ def test_leaving(v):
         assert "Unicode" in mode or "ASCII" in mode, mode
 
 
+def test_card_is_taken(v):
+    """Somebody else holds the card for the first second, such as a login screen that is still closing."""
+    v.run("chvt 3")
+    v.run("python3 -c 'import time; card = open(\"/dev/dri/card0\", \"rb+\", 0); time.sleep(1.2)' >/dev/null 2>&1 & sleep .3")
+    up(v)
+    until("a picture", lambda: ours(v))
+    assert "isn't ready" in v.log(), "nobody was in the way"
+
+
+test_card_is_taken.expected = ["Permission denied", "busy"]
+
+
+def test_nothing_stays(v):
+    """Xwayland goes with the desktop even in the middle of its start, or it takes the card from the next one."""
+    for _ in range(3):
+        v.start()
+        # all in one go, as it only needs a moment to get to the card
+        left = v.run("for i in $(seq 1000); do pgrep -x Xwayland >/dev/null && break; sleep .01; done; pkill -KILL -x runewm; sleep .05; pgrep -ax Xwayland")
+        assert not left, left
+        v.run("chvt 2; chvt 3")
+
+
 def test_start_while_switching(v):
     """The consoles go back and forth while it starts, as they do on some login screens."""
     for ms in (0, 20, 40):
