@@ -6,7 +6,7 @@ use smithay::{
     backend::{
         allocator::{Fourcc, gbm::GbmDevice},
         drm::DrmDeviceFd,
-        egl::{EGLContext, EGLDisplay},
+        egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
             Bind, ExportMem, Offscreen, Texture,
             damage::OutputDamageTracker,
@@ -22,13 +22,24 @@ use crate::{display::Mode, render::{BACKGROUND, Final}, text::color};
 
 pub struct Headless {
     pub renderer: GlesRenderer,
-    pub fd: DrmDeviceFd,
+    pub fd: Option<DrmDeviceFd>,
     target: GlesTexture,
     damage: OutputDamageTracker,
 }
 
 impl Headless {
     pub fn new(size: Size<i32, Physical>) -> Result<Self, Box<dyn Error>> {
+        let buffer = size.to_logical(1).to_buffer(1, Transform::Normal);
+        let finish = |mut renderer: GlesRenderer, fd| {
+            let target = renderer.create_buffer(Fourcc::Xrgb8888, buffer)?;
+            Ok(Self { renderer, fd, target, damage: OutputDamageTracker::new(size, 1.0, Transform::Normal) })
+        };
+        // Mesa without a card: what Intel and AMD cards also run on, for tests on a PC that has neither
+        if std::env::var_os("RUNEWM_SOFTWARE").is_some() {
+            let device = EGLDevice::enumerate()?.find(EGLDevice::is_software).ok_or("Mesa can't draw without a card here")?;
+            // SAFETY: the display and context are made here and only used on this thread
+            return finish(unsafe { GlesRenderer::new(EGLContext::new(&EGLDisplay::new(device)?)?)? }, None);
+        }
         let node = std::fs::read_dir("/dev/dri")?
             .filter_map(|entry| Some(entry.ok()?.path()))
             .find(|path| path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("renderD")))
@@ -37,10 +48,7 @@ impl Headless {
         let fd = DrmDeviceFd::new(DeviceFd::from(OwnedFd::from(card)));
         let gbm = GbmDevice::new(fd.clone())?;
         // SAFETY: the display and context are made here and only used on this thread
-        let mut renderer = unsafe { GlesRenderer::new(EGLContext::new(&EGLDisplay::new(gbm)?)?)? };
-        let buffer = size.to_logical(1).to_buffer(1, Transform::Normal);
-        let target = renderer.create_buffer(Fourcc::Xrgb8888, buffer)?;
-        Ok(Self { renderer, fd, target, damage: OutputDamageTracker::new(size, 1.0, Transform::Normal) })
+        finish(unsafe { GlesRenderer::new(EGLContext::new(&EGLDisplay::new(gbm)?)?)? }, Some(fd))
     }
 
     /// Made up, so there is something to choose from.

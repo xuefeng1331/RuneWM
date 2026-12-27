@@ -123,7 +123,7 @@ impl Backend {
     pub fn card(&self) -> Option<DrmDeviceFd> {
         match self {
             Self::Drm(b) => Some(b.fd.clone()),
-            Self::Headless(b) => Some(b.fd.clone()),
+            Self::Headless(b) => b.fd.clone(),
             _ => None,
         }
     }

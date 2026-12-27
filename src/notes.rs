@@ -313,7 +313,8 @@ fn close_button() -> Px {
     px(WIDTH - 36, 10, 26, 24)
 }
 
-/// Draws the cards and puts them in a row from a corner of `room`; what doesn't fit waits beyond the edge.
+/// Draws the cards and puts them in a row from a corner of `room`; what doesn't fit waits beyond the edge
+/// as a whole, as half a card can't be read.
 pub fn draw(notes: &mut [Note], room: Px, corner: Corner, hot: Option<(u32, NotePart)>, look: &Look, fonts: &mut Fonts, now: Duration) {
     let apart = look.gaps.max(8);
     let low = matches!(corner, Corner::BottomLeft | Corner::BottomRight);
@@ -322,6 +323,10 @@ pub fn draw(notes: &mut [Note], room: Px, corner: Corner, hot: Option<(u32, Note
     for note in notes {
         let id = note.id();
         note.draw(hot.and_then(|(at, part)| (at == id).then_some(part)), look, fonts);
+        if used > apart && used < room.size.h && used + note.rect.size.h > room.size.h {
+            // behind the bar, too, if that is there
+            used = room.size.h + 200;
+        }
         let x = room.loc.x + if left { apart } else { (room.size.w - WIDTH - apart).max(0) };
         let y = room.loc.y + if low { room.size.h - used - note.rect.size.h } else { used };
         note.rect.loc = (x, y).into();
@@ -374,6 +379,11 @@ impl Rune {
     pub fn say(&mut self, summary: &str, body: &str) {
         // far away from the numbers the service gives out, and always the same: the newest one counts
         self.add_note(Message { id: u32::MAX, app: "RuneWM".into(), summary: summary.into(), body: body.into(), timeout: 12_000, ..Default::default() });
+    }
+
+    /// Something that can't wait; it stays until it is clicked.
+    pub fn warn(&mut self, summary: &str, body: &str) {
+        self.add_note(Message { id: u32::MAX - 2, app: "RuneWM".into(), summary: summary.into(), body: body.into(), critical: true, timeout: -1, ..Default::default() });
     }
 
     /// Asks whether the new look of the screen is any good. No answer is a no.

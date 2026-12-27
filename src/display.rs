@@ -1,6 +1,9 @@
 //! The monitor: its size and speed, how big things are on it, its light, and when it goes dark.
 
-use std::time::Duration;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use smithay::{
     desktop::{PopupManager, layer_map_for_output, utils::with_surfaces_surface_tree},
@@ -41,15 +44,62 @@ pub struct Screen {
     /// minutes without a key or the mouse; 0 is never
     pub screen_off: f32,
     pub lock_after: f32,
+    pub suspend_after: f32,
 }
 
 impl Default for Screen {
     fn default() -> Self {
         Self {
-            resolution: None, refresh: None, scale: 1.0, rotate: 0, brightness: 100, night: Night::Off, warmth: 4000,
-            screen_off: 0.0, lock_after: 0.0,
+            resolution: None, refresh: None, scale: 1.0, rotate: 0, brightness: lit_now().unwrap_or(100), night: Night::Off, warmth: 4000,
+            screen_off: 0.0, lock_after: 0.0, suspend_after: 0.0,
         }
     }
+}
+
+/// The lamp of a laptop's own screen.
+fn lamp(all: &Path) -> Option<PathBuf> {
+    let kind = |dir: &PathBuf| match std::fs::read_to_string(dir.join("type")).unwrap_or_default().trim() {
+        // the kernel says to take them in this order
+        "firmware" => 0,
+        "platform" => 1,
+        _ => 2,
+    };
+    std::fs::read_dir(all).ok()?.flatten().map(|e| e.path()).filter(|dir| number(dir, "max_brightness") > 0).min_by_key(|dir| (kind(dir), dir.clone()))
+}
+
+fn number(dir: &Path, file: &str) -> u32 {
+    std::fs::read_to_string(dir.join(file)).ok().and_then(|n| n.trim().parse().ok()).unwrap_or(0)
+}
+
+const LAMPS: &str = "/sys/class/backlight";
+
+/// How bright it is right now, in percent, on a computer that has a lamp.
+fn lit_now() -> Option<i32> {
+    let lamp = lamp(Path::new(LAMPS))?;
+    Some(((number(&lamp, "brightness") as f32 * 100.0 / number(&lamp, "max_brightness") as f32).round() as i32).clamp(10, 100))
+}
+
+/// Asks logind, who may do it, for that many percent.
+fn light_lamp(percent: i32) {
+    static WANTED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use std::sync::atomic::Ordering::SeqCst;
+    WANTED.store(percent, SeqCst);
+    std::thread::spawn(|| {
+        // one after the other, and always the newest wish, so the last one is what stays
+        let _turn = ONE.lock().unwrap_or_else(|err| err.into_inner());
+        let Some(lamp) = lamp(Path::new(LAMPS)) else { return };
+        let value = (number(&lamp, "max_brightness") as f32 * WANTED.load(SeqCst) as f32 / 100.0).round() as u32;
+        let name = lamp.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let done = zbus::block_on(async {
+            let bus = zbus::Connection::system().await?;
+            bus.call_method(Some("org.freedesktop.login1"), "/org/freedesktop/login1/session/auto", Some("org.freedesktop.login1.Session"),
+                "SetBrightness", &("backlight", name.as_str(), value)).await
+        });
+        if let Err(err) = done {
+            tracing::warn!("the light of the screen stays as it is: {err}");
+        }
+    });
 }
 
 /// When the light is warm.
@@ -186,6 +236,25 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// What somebody who helps with a problem asks first.
+    pub fn facts(&mut self) -> Vec<(&'static str, String)> {
+        use smithay::backend::renderer::gles::ffi;
+        let ask = |gl: &ffi::Gles2, what| {
+            // SAFETY: a text of the driver's that is there as long as the driver
+            unsafe {
+                let text = gl.GetString(what);
+                if text.is_null() { "unknown".into() } else { std::ffi::CStr::from_ptr(text.cast()).to_string_lossy().into_owned() }
+            }
+        };
+        let (card, driver) = self.backend.renderer().and_then(|r| r.with_context(|gl| (ask(gl, ffi::RENDERER), ask(gl, ffi::VERSION))).ok())
+            .unwrap_or_else(|| ("unknown".into(), "unknown".into()));
+        let monitor = self.output.as_ref().map_or("none".into(), |o| {
+            let mode = o.current_mode().map_or(String::new(), |m| format!(", {}x{} at {} Hz", m.size.w, m.size.h, (m.refresh + 500) / 1000));
+            format!("{}{mode}", o.name())
+        });
+        vec![("RuneWM", env!("CARGO_PKG_VERSION").into()), ("Graphics card", card), ("Its driver", driver), ("Monitor", monitor)]
+    }
+
     /// What the monitor can do.
     pub fn modes(&self) -> Vec<Mode> {
         match &self.backend {
@@ -214,6 +283,12 @@ impl Rune {
 
     // ---- light
 
+    /// Whether the picture is on the screen of a laptop, with a lamp of its own.
+    fn has_lamp(&self) -> bool {
+        let inside = |name: &str| ["eDP", "LVDS", "DSI"].iter().any(|kind| name.starts_with(kind));
+        matches!(self.backend, Backend::Drm(_)) && self.output.as_ref().is_some_and(|o| inside(&o.name())) && lamp(Path::new(LAMPS)).is_some()
+    }
+
     pub fn light(&self) -> [f32; 3] {
         self.light.now
     }
@@ -222,7 +297,17 @@ impl Rune {
     pub fn turn_light(&mut self, now: Duration) -> bool {
         let screen = &self.config.screen;
         let tint = if screen.night.now(crate::stats::minute_of_day()) { warm(screen.warmth) } else { [1.0; 3] };
-        let to = tint.map(|part| part * screen.brightness as f32 / 100.0);
+        let bright = if self.has_lamp() {
+            // the lamp does it, which is easier on the battery and the colours; it is left alone until somebody wants something
+            if self.lamp.is_some_and(|before| before != screen.brightness) {
+                light_lamp(screen.brightness);
+            }
+            self.lamp = Some(screen.brightness);
+            1.0
+        } else {
+            screen.brightness as f32 / 100.0
+        };
+        let to = tint.map(|part| part * bright);
         let light = &mut self.light;
         if to != light.to {
             (light.from, light.to, light.run) = (light.now, to, Some(Run::new(now, 700, &self.config.look)));
@@ -239,6 +324,7 @@ impl Rune {
         self.proto.idle.notify_activity(&self.seat);
         self.last_touch = self.time();
         self.left_alone = false;
+        self.slept = false;
         if std::mem::take(&mut self.dark) {
             info!("the screen is on again");
             self.backend.wake();
@@ -280,7 +366,11 @@ impl Rune {
         }
         let idle = self.time().saturating_sub(self.last_touch).as_secs_f32() / 60.0;
         let screen = &self.config.screen;
-        let (off, lock) = (screen.screen_off, screen.lock_after);
+        let (off, lock, sleep) = (screen.screen_off, screen.lock_after, screen.suspend_after);
+        if sleep > 0.0 && idle >= sleep && !std::mem::replace(&mut self.slept, true) {
+            info!("nobody is there, good night");
+            self.spawn("systemctl suspend");
+        }
         if lock > 0.0 && idle >= lock && !self.lock.on && !std::mem::replace(&mut self.left_alone, true) {
             self.run(Action::Lock);
         }
@@ -330,6 +420,19 @@ pub fn suggest_to(surface: &WlSurface, zoom: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_lamp() {
+        let dir = std::env::temp_dir().join(format!("runewm-lamps-{}", std::process::id()));
+        assert_eq!(lamp(&dir), None);
+        for (name, kind, max) in [("a_raw", "raw", 100), ("b_platform", "platform", 400), ("c_broken", "firmware", 0)] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("type"), format!("{kind}\n")).unwrap();
+            std::fs::write(dir.join(name).join("max_brightness"), format!("{max}\n")).unwrap();
+        }
+        assert_eq!(lamp(&dir), Some(dir.join("b_platform")));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn nights() {

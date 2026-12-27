@@ -72,6 +72,16 @@ impl Canvas {
         Self { w, h, zoom, strength: 1.0, wide, high, data: vec![0; (wide * high * 4) as usize] }
     }
 
+    /// Something to paint on that isn't empty: blue, green, red and alpha of `w` times `h` pixels.
+    pub fn over(data: Vec<u8>, w: i32, h: i32) -> Self {
+        assert_eq!(data.len(), (w * h * 4) as usize);
+        Self { w, h, zoom: 1.0, strength: 1.0, wide: w, high: h, data }
+    }
+
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
     fn real(&self, n: i32) -> i32 {
         (n as f32 * self.zoom).round() as i32
     }

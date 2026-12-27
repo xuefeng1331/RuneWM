@@ -189,6 +189,10 @@ pub struct Rune {
     pub last_touch: Duration,
     /// the lock was already called because of that
     pub left_alone: bool,
+    /// it went to sleep because nobody was there
+    pub slept: bool,
+    /// how bright the lamp of the screen was told to be
+    pub lamp: Option<i32>,
     /// the cursor is hidden, because the mouse hasn't moved since then
     pub cursor_away: bool,
     pub last_move: Duration,
@@ -358,6 +362,8 @@ impl Rune {
             dark: false,
             last_touch,
             left_alone: false,
+            slept: false,
+            lamp: None,
             cursor_away: false,
             last_move: last_touch,
             modules: Vec::new(),
@@ -417,9 +423,16 @@ impl Rune {
         }
         if (&self.config.keyboard, &self.config.keyboard_options) != (&old.keyboard, &old.keyboard_options) {
             let (keyboard, config) = (self.keyboard.clone(), self.config.clone());
+            let numbers = keyboard.modifier_state().num_lock;
             if let Err(err) = keyboard.set_xkb_config(self, config.xkb()) {
                 self.say("This keyboard doesn't work", &format!("{} {}: {err}", config.keyboard, config.keyboard_options));
             }
+            // a new keymap starts without it
+            self.lock_numbers(numbers);
+            self.show_language();
+        }
+        if self.config.numlock != old.numlock {
+            self.lock_numbers(self.config.numlock);
         }
         if (self.config.repeat_delay, self.config.repeat_rate) != (old.repeat_delay, old.repeat_rate) {
             self.keyboard.change_repeat_info(self.config.repeat_rate, self.config.repeat_delay);
@@ -472,6 +485,18 @@ impl Rune {
         match self.x11.display {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
+        };
+        // when memory runs out the kernel ends apps, and not the desktop with everything on it
+        // SAFETY: open, write and close may be called between fork and exec
+        unsafe {
+            cmd.pre_exec(|| {
+                let file = libc::open(c"/proc/self/oom_score_adj".as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                if file >= 0 {
+                    libc::write(file, b"500".as_ptr().cast(), 3);
+                    libc::close(file);
+                }
+                Ok(())
+            })
         };
         if let Some(limit) = FILES.get() {
             // SAFETY: setrlimit may be called between fork and exec

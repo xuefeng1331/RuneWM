@@ -219,6 +219,14 @@ impl Fonts {
         Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new(), icons: HashMap::new() })
     }
 
+    /// The fonts that can be used here: all their letters are equally wide.
+    pub fn families(&self) -> Vec<String> {
+        let mut all: Vec<String> = self.db.faces().filter(|f| f.monospaced).filter_map(|f| f.families.first().map(|(name, _)| name.clone())).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
     fn font_for(&mut self, ch: char, bold: bool) -> Option<(FontRef<'static>, GlyphId)> {
         let main = if bold { &self.bold } else { &self.regular };
         let has = |f: &FontRef<'static>| {
@@ -455,15 +463,32 @@ fn draw_box(ch: char, w: i32, h: i32, alpha: &mut [u8]) -> bool {
 pub struct Panel {
     grid: Grid,
     pub buffer: MemoryRenderBuffer,
+    /// only the graphics card has the picture
+    gone: bool,
 }
 
 impl Panel {
     pub fn new() -> Self {
-        Self { grid: Grid::default(), buffer: MemoryRenderBuffer::new(Fourcc::Argb8888, (1, 1), 1, Transform::Normal, None) }
+        Self { grid: Grid::default(), buffer: MemoryRenderBuffer::new(Fourcc::Argb8888, (1, 1), 1, Transform::Normal, None), gone: false }
+    }
+
+    /// For a big one that rarely changes: keeps it on the graphics card only.
+    pub fn let_go(&mut self) {
+        self.buffer.forget_pixels();
+        self.gone = true;
     }
 
     pub fn grid(&self) -> &Grid {
         &self.grid
+    }
+
+    /// Shows pixels instead of letters, as many as in this many cells.
+    pub fn show_photo(&mut self, data: &[u8], (w, h): (i32, i32)) {
+        let size = (w * CW, h * CH);
+        self.buffer = MemoryRenderBuffer::from_slice(data, Fourcc::Argb8888, size, 1, Transform::Normal, Some(vec![Rectangle::from_size(size.into())]));
+        // whatever letters come next are all new
+        self.grid = Grid::default();
+        self.gone = false;
     }
 
     /// Shows `new`, repainting only cells that differ. Returns whether anything changed.
@@ -471,7 +496,7 @@ impl Panel {
         if new == self.grid || new.w == 0 || new.h == 0 {
             return false;
         }
-        let resized = (new.w, new.h) != (self.grid.w, self.grid.h);
+        let resized = (new.w, new.h) != (self.grid.w, self.grid.h) || std::mem::take(&mut self.gone);
         let size = (new.w * CW, new.h * CH);
         if resized {
             // not resize(): that keeps the old texture when only the shape changes and not the area

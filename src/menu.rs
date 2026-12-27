@@ -47,6 +47,8 @@ pub enum Choice {
     Power(Power),
     /// a setting and its new value
     Set(&'static str, String),
+    /// the same, for the speakers and microphones
+    Sound(&'static str, String),
     /// all lines of a setting that can be there many times
     Lines(&'static str, Vec<String>),
     SaveTheme(String),
@@ -282,10 +284,13 @@ impl Menu {
         (0..self.rows).find(|row| self.spot(*row as f32).contains(at)).map(|row| self.top + row).filter(|line| *line < self.shown.len())
     }
 
-    pub fn point_at(&mut self, line: usize) {
-        match &mut self.panel {
-            Some(panel) => panel.point_at(line),
-            None => self.mark(line),
+    /// The mouse is on this line, or on none of them.
+    pub fn point_at(&mut self, line: Option<usize>) {
+        match (&mut self.panel, line) {
+            (Some(panel), _) => panel.point_at(line),
+            (None, Some(line)) => self.mark(line),
+            // a list always has a marked line
+            (None, None) => {}
         }
     }
 

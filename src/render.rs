@@ -750,18 +750,32 @@ impl Rune {
         let tick = if raining { ui.snow.ticks() } else { 0 };
         let key = (look.stamp, cells, ui.paper.is_some());
         if ui.paper_key != Some((key, tick)) {
-            let grid = match &ui.paper {
-                Some(grid) => grid.clone(),
+            let mut photo: Option<Vec<u8>> = None;
+            let grid = match &mut ui.paper {
+                Some(art::Made::Letters(grid)) => grid.clone(),
+                // it is only here until it is shown
+                Some(art::Made::Photo(data)) => {
+                    photo = Some(std::mem::take(data)).filter(|d| !d.is_empty());
+                    Grid::default()
+                }
                 None if art::ours(&look.wallpaper) => art::paper(look, cells.0, cells.1, tick),
                 // still being made
                 None => Grid::new(cells.0, cells.1, Style::new(look.theme.dim, look.theme.background)),
             };
-            let new = ui.paper_key.is_none_or(|(old, _)| old != key) && grid != *ui.wallpaper.grid();
+            let new = ui.paper_key.is_none_or(|(old, _)| old != key) && if grid.w == 0 { photo.is_some() } else { grid != *ui.wallpaper.grid() };
             let mut old = None;
             if new && look.animations && ui.paper_key.is_some() {
                 let mut before = Vec::new();
                 picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut before);
                 old = pen.fx.shoot(pen.renderer, screen, before, None, None);
+            }
+            if let Some(data) = photo {
+                let mut c = crate::canvas::Canvas::over(data, cells.0 * CW, cells.1 * CH);
+                let (x, y) = art::sign_at(look, cells.0, cells.1);
+                // it has to be seen on any picture
+                c.text(pen.fonts, x * CW + 1, y * CH + 1, &look.signature, 0x000000, true);
+                c.text(pen.fonts, x * CW, y * CH, &look.signature, look.theme.accent, true);
+                ui.wallpaper.show_photo(c.data(), cells);
             }
             ui.wallpaper.update(grid, pen.fonts);
             if new {
@@ -772,6 +786,9 @@ impl Rune {
         ui.intro.take_if(|intro| intro.run.over(now));
         let mut paper = Vec::new();
         picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut paper);
+        if !raining {
+            ui.wallpaper.let_go();
+        }
         match &mut ui.intro {
             // it writes itself over the one before
             Some(intro) => {
@@ -862,7 +879,7 @@ impl Rune {
             return;
         }
         self.ui.paper_of = Some(source.clone());
-        let (out, incoming) = channel::channel::<Result<Grid, String>>();
+        let (out, incoming) = channel::channel::<Result<art::Made, String>>();
         let added = self.handle.insert_source(incoming, move |event, _, state| {
             let channel::Event::Msg(made) = event else { return };
             // the settings may have changed again meanwhile
@@ -870,9 +887,9 @@ impl Rune {
                 return;
             }
             match made {
-                Ok(grid) => {
+                Ok(made) => {
                     // another key than before, so it is looked at again
-                    (state.ui.paper, state.ui.paper_key) = (Some(grid), state.ui.paper_key.map(|((_, cells, _), tick)| ((u64::MAX, cells, false), tick)));
+                    (state.ui.paper, state.ui.paper_key) = (Some(made), state.ui.paper_key.map(|((_, cells, _), tick)| ((u64::MAX, cells, false), tick)));
                 }
                 Err(why) => {
                     state.ui.paper = None;

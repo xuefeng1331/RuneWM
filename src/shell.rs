@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Effect, Look, NewWindows, Switch},
+    config::{Effect, Look, NewTiles, NewWindows, Switch},
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
@@ -527,6 +527,15 @@ impl Rune {
         self.wm.recent.iter().rev().copied().find(|id| tree.has(*id))
     }
 
+    /// Where a new tile goes, if it isn't where there is more room.
+    fn new_side(&self) -> Option<Dir> {
+        match self.config.new_tiles {
+            NewTiles::Auto => None,
+            NewTiles::Right => Some(Dir::Right),
+            NewTiles::Below => Some(Dir::Down),
+        }
+    }
+
     /// Puts a window on screen for the first time.
     pub fn map(&mut self, waiting: Waiting) {
         let Waiting { window, fullscreen, maximized } = waiting;
@@ -542,7 +551,7 @@ impl Rune {
         if !floating {
             let target = self.split_target(ws);
             // no room for another tile
-            floating = !self.wm.trees[ws].insert(id, target, None, area);
+            floating = !self.wm.trees[ws].insert(id, target, self.new_side(), area);
         }
         let drawn = window.geometry().size;
         let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
@@ -855,7 +864,7 @@ impl Rune {
         let area = self.usable();
         let Some(ws) = self.wm.get(id).map(|w| w.ws) else { return };
         let target = self.wm.recent.iter().rev().copied().find(|r| *r != id && self.wm.trees[ws].has(*r));
-        if !self.wm.trees[ws].insert(id, target, None, area) {
+        if !self.wm.trees[ws].insert(id, target, self.new_side(), area) {
             let win = self.wm.get_mut(id).unwrap();
             win.floating = true;
             win.float_rect.get_or_insert(Rect::centred_in(area.w / 2, area.h / 2, area));

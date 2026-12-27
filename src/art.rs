@@ -27,10 +27,9 @@ pub fn paper(look: &Look, cols: i32, rows: i32, tick: u64) -> Grid {
 }
 
 fn sign(g: &mut Grid, look: &Look) {
-    let (name, t) = (&look.signature, &look.theme);
     // above the bar, if that is down there
-    let up = if look.bar == crate::config::Bar::Bottom { 4 } else { 2 };
-    g.text(g.w - text_cols(name) - 3, g.h - up, name, Style::new(t.accent, t.background).bold());
+    let ((x, y), t) = (sign_at(look, g.w, g.h), &look.theme);
+    g.text(x, y, &look.signature, Style::new(t.accent, t.background).bold());
 }
 
 /// Art out of a text file, in the middle of the screen.
@@ -62,33 +61,45 @@ fn file_of(look: &Look) -> String {
     }
 }
 
+/// What a file became.
+pub enum Made {
+    Letters(Grid),
+    /// as it is: blue, green, red and alpha of every pixel of as many cells. Empty once it is on the screen
+    Photo(Vec<u8>),
+}
+
 /// Everything `picture` looks at; with the same again there is nothing to make again.
-pub type Source = (String, Option<std::time::SystemTime>, String, String, Theme, bool, (i32, i32));
+pub type Source = (String, Option<std::time::SystemTime>, String, String, Theme, bool, (i32, i32), crate::config::Paper);
 
 pub fn source(look: &Look, cells: (i32, i32)) -> Source {
     let file = file_of(look);
     let saved = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
-    (file, saved, look.wallpaper_letters.clone(), look.signature.clone(), look.theme, look.bar == crate::config::Bar::Bottom, cells)
+    (file, saved, look.wallpaper_letters.clone(), look.signature.clone(), look.theme, look.bar == crate::config::Bar::Bottom, cells, look.wallpaper_as)
 }
 
 /// A picture file in letters: light places get dense ones, each in the colour of its place. A text file stays as it is.
-pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Grid, String> {
+pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Made, String> {
     let file = file_of(look);
     if !std::path::Path::new(&file).is_file() {
         return Err(format!("there is no picture {file:?}"));
     }
     if file.to_lowercase().ends_with(".txt") {
-        let text = std::fs::read(&file).map_err(|err| format!("{file}: {err}"))?;
-        return Ok(drawing(look, &String::from_utf8_lossy(&text), cols, rows));
+        let text = crate::source::load(std::path::Path::new(&file)).map_err(|why| format!("{file}: {why}"))?;
+        return Ok(Made::Letters(drawing(look, &text, cols, rows)));
     }
     // it has to cover the screen, and a cell is twice as high as wide
     let (w, h) = (cols * 10, rows * 20);
-    let out = Command::new("magick")
-        .arg(format!("{file}[0]"))
+    let photo = look.wallpaper_as == crate::config::Paper::Picture;
+    let (small, kind, all) = if photo { (format!("{w}x{h}!"), "bgra:-", w * h * 4) } else { (format!("{cols}x{rows}!"), "rgb:-", cols * rows * 3) };
+    let mut make = Command::new("magick");
+    make.arg(format!("{file}[0]"))
         .args(["-auto-orient", "-resize", &format!("{w}x{h}^"), "-gravity", "center", "-extent", &format!("{w}x{h}")])
-        .args(["-resize", &format!("{cols}x{rows}!"), "-colorspace", "sRGB", "-alpha", "off", "-depth", "8", "rgb:-"])
-        .stdin(Stdio::null()).output().map_err(|err| format!("ImageMagick: {err}"))?;
-    if out.stdout.len() != (cols * rows * 3) as usize {
+        .args(["-resize", &small, "-colorspace", "sRGB", "-alpha", "off", "-depth", "8", kind]);
+    let out = make.stdin(Stdio::null()).output().map_err(|err| format!("ImageMagick: {err}"))?;
+    if photo && out.stdout.len() == all as usize {
+        return Ok(Made::Photo(out.stdout));
+    }
+    if out.stdout.len() != all as usize {
         return Err(format!("{file:?} can't be read as a picture: {}", String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("?")));
     }
     let mut g = Grid::new(cols, rows, Style::new(look.theme.dim, look.theme.background));
@@ -101,7 +112,12 @@ pub fn picture(look: &Look, cols: i32, rows: i32) -> Result<Grid, String> {
         g.put(x, y, ch, Style::new(mix(c, 0xffffff, 0.12), mix(0x000000, c, 0.42)));
     }
     sign(&mut g, look);
-    Ok(g)
+    Ok(Made::Letters(g))
+}
+
+/// Where the name in the corner of a photo goes, in cells.
+pub fn sign_at(look: &Look, cols: i32, rows: i32) -> (i32, i32) {
+    (cols - text_cols(&look.signature) - 3, rows - if look.bar == crate::config::Bar::Bottom { 4 } else { 2 })
 }
 
 const SHADES: &[u8] = b" .:-=+*#%@";

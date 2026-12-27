@@ -194,7 +194,8 @@ const FROST: i32 = 4;
 pub struct Fx {
     runes: Option<GlesTexProgram>,
     pub clip: Option<GlesTexProgram>,
-    blur: Option<GlesTexProgram>,
+    /// made when there is glass for the first time; nothing in it when it doesn't work
+    blur: Option<Option<GlesTexProgram>>,
     pub shape: Option<GlesPixelProgram>,
     /// the user's own, for windows and for the whole screen
     effect: Option<GlesTexProgram>,
@@ -227,11 +228,10 @@ fn pair(w: i32, h: i32) -> UniformValue {
 
 impl Fx {
     pub fn new(renderer: &mut GlesRenderer, look: &Look, fonts: &mut Fonts) -> Self {
-        use UniformType::{_1f, _2f, _3f, _4f};
+        use UniformType::{_1f, _2f, _3f};
         let runes = texture_shader(renderer, include_str!("runes.frag"),
             &[("full", _2f), ("size", _2f), ("origin", _2f), ("amount", _1f), ("time", _1f), ("runes", _1f), ("ink", _3f)]);
         let clip = texture_shader(renderer, include_str!("clip.frag"), &[]);
-        let blur = texture_shader(renderer, include_str!("blur.frag"), &[("full", _2f), ("step_", _2f), ("stain", _4f)]);
         let shape = shapes::compile(renderer).inspect_err(|err| warn!("windows have no lines around them: {err}")).ok();
         let mut wrong = Vec::new();
         let mut own = |code: &str, name| {
@@ -246,6 +246,8 @@ impl Fx {
             program
         };
         let (effect, screen) = (own(&look.effect_code, "effect_shader"), own(&look.screen_code, "screen_shader"));
+        // the driver may clear away what it needed for that
+        let _ = renderer.with_context(|gl| unsafe { gl.ReleaseShaderCompiler() });
         let mut letters = Picture::default();
         let magic = look.magic();
         letters.show((), || {
@@ -264,7 +266,7 @@ impl Fx {
             canvas
         });
         Self {
-            runes, clip, blur, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0, frost: None, frosts: 0,
+            runes, clip, blur: None, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0, frost: None, frosts: 0,
             frosty: Cell::new(false),
         }
     }
@@ -373,7 +375,11 @@ impl Fx {
 
     /// Makes the picture behind the glass, if what it shows has changed. Returns whether it did.
     pub fn frost(&mut self, renderer: &mut GlesRenderer, behind: Vec<Elem>, screen: Size<i32, Logical>, look: &Look) -> bool {
-        let Some(blur) = self.blur.clone() else { return false };
+        let blur = self.blur.get_or_insert_with(|| {
+            use UniformType::{_2f, _4f};
+            texture_shader(renderer, include_str!("blur.frag"), &[("full", _2f), ("step_", _2f), ("stain", _4f)])
+        });
+        let Some(blur) = blur.clone() else { return false };
         let mut hasher = DefaultHasher::new();
         for elem in &behind {
             (elem.id(), format!("{:?}", elem.current_commit()), format!("{:?}", elem.geometry(1.0.into()))).hash(&mut hasher);

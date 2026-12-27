@@ -14,7 +14,7 @@ use crate::{
     shell::{WORKSPACES, Wm},
     snow::Snow,
     stats::{Stats, clock},
-    text::{CH, CW, Fonts, Grid, Panel, Rgb, fit, text_cols},
+    text::{CH, CW, Fonts, Panel, Rgb, fit, text_cols},
     theme::{ink, mix},
 };
 
@@ -29,6 +29,7 @@ pub enum BarPart {
     Sharing,
     /// leaves the key mode
     Mode,
+    Language,
     /// one of the user's own
     Own(usize),
 }
@@ -56,7 +57,7 @@ pub struct Ui {
     chip: (f32, usize, Option<Run>),
     pub wallpaper: Panel,
     /// a picture turned into letters, once it is ready
-    pub paper: Option<Grid>,
+    pub paper: Option<crate::art::Made>,
     /// what that was made of, or is being made of
     pub paper_of: Option<crate::art::Source>,
     /// what the wallpaper was made for, and the step of a moving one
@@ -84,6 +85,8 @@ pub struct Ui {
     wide: Vec<i32>,
     pub sharing: bool,
     pub mode: String,
+    /// the keyboard layout that is on, if there are more
+    pub language: String,
 }
 
 impl Default for Ui {
@@ -91,7 +94,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), panes: Vec::new(), pane_ids: Vec::new(), chip: (0.0, 0, None), wallpaper: Panel::new(), paper: None, paper_of: None,
             paper_key: None, intro: None, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, mode: String::new(),
+            snow: Snow::default(), menu: None, menu_gone: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, language: String::new(), mode: String::new(),
         }
     }
 }
@@ -188,6 +191,14 @@ impl Ui {
             Module::Sharing if self.sharing => (vec![Icon('\u{f0118}', t.alert), Space(8), Text("sharing".into(), t.alert, true)], Some(BarPart::Sharing)),
             Module::Mode if !self.mode.is_empty() => (vec![Icon('\u{f030c}', t.accent), Space(8), Text(fit(&self.mode, 20), t.accent, true)], Some(BarPart::Mode)),
             Module::Sharing | Module::Mode => return None,
+            Module::Battery => {
+                let (level, charging) = self.stats.battery?;
+                let icon = match level { _ if charging => '\u{f0084}', 0..16 => '\u{f0083}', 16..41 => '\u{f007c}', 41..71 => '\u{f007f}', _ => '\u{f0079}' };
+                let low = level <= 15 && !charging;
+                (vec![Icon(icon, if low { t.alert } else { t.accent }), Space(8), Text(format!("{level:>3}%"), if low { t.alert } else { t.text }, low)], None)
+            }
+            Module::Language if !self.language.is_empty() => (vec![Icon('\u{f05ca}', t.accent), Space(8), Text(self.language.clone(), t.text, false)], Some(BarPart::Language)),
+            Module::Language => return None,
             Module::Own(i) => {
                 let says = &self.says.get(i).filter(|s| !s.is_empty())?;
                 // numbers that get shorter leave a gap instead of moving everything beside them
@@ -329,8 +340,8 @@ impl Ui {
                             }
                             c.round(px(x + (chip * SLOT as f32).round() as i32, top + inset, SLOT, high - 2 * inset), 6, t.accent);
                             for (ws, used) in used.iter().enumerate() {
-                                let (left, number) = (x + ws as i32 * SLOT, ((ws + 1) % 10).to_string());
-                                let at = left + (SLOT - CW) / 2;
+                                let (left, number) = (x + ws as i32 * SLOT, look.workspace_letters.chars().nth(ws).map_or(String::new(), String::from));
+                                let at = left + (SLOT - text_cols(&number) * CW) / 2;
                                 if ws == wm.ws {
                                     c.text(fonts, at, y, &number, ink(t.accent), true);
                                 } else if *used {

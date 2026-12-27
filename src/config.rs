@@ -67,6 +67,10 @@ named!(/// How workspaces change.
     Switch { Slide = "slide", Runes = "runes", Fade = "fade", Off = "off" });
 named!(/// What becomes of a window that has no wish of its own.
     NewWindows { Tile = "tile", Float = "float" });
+named!(/// Which side of a tile the next one takes.
+    NewTiles { Auto = "auto", Right = "right", Below = "below" });
+named!(/// What becomes of a picture on the wallpaper.
+    Paper { Letters = "letters", Picture = "picture" });
 named!(/// Where notifications show up.
     Corner { TopRight = "topright", TopLeft = "topleft", BottomRight = "bottomright", BottomLeft = "bottomleft" });
 
@@ -88,6 +92,10 @@ impl Effect {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Module {
     Apps, Workspaces, Title, Clock, Cpu, Ram, Volume, Settings, Power,
+    /// only there on a computer that has one
+    Battery,
+    /// only there with more than one keyboard layout
+    Language,
     /// only there while something is shared
     Sharing,
     /// the name of the key mode that is on
@@ -96,9 +104,10 @@ pub enum Module {
     Own(usize),
 }
 
-const MODULES: [(&str, Module); 11] = [
+const MODULES: [(&str, Module); 13] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
     ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
+    ("battery", Module::Battery), ("language", Module::Language),
 ];
 
 /// A part of the bar that shows what a command prints.
@@ -157,12 +166,15 @@ pub struct Look {
     /// percent
     pub bar_opacity: i32,
     pub bar_workspaces: i32,
+    /// a letter for each of the ten
+    pub workspace_letters: String,
     /// left, centre, right
     pub modules: [Vec<Module>; 3],
     pub own: Vec<OwnPart>,
     pub clock: String,
     /// a name, a picture, or art in a text file
     pub wallpaper: String,
+    pub wallpaper_as: Paper,
     pub wallpaper_letters: String,
     pub signature: String,
     pub snow: bool,
@@ -198,6 +210,10 @@ pub struct Mouse {
     pub natural: bool,
     pub scroll: f32,
     pub left_handed: bool,
+    /// a touchpad
+    pub tap: bool,
+    pub pad_natural: bool,
+    pub rests: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +224,7 @@ pub struct Config {
     pub lock: String,
     pub keyboard: String,
     pub keyboard_options: String,
+    pub numlock: bool,
     /// milliseconds, and how many a second after that
     pub repeat_delay: i32,
     pub repeat_rate: i32,
@@ -217,6 +234,7 @@ pub struct Config {
     /// seconds without moving until it is gone; 0 is never
     pub cursor_hide: f32,
     pub new_windows: NewWindows,
+    pub new_tiles: NewTiles,
     pub follow_mouse: bool,
     pub rules: Vec<Rule>,
     pub notes: Corner,
@@ -233,6 +251,9 @@ pub struct Config {
     pub screen: Screen,
     pub snap: Snap,
     pub look: Look,
+    /// what the settings window shows of itself
+    pub descriptions: bool,
+    pub runesmith: bool,
     /// what the file says about settings that can be there many times, word for word; and whether an included file says it
     lines: Vec<(&'static str, String, bool)>,
     /// `$word`s and what they stand for
@@ -300,10 +321,12 @@ impl Default for Look {
             bar_margin: 0,
             bar_opacity: 100,
             bar_workspaces: 5,
-            modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![M::Cpu, M::Ram, M::Volume, M::Settings, M::Power]],
+            workspace_letters: "1234567890".into(),
+            modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![M::Cpu, M::Ram, M::Volume, M::Battery, M::Language, M::Settings, M::Power]],
             own: Vec::new(),
             clock: "%a %d %b  %H:%M".into(),
             wallpaper: "mountains".into(),
+            wallpaper_as: Paper::Letters,
             wallpaper_letters: " .:-=+*#%@".into(),
             signature: "雪風".into(),
             snow: true,
@@ -341,8 +364,13 @@ const AGENTS: &[&str] = &[
     "/usr/lib/mate-polkit/polkit-mate-authentication-agent-1", "/usr/libexec/polkit-mate-authentication-agent-1",
 ];
 
+pub const TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "ghostty", "wezterm", "konsole", "gnome-terminal", "xterm"];
+pub const FILES: &[&str] = &["dolphin", "nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm"];
+pub const BROWSERS: &[&str] = &["chromium", "firefox", "brave", "google-chrome-stable", "zen-browser", "librewolf", "vivaldi"];
+pub const LOCKS: &[&str] = &["hyprlock", "swaylock", "gtklock", "waylock"];
+
 /// Whether there is such a program. Each is only looked for once.
-fn installed(program: &str) -> bool {
+pub fn installed(program: &str) -> bool {
     static KNOWN: std::sync::Mutex<Vec<(String, bool)>> = std::sync::Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(|err| err.into_inner());
     if let Some((_, there)) = known.iter().find(|(name, _)| name == program) {
@@ -362,19 +390,21 @@ fn usual(programs: &[&str]) -> String {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            terminal: usual(&["kitty", "foot", "alacritty", "ghostty", "wezterm", "konsole", "gnome-terminal", "xterm"]),
-            files: usual(&["dolphin", "nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm"]),
-            browser: usual(&["chromium", "firefox", "brave", "google-chrome-stable", "zen-browser", "librewolf", "vivaldi"]),
-            lock: usual(&["hyprlock", "swaylock", "gtklock", "waylock"]),
+            terminal: usual(TERMINALS),
+            files: usual(FILES),
+            browser: usual(BROWSERS),
+            lock: usual(LOCKS),
             keyboard: "us".into(),
             keyboard_options: String::new(),
+            numlock: false,
             repeat_delay: 250,
             repeat_rate: 40,
-            mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false },
+            mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false, tap: true, pad_natural: true, rests: true },
             cursor: std::env::var("XCURSOR_THEME").ok().filter(|c| !c.is_empty()).unwrap_or("default".into()),
             cursor_size: std::env::var("XCURSOR_SIZE").ok().and_then(|n| n.parse().ok()).filter(|n| (8..=256).contains(n)).unwrap_or(24),
             cursor_hide: 0.0,
             new_windows: NewWindows::Tile,
+            new_tiles: NewTiles::Auto,
             follow_mouse: true,
             rules: Vec::new(),
             notes: Corner::TopRight,
@@ -391,6 +421,8 @@ impl Default for Config {
             screen: Screen::default(),
             snap: Snap::default(),
             look: Look::default(),
+            descriptions: true,
+            runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
             included: Vec::new(),
@@ -507,7 +539,7 @@ fields! {
     "background" => look.theme.background, "surface" => look.theme.surface, "raised" => look.theme.raised, "line" => look.theme.line,
     "text" => look.theme.text, "dim" => look.theme.dim, "accent" => look.theme.accent, "accent2" => look.theme.accent2, "alert" => look.theme.alert,
     "font" => look.font, "letters" => look.letters,
-    "wallpaper" => look.wallpaper, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
+    "wallpaper" => look.wallpaper, "wallpaper_as" => look.wallpaper_as, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
     "snow" => look.snow, "snow_letters" => look.snow_letters, "snow_amount" => look.snow_amount, "snow_speed" => look.snow_speed,
     "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "radius" => look.radius,
     "frame_colors" => look.frame_colors, "frame_colors_inactive" => look.frame_colors_inactive, "frame_spin" => look.frame_spin,
@@ -516,22 +548,25 @@ fields! {
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
-    "new_windows" => new_windows, "follow_mouse" => follow_mouse,
+    "new_windows" => new_windows, "new_tiles" => new_tiles, "follow_mouse" => follow_mouse,
     "snap" => snap.on, "snap_distance" => snap.reach,
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
     "curve" => look.curve, "open_curve" => look.open_curve, "close_curve" => look.close_curve, "move_curve" => look.move_curve, "switch_curve" => look.switch_curve,
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
     "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
+    "workspace_letters" => look.workspace_letters,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
-    "screen_off" => screen.screen_off, "lock_after" => screen.lock_after,
+    "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after,
     "notes" => notes, "notes_time" => notes_time, "quiet" => quiet,
     "mouse_speed" => mouse.speed, "mouse_accel" => mouse.accel, "natural_scroll" => mouse.natural, "scroll_speed" => mouse.scroll,
+    "touchpad_tap" => mouse.tap, "touchpad_natural" => mouse.pad_natural, "touchpad_typing" => mouse.rests,
     "left_handed" => mouse.left_handed, "cursor" => cursor, "cursor_size" => cursor_size, "cursor_hide" => cursor_hide,
-    "keyboard" => keyboard, "keyboard_options" => keyboard_options, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
+    "keyboard" => keyboard, "keyboard_options" => keyboard_options, "numlock" => numlock, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
     "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
+    "descriptions" => descriptions, "runesmith" => runesmith,
 }
 
 /// What a rule can change for some windows only.
@@ -561,6 +596,9 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
             Some("needs three short words: minimize, maximize and close")
         }
         "wallpaper_letters" if !narrow || value.is_empty() => Some("needs narrow letters, from dark to light"),
+        "workspace_letters" if value.chars().count() != 10 || value.chars().any(|c| !(1..=2).contains(&char_cols(c))) => {
+            Some("needs ten letters, one for each workspace")
+        }
         "snow_letters" if words.is_empty() => Some("needs a letter or more"),
         _ => None,
     }
@@ -595,10 +633,11 @@ impl Config {
 
     /// The settings as they are now. Nothing if there is no file: some editors take it away for a moment.
     pub fn again() -> Option<(Self, Vec<String>)> {
-        match std::fs::read(Self::path()) {
-            Ok(text) => Some(Self::parse(&String::from_utf8_lossy(&text))),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            Err(err) => Some((Self::default(), vec![format!("{}: {err}", Self::path().display())])),
+        let path = Self::path();
+        match source::load(&path) {
+            Ok(text) => Some(Self::parse(&text)),
+            Err(_) if !path.exists() => None,
+            Err(why) => Some((Self::default(), vec![format!("{}: {why}", path.display())])),
         }
     }
 
@@ -705,7 +744,7 @@ impl Config {
             return Ok(());
         }
         // spaces at the ends count between quotes
-        let inner = matches!(setting.what, What::Ideas(_)).then(|| value.strip_prefix('"')?.strip_suffix('"')).flatten().unwrap_or(value);
+        let inner = matches!(setting.what, What::Ideas(_) | What::Pick(_)).then(|| value.strip_prefix('"')?.strip_suffix('"')).flatten().unwrap_or(value);
         if let Some(why) = misfit(key, inner) {
             return Err(format!("{key} {why}, got {inner:?}"));
         }
@@ -1070,7 +1109,7 @@ mod tests {
     /// Everything the settings window can turn a value to has to work, and come back as it was written.
     #[test]
     fn every_setting_works() {
-        for s in settings::PAGES.iter().flat_map(|p| p.all) {
+        for s in settings::all() {
             let quote = |v: &str| if v.trim() == v { v.to_string() } else { format!("\"{v}\"") };
             let values: Vec<String> = match s.what {
                 What::Switch => vec!["on".into(), "off".into()],
@@ -1081,7 +1120,7 @@ mod tests {
                 What::Theme => theme::THEMES.iter().map(|t| t.0.to_string()).collect(),
                 What::Resolution => vec!["best".into(), "1280x720".into()],
                 What::Refresh => vec!["best".into(), "60".into(), "59.94".into()],
-                What::Text => vec![Config::default().value(s.key)],
+                What::Text | What::Pick(_) => vec![Config::default().value(s.key)],
                 What::Lines => continue,
             };
             for value in values {
@@ -1089,7 +1128,7 @@ mod tests {
                 assert!(wrong.is_empty() && c.value(s.key) == value, "{} = {value}: {wrong:?} {:?}", s.key, c.value(s.key));
             }
             for bad in ["", "dance", "-900000"] {
-                let free = matches!(s.what, What::Text | What::Ideas(_) | What::Colour) && Config::default().checked(s.key, bad).is_ok();
+                let free = matches!(s.what, What::Text | What::Ideas(_) | What::Pick(_) | What::Colour) && Config::default().checked(s.key, bad).is_ok();
                 assert!(free || Config::default().checked(s.key, bad).is_err(), "{} = {bad:?}", s.key);
             }
         }

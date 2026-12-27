@@ -12,6 +12,7 @@ mod input;
 mod ipc;
 mod keys;
 mod layout;
+mod lists;
 mod lock;
 mod menu;
 mod modules;
@@ -29,6 +30,7 @@ mod share;
 mod shell;
 mod snap;
 mod snow;
+mod sound;
 mod source;
 mod state;
 mod stats;
@@ -64,6 +66,14 @@ use crate::{
 };
 
 fn main() -> ExitCode {
+    // without it the settings would go into the folder this was started from
+    if !set("HOME") {
+        // SAFETY: there is only this thread yet
+        unsafe { std::env::remove_var("HOME") };
+        if let Some(home) = std::env::home_dir() {
+            unsafe { std::env::set_var("HOME", home) };
+        }
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["msg", _, ..] => ipc::send(&args[1..]),
@@ -142,6 +152,10 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     }
 
     state::raise_file_limit();
+    // pictures are big blocks, and those go straight back to the system once they are free
+    #[cfg(target_env = "gnu")]
+    // SAFETY: only a number for the allocator
+    unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 256 << 10) };
     // asked before our own socket exists: it may get the name the last desktop left behind
     let session = match place {
         Place::Window => Session::Guest,
@@ -172,6 +186,10 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     state.poke_stats = Some(stats::start(&handle));
     state.start_xwayland();
     state.load_paper();
+    if state.config.numlock {
+        state.lock_numbers(true);
+    }
+    state.show_language();
     state.show_wrong();
     match state.config.watch(&handle) {
         Ok(watch) => state.watch = Some(watch),

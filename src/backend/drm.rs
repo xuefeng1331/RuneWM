@@ -104,21 +104,43 @@ fn refresh(mode: &DrmMode) -> i32 {
     smithay::output::Mode::from(*mode).refresh
 }
 
+/// Whether a cable with a monitor is in one of the card's sockets.
+fn has_monitor(all: &Path, card: &Path) -> bool {
+    let Some(card) = card.file_name().map(|n| format!("{}-", n.to_string_lossy())) else { return false };
+    std::fs::read_dir(all).into_iter().flatten().flatten().any(|e| {
+        e.file_name().to_string_lossy().starts_with(&card) && std::fs::read_to_string(e.path().join("status")).is_ok_and(|s| s.trim() == "connected")
+    })
+}
+
 impl Drm {
     pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<Self, Box<dyn Error>> {
-        let (mut session, session_events) = LibSeatSession::new()
+        let (mut session, mut session_events) = LibSeatSession::new()
             .map_err(|err| format!("can't take over the screen, is this a text console (Ctrl+Alt+F3)? {err}"))?;
         let seat = session.seat();
 
-        let card = primary_gpu(&seat)?
-            .into_iter()
-            .chain(all_gpus(&seat)?)
-            .find(|path| DrmNode::from_path(path).is_ok())
-            .ok_or("there is no graphics card")?;
+        let cards: Vec<_> = primary_gpu(&seat)?.into_iter().chain(all_gpus(&seat)?).filter(|path| DrmNode::from_path(path).is_ok()).collect();
+        let card = match std::env::var_os("RUNEWM_CARD") {
+            Some(own) => own.into(),
+            // the one the PC started with, unless the monitor is on another
+            None => cards.iter().find(|c| has_monitor(Path::new("/sys/class/drm"), c)).or(cards.first()).ok_or("there is no graphics card")?.clone(),
+        };
         info!("using {}", card.display());
+        session_events.wait_active(Duration::from_secs(10));
         let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
         let fd = DrmDeviceFd::new(DeviceFd::from(session.open(Path::new(&card), flags)?));
-        let (device, vblanks) = DrmDevice::new(fd.clone(), true)?;
+        let mut tries = 0;
+        let (device, vblanks) = loop {
+            match DrmDevice::new(fd.clone(), true) {
+                // the consoles were switched just now, and the card belongs to somebody else for a moment
+                Err(err) if tries < 10 => {
+                    warn!("the graphics card isn't ready: {err}");
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                    session_events.wait_active(Duration::from_secs(10));
+                }
+                done => break done?,
+            }
+        };
         let card_id = DrmNode::from_file(&fd)?.dev_id();
         let gbm = GbmDevice::new(fd.clone())?;
 
@@ -129,7 +151,8 @@ impl Drm {
             .ok()
             .flatten()
             .unwrap_or(DrmNode::from_file(&fd)?);
-        let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
+        // not every driver lets anybody go first
+        let context = EGLContext::new_with_priority(&display, ContextPriority::High).or_else(|_| EGLContext::new(&display))?;
         let formats = context.dmabuf_render_formats().clone();
         // SAFETY: as above
         let renderer = unsafe { GlesRenderer::new(context)? };
@@ -440,7 +463,12 @@ impl Drm {
             // not every device can do all of it, and that's fine
             let _ = device.config_accel_set_profile(profile);
             let _ = device.config_accel_set_speed(mouse.speed as f64);
-            let _ = device.config_scroll_set_natural_scroll_enabled(mouse.natural);
+            let pad = device.config_tap_finger_count() > 0;
+            let _ = device.config_scroll_set_natural_scroll_enabled(if pad { mouse.pad_natural } else { mouse.natural });
+            if pad {
+                let _ = device.config_tap_set_enabled(mouse.tap);
+                let _ = device.config_dwt_set_enabled(mouse.rests);
+            }
             let _ = device.config_left_handed_set(mouse.left_handed);
         }
     }
@@ -449,5 +477,22 @@ impl Drm {
         if let Err(err) = self.session.change_vt(vt) {
             warn!("could not switch to console {vt}: {err}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_card_with_the_monitor() {
+        let dir = std::env::temp_dir().join(format!("runewm-cards-{}", std::process::id()));
+        for (socket, status) in [("card0-HDMI-A-1", "disconnected"), ("card1-DP-1", "connected"), ("card10-DP-1", "disconnected")] {
+            std::fs::create_dir_all(dir.join(socket)).unwrap();
+            std::fs::write(dir.join(socket).join("status"), format!("{status}\n")).unwrap();
+        }
+        let on = |card: &str| has_monitor(&dir, Path::new(card));
+        assert_eq!((on("/dev/dri/card0"), on("/dev/dri/card1"), on("/dev/dri/card10"), on("/")), (false, true, false, false));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

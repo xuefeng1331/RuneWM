@@ -9,7 +9,7 @@ use smithay::{
         calloop::timer::{TimeoutAction, Timer},
         wayland_server::{Client, backend::DisconnectReason, protocol::wl_surface::WlSurface},
     },
-    utils::{Logical, Rectangle},
+    utils::{Logical, Rectangle, Size},
     wayland::{
         selection::{
             SelectionTarget,
@@ -126,6 +126,11 @@ impl XWaylandKeyboardGrabHandler for Rune {
 }
 delegate_xwayland_keyboard_grab!(Rune);
 
+/// X11 allows windows of 65535 x 65535, whose picture takes 16 GB, before anybody could make them smaller.
+fn sane(size: Size<i32, Logical>) -> Size<i32, Logical> {
+    (size.w.min(8192), size.h.min(8192)).into()
+}
+
 impl XwmHandler for Rune {
     fn xwm_state(&mut self, id: XwmId) -> &mut X11Wm {
         self.x11.wm.iter_mut().chain(&mut self.x11.gone).find(|wm| wm.id() == id).expect("none is ever thrown away")
@@ -135,6 +140,11 @@ impl XwmHandler for Rune {
     fn new_override_redirect_window(&mut self, _: XwmId, _: X11Surface) {}
 
     fn map_window_request(&mut self, _: XwmId, window: X11Surface) {
+        let mut asked = window.geometry();
+        if sane(asked.size) != asked.size {
+            asked.size = sane(asked.size);
+            let _ = window.configure(asked);
+        }
         if let Err(err) = window.set_mapped(true) {
             warn!("X11 window: {err}");
             return;
@@ -177,6 +187,7 @@ impl XwmHandler for Rune {
         asked.size = (w.map_or(asked.size.w, |w| w as i32), h.map_or(asked.size.h, |h| h as i32)).into();
         let Some(id) = self.x11_id(&window) else {
             asked.loc = (x.unwrap_or(asked.loc.x), y.unwrap_or(asked.loc.y)).into();
+            asked.size = sane(asked.size);
             let _ = window.configure(asked);
             return;
         };

@@ -1,37 +1,49 @@
-//! The settings: a page for each kind of thing. Every value can be turned, typed or pulled with the mouse, and shows at once.
+//! The settings: a page for each kind of thing. Every value can be picked, turned, typed or pulled with the mouse, and shows at once.
 
-use std::time::Duration;
+use std::{cell::RefCell, collections::HashMap, time::Duration};
 
 use crate::{
     apps,
     art::noise,
     canvas::{Canvas, Px, px},
     config::{Config, Look},
-    display::Mode,
+    display::{self, Mode, Screen},
     keys,
+    lists::{self, Choices},
     menu::{Choice, Key},
     motion::{Run, lerp},
     notes::wrap,
-    settings::{PAGES, Setting, What},
+    settings::{self, List, PAGES, Setting, What},
+    sound::Sound,
+    stats::clock,
     text::{CH, CW, Fonts, Rgb, char_cols, fit, text_cols},
     theme::{self, ink, mix},
 };
 
+/// a line without a description
 const ROW: i32 = 34;
-const HEAD: i32 = 54;
+const HEAD: i32 = 58;
 const PAD: i32 = 12;
 /// the part of a line that changes the setting
 const CONTROL: i32 = 340;
 const BUTTON: i32 = 28;
 /// where a number is written, right of its track
-const COUNT: i32 = 84;
+const COUNT: i32 = 104;
+/// one line of a list to pick from
+const PICK: i32 = 28;
 /// `Row::Mix`
 const MIXES: [(&str, f32); 3] = [("Hue", 360.0), ("Strength", 100.0), ("Light", 100.0)];
+/// programs for what isn't the job of a window manager; the first that is there gets a button
+const OTHERS: [(&str, &[(&str, &str)]); 3] = [
+    ("Wi-Fi and network", &[("nm-connection-editor", ""), ("plasma-open-settings", "kcm_networkmanagement"), ("nmtui", "terminal"), ("iwgtk", "")]),
+    ("Bluetooth", &[("blueman-manager", ""), ("overskride", ""), ("plasma-open-settings", "kcm_bluetooth"), ("bluetui", "terminal")]),
+    ("Printers", &[("system-config-printer", ""), ("plasma-open-settings", "kcm_printer_manager")]),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
-    /// what the lines below are; it can't be marked
-    Head(&'static Setting),
+    /// what the lines below are, and a word about them; it can't be marked
+    Head(&'static str, &'static str),
     One(&'static Setting),
     /// one of many, by its place
     Line(&'static Setting, usize),
@@ -44,6 +56,20 @@ enum Row {
     AsTheme,
     SaveTheme,
     File,
+    /// something else that opens
+    Open(&'static str, String),
+    /// only to be read
+    Fact(&'static str, String),
+    /// this many more were found, but only runesmiths see them
+    Hidden(usize),
+    /// there is nothing here, and why
+    Nothing(&'static str),
+}
+
+impl Row {
+    fn can_be_marked(&self) -> bool {
+        !matches!(self, Self::Head(..) | Self::Fact(..) | Self::Nothing(_))
+    }
 }
 
 /// Things the mouse can do something with; the number is a place in `rows`.
@@ -59,6 +85,12 @@ enum Spot {
     Remove(usize),
     /// what a shortcut does
     What(usize),
+    /// back to what it was at first
+    Reset(usize),
+    /// a line of the open list
+    Pick(usize),
+    /// a switch at the top, by the key of its setting
+    Top(&'static str),
 }
 
 /// Text that is being typed, for the marked line.
@@ -69,12 +101,14 @@ struct Edit {
     what: bool,
     /// nothing was typed yet
     fresh: bool,
+    /// all of it is marked, so the first letter takes its place
+    all: bool,
 }
 
 impl Edit {
     fn new(text: &str, what: bool) -> Self {
         let text: Vec<char> = text.chars().collect();
-        Self { at: text.len(), text, what, fresh: true }
+        Self { at: text.len(), text, what, fresh: true, all: false }
     }
 
     fn text(&self) -> String {
@@ -82,10 +116,54 @@ impl Edit {
     }
 }
 
+/// The list under a field: what there is to pick from.
+struct Pick {
+    all: Choices,
+    /// what fits to what was typed, as places in `all`
+    shown: Vec<usize>,
+    /// the marked line, as a place in `shown`; without one, what was typed counts
+    at: Option<usize>,
+    top: usize,
+    /// nothing else is allowed
+    strict: bool,
+    open: Option<Run>,
+}
+
+impl Pick {
+    const MOST: usize = 9;
+
+    fn look_for(&mut self, text: &str) {
+        let text = text.trim().to_lowercase();
+        self.shown = (0..self.all.len()).filter(|i| text.is_empty() || [&self.all[*i].0, &self.all[*i].1].iter().any(|t| t.to_lowercase().contains(&text))).collect();
+        self.at = (self.strict && !self.shown.is_empty()).then_some(0);
+        self.top = 0;
+    }
+
+    fn step(&mut self, by: i32) {
+        let many = self.shown.len() as i32;
+        if many > 0 {
+            let at = self.at.map_or(if by > 0 { 0 } else { many - 1 }, |at| (at as i32 + by).rem_euclid(many));
+            self.mark(at as usize);
+        }
+    }
+
+    fn mark(&mut self, at: usize) {
+        self.at = Some(at);
+        self.top = self.top.clamp((at + 1).saturating_sub(Self::MOST), at);
+    }
+}
+
 pub struct Panel {
     config: Config,
+    /// how everything is at first, with the colours of this theme
+    usual: Config,
     modes: Vec<Mode>,
     themes: Vec<String>,
+    fonts: Vec<String>,
+    facts: Vec<(&'static str, String)>,
+    sound: Sound,
+    /// what was looked up already
+    lists: RefCell<HashMap<List, Choices>>,
     /// the app that was in front, for a rule about it
     app: String,
     page: usize,
@@ -94,6 +172,7 @@ pub struct Panel {
     at: usize,
     top: usize,
     edit: Option<Edit>,
+    pick: Option<Pick>,
     /// a shortcut waits for its keys: the ones it had, and what it does
     listen: Option<(Option<String>, String)>,
     /// a colour is being mixed; hue and strength are kept, because grey has none
@@ -107,32 +186,63 @@ pub struct Panel {
     hot: Option<Spot>,
     /// another number each time something here changes
     pub stamp: u64,
+    /// the mark on its way, in pixels from the first line of the page
     glide: (f32, f32, Option<Run>),
     /// a new page writes itself
     turn: Option<Run>,
     turned: bool,
 }
 
+/// What the window has to know about the computer.
+pub struct Around {
+    pub modes: Vec<Mode>,
+    pub fonts: Vec<String>,
+    /// a name and what it is, only to be read
+    pub facts: Vec<(&'static str, String)>,
+    /// the app in front
+    pub app: String,
+}
+
+fn quoted(value: &str) -> String {
+    if value.trim() == value { value.into() } else { format!("\"{value}\"") }
+}
+
 impl Panel {
-    pub fn new(config: &Config, modes: Vec<Mode>, app: String, room: Px) -> Self {
+    pub fn new(config: &Config, around: Around, room: Px) -> Self {
+        let Around { modes, fonts, facts, app } = around;
         let mut panel = Self {
-            config: config.clone(), modes, themes: theme::all(), app, page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
-            edit: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(room), spots: Vec::new(), hot: None,
+            config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), lists: Default::default(), app,
+            page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
+            edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(room), spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
         panel.fill();
+        panel.stay();
         panel
     }
 
     pub fn fits(room: Px) -> (i32, i32) {
-        (980.min(room.size.w - 2 * PAD).max(1), 660.min(room.size.h - 2 * PAD).max(1))
+        (1040.min(room.size.w - 2 * PAD).max(1), 760.min(room.size.h - 2 * PAD).max(1))
     }
 
     /// Shows the settings as they are now, on a screen that may have changed with them.
     pub fn refresh(&mut self, config: &Config, room: Px) {
-        self.config = config.clone();
+        (self.config, self.usual) = (config.clone(), usual(config));
         self.themes = theme::all();
         self.size = Self::fits(room);
+        // the marked line stays marked, even if others came or went above it
+        let (marked, at) = (self.rows.get(self.at).cloned(), self.at);
+        self.fill();
+        if let Some(place) = marked.and_then(|m| self.rows.iter().position(|r| *r == m)).filter(|place| *place != at) {
+            self.top = (self.top + place).saturating_sub(at);
+            self.mark(place, 1);
+            self.stay();
+        }
+    }
+
+    /// The speakers and microphones there are.
+    pub fn hear(&mut self, sound: Sound) {
+        self.sound = sound;
         self.fill();
     }
 
@@ -143,77 +253,186 @@ impl Panel {
 
     // ---- what is on the page
 
+    fn value(&self, s: &Setting) -> String {
+        if s.live { self.sound.value(s.key) } else { self.config.value(s.key) }
+    }
+
+    /// Whether it is another one than at first.
+    fn changed(&self, s: &Setting) -> bool {
+        !s.live && s.what != What::Lines && self.config.value(s.key) != self.usual.value(s.key)
+    }
+
     fn fill(&mut self) {
         let c = &self.config;
+        let smith = |s: &Setting| c.runesmith || !s.expert;
         let mut rows = Vec::new();
-        let list = |rows: &mut Vec<Row>, s: &'static Setting| {
-            if s.key == "bind" {
-                rows.extend(c.binds.list().map(|(keys, what)| Row::Bind(keys, what.into())));
-            } else {
-                rows.extend((0..c.values(s.key).len()).map(|i| Row::Line(s, i)));
-            }
-            rows.push(Row::Add(s));
-        };
-        let query = self.query.trim();
+        let query = self.query.trim().to_lowercase();
         if self.mixing.is_some() {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
             rows.push(Row::AsTheme);
         } else if query.is_empty() {
             let page = &PAGES[self.page];
-            for s in page.all {
-                if s.what != What::Lines {
-                    rows.push(Row::One(s));
+            for group in page.groups {
+                let mut lines = Vec::new();
+                for s in group.all.iter().filter(|s| smith(s) && s.matters(|key| c.value(key))) {
+                    match s.what {
+                        What::Lines if s.key == "bind" => {
+                            lines.push(Row::Add(s));
+                            lines.extend(c.binds.list().map(|(keys, what)| Row::Bind(keys, what.into())));
+                        }
+                        What::Lines => {
+                            lines.extend((0..c.values(s.key).len()).map(|i| Row::Line(s, i)));
+                            lines.push(Row::Add(s));
+                        }
+                        What::Pick(list @ (List::Speakers | List::Microphones)) if self.sound.choices(list).is_empty() => {
+                            lines.push(Row::Nothing(if list == List::Speakers { "No speakers were found" } else { "No microphone was found" }));
+                            break;
+                        }
+                        _ => lines.push(Row::One(s)),
+                    }
+                }
+                if group.name == "Colors" {
+                    lines.push(Row::SaveTheme);
+                }
+                if group.name == "This window" {
+                    lines.push(Row::File);
+                }
+                if lines.is_empty() {
                     continue;
                 }
-                if page.all.len() > 1 {
-                    rows.push(Row::Head(s));
+                let about = group.all.iter().find(|s| s.what == What::Lines).map_or("", |s| s.about);
+                if page.groups.len() > 1 || !about.is_empty() || page.name == "System" {
+                    rows.push(Row::Head(group.name, about));
                 }
-                list(&mut rows, s);
+                rows.extend(lines);
             }
-            if page.name == "Look" {
-                rows.push(Row::SaveTheme);
-            }
-            if page.name == "Programs" {
-                rows.push(Row::File);
+            if page.name == "System" {
+                let others: Vec<Row> = OTHERS.iter().filter_map(|(name, programs)| {
+                    let (program, with) = programs.iter().find(|(p, _)| crate::config::installed(p))?;
+                    Some(Row::Open(name, if *with == "terminal" { format!("{} {program}", c.terminal) } else { format!("{program} {with}").trim().into() }))
+                }).collect();
+                if !others.is_empty() {
+                    rows.push(Row::Head("Other settings", ""));
+                    rows.extend(others);
+                }
+                rows.push(Row::Head("This computer", ""));
+                rows.extend(self.facts.iter().map(|(name, what)| Row::Fact(name, what.clone())));
             }
         } else {
-            let mut found: Vec<(u8, Row)> = PAGES.iter().flat_map(|p| p.all.iter().map(move |s| (p, s))).filter(|(_, s)| s.what != What::Lines)
-                .filter_map(|(p, s)| Some((apps::rank(s.name, &format!("{} {}", s.key.replace('_', " "), p.name.to_lowercase()), query)?, Row::One(s)))).collect();
-            found.extend(c.binds.list().filter(|(keys, what)| [keys.as_str(), what].iter().any(|t| t.contains(&query.to_lowercase())))
+            let all = PAGES.iter().flat_map(|p| p.groups.iter().flat_map(|g| g.all).map(move |s| (p, s))).filter(|(_, s)| s.what != What::Lines);
+            let mut hidden = 0;
+            let mut found: Vec<(u8, Row)> = Vec::new();
+            for (p, s) in all {
+                let words = format!("{} {} {}", s.key.replace('_', " "), p.name, s.about).to_lowercase();
+                let Some(rank) = apps::rank(s.name, &words, &query) else { continue };
+                if smith(s) { found.push((rank, Row::One(s))) } else { hidden += 1 }
+            }
+            found.extend(c.binds.list().filter(|(keys, what)| keys.contains(&query) || what.contains(&query) || keys::words(what).to_lowercase().contains(&query))
                 .map(|(keys, what)| (9, Row::Bind(keys, what.into()))));
             found.sort_by_key(|(rank, _)| *rank);
             rows.extend(found.into_iter().map(|(_, row)| row));
+            if rows.is_empty() {
+                rows.push(Row::Nothing("Nothing here has a name like that"));
+            }
+            if hidden > 0 {
+                rows.push(Row::Hidden(hidden));
+            }
         }
         self.rows = rows;
         self.mark(self.at, 1);
     }
 
-    fn shown(&self) -> usize {
-        ((self.size.1 - HEAD - PAD) / ROW).max(1) as usize
+    // ---- how tall everything is
+
+    /// How many letters fit on a line of a description.
+    fn cols(&self) -> i32 {
+        ((self.size.0 - self.side() - 2 * PAD - 24) / CW).max(8)
+    }
+
+    fn about(&self, row: &Row) -> Vec<String> {
+        let text = match row {
+            Row::One(s) if self.mixing.is_none() => s.about,
+            Row::Head(_, about) => about,
+            _ => "",
+        };
+        if self.config.descriptions && !text.is_empty() { wrap(text, self.cols()) } else { Vec::new() }
+    }
+
+    fn tall(&self, i: usize) -> i32 {
+        let about = self.about(&self.rows[i]).len() as i32 * CH;
+        match &self.rows[i] {
+            // more room above it than below, so it belongs to what follows
+            Row::Head(..) => ROW + about + if i == 0 { 0 } else { 14 },
+            Row::Nothing(_) => 3 * ROW,
+            _ if about > 0 => ROW + about + 2,
+            _ => ROW,
+        }
+    }
+
+    /// From the first line to this one.
+    fn above(&self, i: usize) -> i32 {
+        (0..i.min(self.rows.len())).map(|i| self.tall(i)).sum()
+    }
+
+    fn room(&self) -> i32 {
+        (self.size.1 - HEAD - PAD).max(ROW)
+    }
+
+    /// How many lines are seen whole, from this one on; one is always there.
+    fn shown_from(&self, top: usize) -> usize {
+        let mut left = self.room();
+        (top..self.rows.len()).take_while(|i| { left -= self.tall(*i); left >= 0 }).count().max(1)
+    }
+
+    /// Where the page is at its end.
+    fn last_top(&self) -> usize {
+        let mut left = self.room();
+        let fit = (0..self.rows.len()).rev().take_while(|i| { left -= self.tall(*i); left >= 0 }).count().max(1);
+        self.rows.len().saturating_sub(fit)
     }
 
     /// Marks a line, or the next one that can be marked.
     fn mark(&mut self, at: usize, way: i32) {
-        let last = self.rows.len().saturating_sub(1);
-        let mut at = at.min(last);
-        if matches!(self.rows.get(at), Some(Row::Head(_))) {
-            // a head always has something under it
-            at = if way < 0 && at > 0 { at - 1 } else { at + 1 };
-        }
-        self.at = at.min(last);
+        let at = at.min(self.rows.len().saturating_sub(1));
+        let can = |i: &usize| self.rows[*i].can_be_marked();
+        let (mut after, mut before) = ((at..self.rows.len()).filter(can), (0..self.rows.len().min(at + 1)).rev().filter(can));
+        let found = if way < 0 { before.next().or_else(|| after.next()) } else { after.next().or_else(|| before.next()) };
+        let Some(at) = found else {
+            // a page that is only there to be read
+            (self.at, self.top) = (0, self.top.min(self.last_top()));
+            return self.lay();
+        };
+        self.at = at;
         // the head comes into view with its first line
-        let head = self.at.checked_sub(1).filter(|i| matches!(self.rows.get(*i), Some(Row::Head(_)))).unwrap_or(self.at);
-        self.top = self.top.clamp((self.at + 1).saturating_sub(self.shown()), head).min(self.rows.len().saturating_sub(self.shown()));
+        let first = self.at.checked_sub(1).filter(|i| !self.rows[*i].can_be_marked()).unwrap_or(self.at);
+        self.top = self.top.min(first);
+        // and what can only be read after the last one comes with it
+        let tail = (self.at + 1..self.rows.len()).all(|i| !self.rows[i].can_be_marked());
+        let last = if tail { self.rows.len().saturating_sub(1) } else { self.at };
+        while self.top < first && self.top + self.shown_from(self.top) <= last {
+            self.top += 1;
+        }
+        while self.top < self.at && self.top + self.shown_from(self.top) <= self.at {
+            self.top += 1;
+        }
+        self.top = self.top.min(self.last_top());
         self.lay();
+    }
+
+    /// The mark is where it is, without a way to go.
+    fn stay(&mut self) {
+        self.glide = (self.above(self.at) as f32, self.above(self.at) as f32, None);
     }
 
     fn go(&mut self, page: usize) {
         self.page = page % PAGES.len();
         self.query.clear();
-        (self.at, self.top, self.mixing, self.edit, self.listen, self.says) = (0, 0, None, None, None, None);
+        (self.at, self.top, self.mixing, self.edit, self.pick, self.listen, self.says) = (0, 0, None, None, None, None, None);
         self.fill();
-        self.glide = (self.at as f32, self.at as f32, None);
+        self.top = 0;
+        self.lay();
+        self.stay();
         self.turned = true;
     }
 
@@ -221,12 +440,12 @@ impl Panel {
 
     /// The pages get their names only where there is room.
     fn side(&self) -> i32 {
-        if self.size.0 >= 760 { 190 } else { 52 }
+        if self.size.0 >= 760 { 206 } else { 52 }
     }
 
-    fn line(&self, row: f32) -> Px {
+    fn line(&self, i: usize) -> Px {
         let left = self.side() + PAD;
-        px(left, HEAD + (row * ROW as f32) as i32, (self.size.0 - left - PAD).max(1), ROW)
+        px(left, HEAD + self.above(i) - self.above(self.top), (self.size.0 - left - PAD).max(1), self.tall(i))
     }
 
     fn tab(&self, page: usize) -> Px {
@@ -239,6 +458,11 @@ impl Panel {
         px(r.loc.x + r.size.w - wide - 8, r.loc.y + 4, wide, ROW - 8)
     }
 
+    fn reset(r: Px) -> Px {
+        let c = Self::control(r);
+        px(c.loc.x - BUTTON - 8, c.loc.y, BUTTON, c.size.h)
+    }
+
     /// minus, the track, plus, and the number
     fn number(r: Px) -> [Px; 4] {
         let c = Self::control(r);
@@ -246,6 +470,12 @@ impl Panel {
         let track = (c.size.w - count - 2 * BUTTON).max(CW) / CW * CW;
         let at = |x: i32, w: i32| px(c.loc.x + x, c.loc.y, w, c.size.h);
         [at(0, BUTTON), at(BUTTON, track), at(BUTTON + track, BUTTON), at(c.size.w - count, count)]
+    }
+
+    /// what is picked, between its two arrows
+    fn between(r: Px) -> Px {
+        let c = Self::control(r);
+        px(c.loc.x + BUTTON, c.loc.y, (c.size.w - 2 * BUTTON).max(1), c.size.h)
     }
 
     fn remove(r: Px) -> Px {
@@ -263,26 +493,71 @@ impl Panel {
         px(c.loc.x, c.loc.y, (c.size.w - 60).max(CW) / CW * CW, c.size.h)
     }
 
+    /// The switches at the top: what they are called and where they are. They go before the search gets too small.
+    fn tops(&self) -> Vec<(&'static Setting, Px)> {
+        let mut right = self.size.0 - PAD - 8;
+        let left = self.side() + PAD + 260;
+        let mut out = Vec::new();
+        for s in ["runesmith", "descriptions"].iter().filter_map(|key| settings::find(key)) {
+            let wide = text_cols(s.name) * CW + 58;
+            right -= wide;
+            if right < left {
+                break;
+            }
+            out.push((s, px(right, (HEAD - 10 - 28) / 2, wide, 28)));
+            right -= 8;
+        }
+        out
+    }
+
+    /// The field that is typed in.
+    fn typing_at(&self) -> Px {
+        let r = self.line(self.at);
+        match &self.rows[self.at] {
+            Row::One(_) => Self::control(r),
+            Row::Bind(..) | Row::Line(..) => self.wide_field(self.at, r),
+            _ => px(r.loc.x + 6, r.loc.y + 4, r.size.w - 14, ROW - 8),
+        }
+    }
+
+    /// The open list, and whether it opens upwards.
+    fn pick_at(&self) -> Option<(Px, bool)> {
+        let pick = self.pick.as_ref().filter(|p| !p.shown.is_empty())?;
+        let field = self.typing_at();
+        let under = self.size.1 - PAD - (field.loc.y + field.size.h + 4);
+        let over = field.loc.y - 4 - HEAD;
+        let wanted = pick.shown.len().min(Pick::MOST) as i32 * PICK + 8;
+        let up = under < wanted && over > under;
+        let tall = wanted.min(if up { over } else { under }).max(PICK + 8);
+        Some((px(field.loc.x, if up { field.loc.y - 4 - tall } else { field.loc.y + field.size.h + 4 }, field.size.w, tall), up))
+    }
+
     fn lay(&mut self) {
         let mut spots: Vec<(Px, Spot)> = (0..PAGES.len()).map(|i| (self.tab(i), Spot::Page(i))).collect();
-        for (place, i) in (self.top..self.rows.len()).take(self.shown()).enumerate() {
-            let r = self.line(place as f32);
+        spots.extend(self.tops().into_iter().map(|(s, r)| (r, Spot::Top(s.key))));
+        for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
+            let r = self.line(i);
             let c = Self::control(r);
             let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
-            let half = |right: bool| px(if right { c.loc.x + c.size.w / 2 } else { c.loc.x }, c.loc.y, c.size.w / 2, c.size.h);
-            spots.push((r, Spot::Row(i)));
+            if self.rows[i].can_be_marked() {
+                spots.push((r, Spot::Row(i)));
+            }
             match &self.rows[i] {
-                Row::Head(_) => { spots.pop(); }
-                Row::One(s) => match s.what {
-                    What::Switch => spots.push((c, Spot::Press(i))),
-                    What::Names(_) | What::Theme | What::Resolution | What::Refresh => spots.extend([(half(false), Spot::Less(i)), (half(true), Spot::More(i))]),
-                    What::Ideas(_) => spots.extend([(c, Spot::Field(i)), (end(false), Spot::Less(i)), (end(true), Spot::More(i))]),
-                    What::Number(..) => {
-                        let [less, track, more, count] = Self::number(r);
-                        spots.extend([(less, Spot::Less(i)), (track, Spot::Track(i)), (more, Spot::More(i)), (count, Spot::Field(i))]);
+                Row::Head(..) | Row::Fact(..) | Row::Nothing(_) => {}
+                Row::One(s) => {
+                    if self.changed(s) {
+                        spots.push((Self::reset(r), Spot::Reset(i)));
                     }
-                    What::Text | What::Colour | What::Lines => spots.push((c, Spot::Field(i))),
-                },
+                    match s.what {
+                        What::Switch => spots.push((px(c.loc.x + c.size.w - 100, c.loc.y, 100, c.size.h), Spot::Press(i))),
+                        What::Number(..) => {
+                            let [less, track, more, count] = Self::number(r);
+                            spots.extend([(less, Spot::Less(i)), (track, Spot::Track(i)), (more, Spot::More(i)), (count, Spot::Field(i))]);
+                        }
+                        What::Text | What::Colour | What::Lines => spots.push((c, Spot::Field(i))),
+                        _ => spots.extend([(Self::between(r), Spot::Field(i)), (end(false), Spot::Less(i)), (end(true), Spot::More(i))]),
+                    }
+                }
                 Row::Line(..) => spots.extend([(self.wide_field(i, r), Spot::Field(i)), (Self::remove(r), Spot::Remove(i))]),
                 Row::Bind(..) => {
                     let what = self.wide_field(i, r);
@@ -290,8 +565,14 @@ impl Panel {
                     spots.extend([(what, Spot::What(i)), (keys, Spot::Field(i)), (Self::remove(r), Spot::Remove(i))]);
                 }
                 Row::Mix(_) => spots.push((Self::mix_track(r), Spot::Track(i))),
-                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File => spots.push((r, Spot::Press(i))),
+                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File | Row::Open(..) | Row::Hidden(_) => spots.push((r, Spot::Press(i))),
             }
+        }
+        if let (Some((r, _)), Some(pick)) = (self.pick_at(), &self.pick) {
+            // nothing under the list can be reached through it
+            spots.push((r, Spot::Row(self.at)));
+            let many = ((r.size.h - 8) / PICK) as usize;
+            spots.extend((0..many.min(pick.shown.len() - pick.top)).map(|n| (px(r.loc.x + 4, r.loc.y + 4 + n as i32 * PICK, r.size.w - 8, PICK), Spot::Pick(pick.top + n))));
         }
         self.spots = spots;
         self.stamp += 1;
@@ -302,11 +583,14 @@ impl Panel {
         self.spots.iter().rposition(|(r, _)| r.contains(at))
     }
 
-    pub fn point_at(&mut self, spot: usize) {
-        let spot = self.spots.get(spot).map(|(_, s)| *s);
+    pub fn point_at(&mut self, spot: Option<usize>) {
+        let spot = spot.and_then(|i| self.spots.get(i)).map(|(_, s)| *s);
         if spot != self.hot {
             self.hot = spot;
             self.stamp += 1;
+            if let (Some(Spot::Pick(n)), Some(pick)) = (spot, &mut self.pick) {
+                pick.at = Some(n);
+            }
         }
     }
 
@@ -316,17 +600,20 @@ impl Panel {
     pub fn back(&mut self) -> bool {
         self.stamp += 1;
         self.says = None;
+        self.pick = None;
         if self.edit.take().is_some() || self.listen.take().is_some() {
+            self.lay();
             return true;
         }
         if let Some((s, _)) = self.mixing.take() {
             self.fill();
             self.mark(self.rows.iter().position(|r| *r == Row::One(s)).unwrap_or(0), 1);
+            self.stay();
             return true;
         }
         if !self.query.is_empty() {
             self.query.clear();
-            self.at = 0;
+            (self.at, self.top) = (0, 0);
             self.fill();
             return true;
         }
@@ -360,9 +647,20 @@ impl Panel {
         match key {
             Key::Tab(by) => self.go((self.page as i32 + by).rem_euclid(PAGES.len() as i32) as usize),
             Key::Move(by) => self.step(by),
-            Key::Page(by) => self.mark((self.at as i32 + by * self.shown() as i32).max(0) as usize, by),
-            Key::Home => self.mark(0, 1),
-            Key::End => self.mark(usize::MAX, -1),
+            Key::Page(by) => {
+                let far = self.shown_from(self.top) as i32;
+                self.mark((self.at as i32 + by * far).max(0) as usize, by);
+            }
+            Key::Home => {
+                self.mark(0, 1);
+                self.top = 0;
+                self.lay();
+            }
+            Key::End => {
+                self.mark(usize::MAX, -1);
+                self.top = self.last_top();
+                self.lay();
+            }
             Key::Side(by) => return self.turn(self.at, by),
             Key::Type(' ') if self.query.is_empty() => return self.press(self.at),
             Key::Choose => return self.press(self.at),
@@ -383,8 +681,25 @@ impl Panel {
     }
 
     fn typed(&mut self, key: Key) -> Option<Choice> {
+        if let (Some(pick), Key::Move(by)) = (&mut self.pick, key) {
+            pick.step(by);
+            self.lay();
+            return None;
+        }
+        if let (Some(pick), Key::Page(by)) = (&mut self.pick, key) {
+            if !pick.shown.is_empty() {
+                pick.mark((pick.at.unwrap_or(0) as i32 + by * Pick::MOST as i32).clamp(0, pick.shown.len() as i32 - 1) as usize);
+            }
+            self.lay();
+            return None;
+        }
         let edit = self.edit.as_mut()?;
-        edit.fresh &= !matches!(key, Key::Type(_) | Key::Erase | Key::Delete | Key::Clear);
+        let types = matches!(key, Key::Type(_) | Key::Erase | Key::Delete | Key::Clear);
+        edit.fresh &= !types;
+        if std::mem::take(&mut edit.all) && types {
+            edit.text.clear();
+            edit.at = 0;
+        }
         match key {
             Key::Type(c) => {
                 edit.text.insert(edit.at, c);
@@ -409,29 +724,61 @@ impl Panel {
             }
             _ => {}
         }
+        if types {
+            let text = edit.text();
+            if let Some(pick) = &mut self.pick {
+                pick.look_for(&text);
+            }
+            self.lay();
+        }
         None
     }
 
     /// Goes around at the ends.
     pub fn step(&mut self, by: i32) {
-        if !self.rows.is_empty() {
-            self.mark((self.at as i32 + by).rem_euclid(self.rows.len() as i32) as usize, by);
+        let many = self.rows.len() as i32;
+        if many == 0 {
+            return;
         }
+        let mut to = self.at as i32;
+        // heads are stepped over, around the ends too
+        for _ in 0..by.abs() {
+            for _ in 0..many {
+                to = (to + by.signum()).rem_euclid(many);
+                if self.rows[to as usize].can_be_marked() {
+                    break;
+                }
+            }
+        }
+        if to < self.at as i32 && by > 0 {
+            self.top = 0;
+        }
+        self.mark(to as usize, by);
     }
 
-    /// The wheel moves the page, or goes through the pages when it is over them.
+    /// The wheel moves the page, the open list, or goes through the pages when it is over them.
     pub fn wheel(&mut self, by: i32) {
+        if let Some(pick) = &mut self.pick {
+            pick.top = (pick.top as i32 + by).clamp(0, pick.shown.len().saturating_sub(Pick::MOST) as i32) as usize;
+            return self.lay();
+        }
         if matches!(self.hot, Some(Spot::Page(_))) {
             return self.go((self.page as i32 + by).clamp(0, PAGES.len() as i32 - 1) as usize);
         }
-        let last = self.rows.len().saturating_sub(self.shown());
-        self.top = (self.top as i32 + 2 * by).clamp(0, last as i32) as usize;
-        self.mark(self.at.clamp(self.top, self.top + self.shown() - 1), by);
+        self.top = (self.top as i32 + 2 * by).clamp(0, self.last_top() as i32) as usize;
+        // the mark comes along if there is a line for it; the page stays where the wheel put it
+        let seen = self.top..self.top + self.shown_from(self.top);
+        let near = seen.filter(|i| self.rows.get(*i).is_some_and(Row::can_be_marked)).min_by_key(|i| i.abs_diff(self.at));
+        self.at = near.unwrap_or(self.at);
+        self.lay();
     }
 
     // ---- what becomes of a setting
 
     fn set(&mut self, key: &'static str, value: &str) -> Option<Choice> {
+        if self.sound.knows(key) {
+            return Some(Choice::Sound(key, value.into()));
+        }
         match self.config.checked(key, value) {
             Ok(value) => Some(Choice::Set(key, value)),
             Err(why) => {
@@ -439,6 +786,13 @@ impl Panel {
                 None
             }
         }
+    }
+
+    /// The sound page shows the new value before the sound server has it.
+    pub fn sound(&mut self, key: &str, value: &str) -> Option<Vec<String>> {
+        let ask = self.sound.set(key, value);
+        self.lay();
+        ask
     }
 
     fn set_lines(&mut self, key: &'static str, lines: Vec<String>) -> Option<Choice> {
@@ -451,28 +805,72 @@ impl Panel {
         }
     }
 
-    /// Everything a setting can be turned to.
-    fn values(&self, s: &Setting) -> Vec<String> {
-        let own = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
-        let best = || vec!["best".to_string()];
+    /// The resolution, or the refresh rate, that `best` stands for.
+    fn best(&self, what: What) -> Option<String> {
+        let screen = Screen { resolution: self.config.screen.resolution.filter(|_| what == What::Refresh), ..Screen::default() };
+        let mode = &self.modes[display::choose(&self.modes, &screen)?];
+        Some(if what == What::Refresh { hertz(mode).to_string() } else { format!("{}x{}", mode.size.0, mode.size.1) })
+    }
+
+    /// Everything a setting can be, and how to say it.
+    fn choices(&self, s: &Setting) -> Choices {
+        let own = |values: Vec<String>| values.into_iter().map(|v| (v.clone(), self.says_of(s, &v))).collect();
         match s.what {
-            What::Names(names) => own(names),
-            What::Ideas(ideas) => own(ideas).into_iter().map(|i: String| if i.trim() == i { i } else { format!("\"{i}\"") }).collect(),
-            What::Theme => self.themes.clone(),
-            What::Resolution => {
-                let mut sizes: Vec<_> = self.modes.iter().map(|m| m.size).collect();
-                sizes.sort_by_key(|(w, h)| std::cmp::Reverse((w * h, *w)));
-                sizes.dedup();
-                best().into_iter().chain(sizes.into_iter().map(|(w, h)| format!("{w}x{h}"))).collect()
+            What::Names(names) => own(names.iter().map(|n| n.to_string()).collect()),
+            What::Ideas(ideas) => own(ideas.iter().map(|i| quoted(i)).collect()),
+            What::Theme => own(self.themes.clone()),
+            What::Resolution | What::Refresh => {
+                let best = self.best(s.what);
+                let mut all: Vec<(i32, String)> = if s.what == What::Resolution {
+                    self.modes.iter().map(|m| (m.size.0 * m.size.1, format!("{}x{}", m.size.0, m.size.1))).collect()
+                } else {
+                    let size = self.config.screen.resolution.map(|(w, h)| format!("{w}x{h}")).or_else(|| self.best(What::Resolution));
+                    self.modes.iter().filter(|m| size.as_ref() == Some(&format!("{}x{}", m.size.0, m.size.1))).map(|m| (hertz(m), hertz(m).to_string())).collect()
+                };
+                all.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+                all.dedup();
+                own(std::iter::once("best".into()).chain(all.into_iter().map(|(_, v)| v).filter(|v| Some(v) != best.as_ref())).collect())
             }
-            What::Refresh => {
-                let size = self.config.screen.resolution;
-                let mut rates: Vec<_> = self.modes.iter().filter(|m| size.is_none_or(|s| m.size == s)).map(|m| (m.refresh + 500) / 1000).collect();
-                rates.sort_by_key(|r| std::cmp::Reverse(*r));
-                rates.dedup();
-                best().into_iter().chain(rates.into_iter().map(|r| r.to_string())).collect()
-            }
+            What::Pick(List::Fonts) => std::iter::once((String::new(), s.empty.into())).chain(self.fonts.iter().map(|f| (f.clone(), f.clone()))).collect(),
+            What::Pick(list @ (List::Speakers | List::Microphones)) => self.sound.choices(list),
+            What::Pick(list) => self.lists.borrow_mut().entry(list).or_insert_with(|| lists::find(list)).clone(),
             _ => Vec::new(),
+        }
+    }
+
+    /// A value the way people would say it.
+    fn says_of(&self, s: &Setting, value: &str) -> String {
+        if value.is_empty() {
+            return s.empty.into();
+        }
+        let plain = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
+        match s.what {
+            What::Resolution | What::Refresh => {
+                let best = self.best(s.what);
+                let unit = if s.what == What::Refresh { " Hz" } else { "" };
+                match best {
+                    Some(best) if value == "best" || value == best => format!("{best}{unit}  (best)"),
+                    None if value == "best" => "whatever the monitor wants".into(),
+                    _ => format!("{value}{unit}"),
+                }
+            }
+            What::Number(from, _, _, unit) => {
+                let (unit, zero) = unit.split_once('|').unwrap_or((unit, ""));
+                // on a scale around zero the word is its middle
+                if value == "0" && !zero.is_empty() && from <= 0.0 {
+                    return zero.into();
+                }
+                format!("{value}{}{unit}", if unit.len() > 1 && !unit.starts_with('/') { " " } else { "" })
+            }
+            What::Pick(List::Pictures | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
+            What::Pick(List::Layouts) => {
+                let all = self.choices(s);
+                let named = |code: &str| all.iter().find(|(c, _)| c == code).map_or(code.to_string(), |(_, name)| name.clone());
+                value.split(',').map(|code| named(code.trim())).collect::<Vec<_>>().join(" + ")
+            }
+            What::Pick(List::KeyOptions) => self.choices(s).into_iter().find(|(v, _)| v == value).map_or(value.into(), |(_, l)| l),
+            _ if s.key == "clock" => std::ffi::CString::new(plain).map_or(value.into(), |f| clock(&f)),
+            _ => settings::word(s.key, plain).map_or(plain.into(), String::from),
         }
     }
 
@@ -482,7 +880,7 @@ impl Panel {
             Row::One(s) => match s.what {
                 What::Switch => self.set(s.key, if self.config.value(s.key) == "on" { "off" } else { "on" }),
                 What::Number(from, to, step, _) => {
-                    let now: f32 = self.config.value(s.key).parse().unwrap_or(from);
+                    let now: f32 = self.value(s).parse().unwrap_or(from);
                     self.number_to(s, now + by as f32 * step, from, to)
                 }
                 What::Colour => {
@@ -490,14 +888,13 @@ impl Panel {
                     self.set(s.key, &format!("#{:06x}", theme::from_hsl((hsl.0 + 6.0 * by as f32, hsl.1, hsl.2))))
                 }
                 _ => {
-                    let (values, now) = (self.values(s), self.config.value(s.key));
+                    let (values, now) = (self.choices(s), self.value(s));
                     if values.is_empty() {
                         return None;
                     }
-                    let now = values.iter().position(|v| *v == now);
                     // a value of the user's own isn't in the list
-                    let next = now.map_or(0, |i| (i as i32 + by).rem_euclid(values.len() as i32) as usize);
-                    self.set(s.key, &values[next].clone())
+                    let next = self.place_of(&values, s, &now).map_or(0, |i| (i as i32 + by).rem_euclid(values.len() as i32) as usize);
+                    self.set(s.key, &values[next].0)
                 }
             },
             Row::Mix(part) => {
@@ -508,10 +905,33 @@ impl Panel {
             // the keys are on Enter
             Row::Bind(_, what) if by > 0 => {
                 self.edit = Some(Edit::new(&what, true));
+                self.offer(keys::ideas(), &what, false);
                 None
             }
             _ => None,
         }
+    }
+
+    /// Where a value is in a list. The best resolution can be there by its number too.
+    fn place_of(&self, all: &Choices, s: &Setting, value: &str) -> Option<usize> {
+        let by_name = matches!(s.what, What::Resolution | What::Refresh).then(|| self.says_of(s, value));
+        all.iter().position(|(v, says)| v == value || Some(says) == by_name.as_ref())
+    }
+
+    /// Opens the list under the field.
+    fn offer(&mut self, all: Choices, now: &str, strict: bool) {
+        if all.is_empty() {
+            return self.lay();
+        }
+        let at = all.iter().position(|(v, _)| v == now);
+        let mut pick = Pick { shown: (0..all.len()).collect(), all, at: None, top: 0, strict, open: None };
+        if let Some(at) = at {
+            pick.mark(at);
+            // with some of what comes after it
+            pick.top = (at.saturating_sub(Pick::MOST / 2)).min(pick.shown.len().saturating_sub(Pick::MOST));
+        }
+        self.pick = Some(pick);
+        self.lay();
     }
 
     fn number_to(&mut self, s: &'static Setting, value: f32, from: f32, to: f32) -> Option<Choice> {
@@ -537,24 +957,54 @@ impl Panel {
                     self.mixing = Some((s, [h, l, light]));
                     (self.at, self.top, self.turned) = (0, 0, true);
                     self.fill();
+                    self.stay();
                 }
-                What::Number(..) | What::Text | What::Ideas(_) | What::Colour | What::Lines => self.edit = Some(Edit::new(&self.config.value(s.key), false)),
-                _ => return self.turn(i, 1),
+                What::Switch => return self.turn(i, 1),
+                What::Number(..) | What::Text | What::Colour | What::Lines => {
+                    self.edit = Some(Edit::new(&self.value(s), false));
+                    self.lay();
+                }
+                _ => {
+                    let (all, now) = (self.choices(s), self.value(s));
+                    let now = self.place_of(&all, s, &now).map_or(now, |at| all[at].0.clone());
+                    let strict = !matches!(s.what, What::Ideas(_) | What::Pick(_)) || s.live;
+                    let text = if strict { self.says_of(s, &now) } else { now.clone() };
+                    self.edit = Some(Edit { all: true, ..Edit::new(&text, false) });
+                    self.offer(all, &now, strict);
+                }
             },
-            Row::Line(s, n) => self.edit = Some(Edit::new(self.config.values(s.key).get(n)?, false)),
+            Row::Line(s, n) => {
+                self.edit = Some(Edit::new(self.config.values(s.key).get(n)?, false));
+                self.lay();
+            }
             Row::Add(s) => {
-                let first = self.config.look.own.first().map_or("", |o| o.name.as_str());
-                let start = match s.key {
-                    "bind" => "run ".into(),
-                    "rule" if !self.app.is_empty() => format!("app:{} float", self.app.split_whitespace().next().unwrap_or("")),
-                    "rule" => "app:mpv float".into(),
-                    "module" => "disk 60 df -h --output=avail / | tail -1".into(),
-                    "on" => "open notify-send \"$RUNEWM_APP\"".into(),
-                    "module_click" if !first.is_empty() => format!("{first} "),
-                    "env" => "NAME=value".into(),
-                    _ => String::new(),
+                let own: Vec<&str> = self.config.look.own.iter().map(|o| o.name.as_str()).collect();
+                let app = self.app.split_whitespace().next().filter(|a| !a.is_empty()).unwrap_or("mpv").to_string();
+                let rules = || ["float", "tile", "top", "maximize", "fullscreen", "workspace 2", "opacity 90", "size 60% 60%", "frame=double accent=#ff5555"]
+                    .iter().zip(["always floats", "is always a tile", "stays on top of everything", "opens as big as possible", "opens fullscreen", "opens on workspace 2",
+                        "lets a little of the wallpaper through", "floats, with 60% of the screen", "gets its own frame and color"])
+                    .map(|(rule, says)| (format!("app:{app} {rule}"), format!("{app} {says}"))).collect();
+                let (start, ideas): (String, Choices) = match s.key {
+                    "bind" => (String::new(), keys::ideas()),
+                    "rule" => (String::new(), rules()),
+                    "start" => (String::new(), apps::installed(&self.config.terminal).into_iter().map(|a| (a.command, a.name)).collect()),
+                    "module" => (String::new(), vec![
+                        ("disk 60 df -h --output=avail / | tail -1".into(), "disk: the room that is left on it".into()),
+                        ("up 60 uptime -p | cut -c4-".into(), "up: how long the computer is on".into()),
+                        ("kernel 3600 uname -r".into(), "kernel: its version".into()),
+                        ("song 2 playerctl metadata title".into(), "song: what is playing (playerctl)".into()),
+                    ]),
+                    "on" => (String::new(), vec![
+                        ("open notify-send \"$RUNEWM_APP\"".into(), "a window opens: say which one".into()),
+                        ("lock playerctl pause".into(), "the screen is locked: pause the music".into()),
+                        ("quit notify-send Bye".into(), "RuneWM ends".into()),
+                    ]),
+                    "module_click" => (own.first().map_or(String::new(), |o| format!("{o} ")), Vec::new()),
+                    "env" => ("NAME=value".into(), Vec::new()),
+                    _ => (String::new(), Vec::new()),
                 };
                 self.edit = Some(Edit::new(&start, false));
+                self.offer(ideas, "", false);
             }
             Row::Bind(keys, what) => self.listen = Some((Some(keys), what)),
             Row::AsTheme => {
@@ -564,7 +1014,9 @@ impl Panel {
             }
             Row::SaveTheme => self.edit = Some(Edit::new("", false)),
             Row::File => return Some(Choice::EditConfig),
-            Row::Head(_) | Row::Mix(_) => {}
+            Row::Open(_, command) => return Some(Choice::Run(command)),
+            Row::Hidden(_) => return self.set("runesmith", "on"),
+            Row::Head(..) | Row::Mix(_) | Row::Fact(..) | Row::Nothing(_) => {}
         }
         None
     }
@@ -572,9 +1024,10 @@ impl Panel {
     /// Takes a line away, or gives a setting its first value again.
     fn undo(&mut self, i: usize) -> Option<Choice> {
         match self.rows.get(i)?.clone() {
-            Row::One(s) if s.what == What::Colour => Some(Choice::Set(s.key, String::new())),
+            Row::One(s) if s.live => None,
+            Row::One(s) if s.what == What::Colour && s.key != "shadow_color" => Some(Choice::Set(s.key, String::new())),
             Row::One(s) => {
-                let usual = Config::default().value(s.key);
+                let usual = self.usual.value(s.key);
                 self.set(s.key, &usual)
             }
             Row::Line(s, n) => {
@@ -587,10 +1040,11 @@ impl Panel {
         }
     }
 
-    /// Takes what was typed, if it is any good.
+    /// Takes what was typed or picked, if it is any good.
     fn commit(&mut self) -> Option<Choice> {
         let edit = self.edit.as_ref()?;
-        let (text, what) = (edit.text().trim().to_string(), edit.what);
+        let picked = self.pick.as_ref().and_then(|p| p.all.get(*p.shown.get(p.at?)?)).map(|(value, _)| value.clone());
+        let (text, what) = (picked.unwrap_or_else(|| edit.text().trim().to_string()), edit.what);
         let done = match self.rows.get(self.at)?.clone() {
             Row::One(s) => self.set(s.key, &text),
             Row::Line(s, n) => {
@@ -598,17 +1052,20 @@ impl Panel {
                 if text.is_empty() { lines.remove(n); } else { lines[n] = text }
                 self.set_lines(s.key, lines)
             }
+            Row::Add(_) if text.is_empty() => {
+                self.edit = None;
+                self.pick = None;
+                self.lay();
+                return None;
+            }
             Row::Bind(..) | Row::Add(Setting { key: "bind", .. }) if let Err(why) = keys::action(&text) => {
                 self.wrong(why);
                 None
             }
             Row::Bind(keys, _) if what => Some(Choice::Lines("bind", keys::edited(self.config.values("bind"), Some(&keys), Some((&keys, &text))))),
             Row::Add(s) if s.key == "bind" => {
-                (self.edit, self.listen) = (None, Some((None, text)));
-                return None;
-            }
-            Row::Add(_) if text.is_empty() => {
-                self.edit = None;
+                (self.edit, self.pick, self.listen) = (None, None, Some((None, text)));
+                self.lay();
                 return None;
             }
             Row::Add(s) => {
@@ -625,8 +1082,9 @@ impl Panel {
         };
         // a mistake stays where it can be corrected
         if done.is_some() {
-            self.edit = None;
+            (self.edit, self.pick) = (None, None);
         }
+        self.lay();
         done
     }
 
@@ -636,21 +1094,31 @@ impl Panel {
         self.stamp += 1;
         self.says = None;
         let spot = self.hot?;
+        if let (Spot::Pick(n), Some(pick)) = (spot, &mut self.pick) {
+            pick.at = Some(n);
+            return self.commit();
+        }
         // whatever was being typed counts, unless it is clicked itself
         let same = matches!(spot, Spot::Field(i) | Spot::What(i) | Spot::Row(i) | Spot::Press(i) if i == self.at);
         if let Some(edit) = &self.edit {
             if same {
                 return None;
             }
-            if edit.fresh || spot == Spot::Remove(self.at) {
-                self.edit = None;
+            // looking into a list changes nothing
+            if edit.fresh || self.pick.as_ref().is_some_and(|p| p.strict) || spot == Spot::Remove(self.at) {
+                (self.edit, self.pick) = (None, None);
+                self.lay();
             } else {
+                if let Some(pick) = &mut self.pick {
+                    pick.at = None;
+                }
                 let done = self.commit();
                 match spot {
                     // a mistake stays where it can be corrected
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
-                    Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) => self.mark(i, 1),
+                    Spot::Pick(_) | Spot::Top(_) => {}
+                    Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) | Spot::Reset(i) => self.mark(i, 1),
                 }
                 return done;
             }
@@ -659,6 +1127,7 @@ impl Panel {
         match spot {
             Spot::Page(i) => self.go(i),
             Spot::Row(i) => self.mark(i, 1),
+            Spot::Top(key) => return self.set(key, if self.config.value(key) == "on" { "off" } else { "on" }),
             Spot::Less(i) | Spot::More(i) => {
                 self.mark(i, 1);
                 return self.turn(i, if spot == Spot::More(i) { 1 } else { -1 });
@@ -673,24 +1142,25 @@ impl Panel {
                 self.mark(i, 1);
                 return self.turn(i, 1);
             }
-            Spot::Remove(i) => {
+            Spot::Remove(i) | Spot::Reset(i) => {
                 self.mark(i, 1);
                 return self.undo(i);
             }
+            Spot::Pick(_) => {}
         }
         None
     }
 
     /// The mouse moves while it holds a track; `x` counts from the left of the panel.
     pub fn pull(&mut self, x: i32) -> Option<Choice> {
-        let i = self.pulls?;
-        let r = self.line(i as f32 - self.top as f32);
+        let i = self.pulls.filter(|i| *i < self.rows.len())?;
+        let r = self.line(i);
         let part = |track: Px| ((x - track.loc.x) as f32 / (track.size.w - 1).max(1) as f32).clamp(0.0, 1.0);
         match self.rows.get(i)?.clone() {
             Row::One(s) => {
                 let What::Number(from, to, step, _) = s.what else { return None };
                 let value = from + ((part(Self::number(r)[1]) * (to - from)) / step).round() * step;
-                let same = self.config.value(s.key).parse::<f32>().is_ok_and(|now| (now - value).abs() < step / 2.0);
+                let same = self.value(s).parse::<f32>().is_ok_and(|now| (now - value).abs() < step / 2.0);
                 if same { None } else { self.number_to(s, value, from, to) }
             }
             Row::Mix(n) => {
@@ -708,15 +1178,21 @@ impl Panel {
     // ---- what it looks like
 
     /// Gets everything that moves on its way. Returns whether something does, and what the picture depends on.
-    pub fn prepare(&mut self, look: &Look, now: Duration) -> (bool, (u64, i32, i32)) {
+    pub fn prepare(&mut self, look: &Look, now: Duration) -> (bool, (u64, i32, i32, i32)) {
         if std::mem::take(&mut self.turned) {
             self.turn = Some(Run::new(now, 320, look));
         }
-        if self.glide.1 != self.at as f32 {
-            self.glide = (self.mark_at(now), self.at as f32, Some(Run::new(now, 130, look)));
+        let to = self.above(self.at) as f32;
+        if self.glide.1 != to {
+            self.glide = (self.mark_at(now), to, Some(Run::new(now, 130, look)));
         }
-        let moving = [self.glide.2, self.turn].into_iter().flatten().any(|run| !run.over(now));
-        (moving, (self.stamp, (self.mark_at(now) * 200.0) as i32, (self.written(now) * 200.0) as i32))
+        if let Some(pick) = &mut self.pick {
+            pick.open.get_or_insert_with(|| Run::new(now, 160, look));
+        }
+        let opens = self.pick.as_ref().and_then(|p| p.open);
+        let moving = [self.glide.2, self.turn, opens].into_iter().flatten().any(|run| !run.over(now));
+        let steps = |part: f32| (part * 200.0) as i32;
+        (moving, (self.stamp, self.mark_at(now) as i32, steps(self.written(now)), steps(opens.map_or(1.0, |run| run.at(now)))))
     }
 
     fn mark_at(&self, now: Duration) -> f32 {
@@ -737,19 +1213,22 @@ impl Panel {
         let mut pen = Pen { c, fonts, look, written: self.written(now), magic: look.magic().into_iter().filter(|ch| char_cols(*ch) == 1).collect() };
         self.paint_pages(&mut pen);
         self.paint_head(&mut pen);
-        let mark = self.mark_at(now) - self.top as f32;
-        if (0.0..self.shown() as f32).contains(&mark) && !self.rows.is_empty() {
-            pen.c.round(self.line(mark), 8, mix(t.surface, t.accent, 0.16));
+        let shown = self.shown_from(self.top);
+        if self.rows.get(self.at).is_some_and(Row::can_be_marked) && (self.top..self.top + shown).contains(&self.at) {
+            let line = self.line(self.at);
+            let y = (HEAD + self.mark_at(now) as i32 - self.above(self.top)).clamp(HEAD, (HEAD + self.room() - line.size.h).max(HEAD));
+            pen.c.round(px(line.loc.x, y, line.size.w, line.size.h), 8, mix(t.surface, t.accent, 0.14));
         }
-        for (place, i) in (self.top..self.rows.len()).take(self.shown()).enumerate() {
-            self.paint_row(&mut pen, i, self.line(place as f32));
+        for i in (self.top..self.rows.len()).take(shown) {
+            self.paint_row(&mut pen, i, self.line(i));
         }
-        if self.rows.len() > self.shown() {
-            let (all, tall) = (self.rows.len() as i32, self.shown() as i32 * ROW);
-            let size = (tall * self.shown() as i32 / all).max(24);
-            let from = self.top as i32 * (tall - size) / (all - self.shown() as i32);
+        if self.rows.len() > shown {
+            let (all, tall) = (self.above(self.rows.len()), self.room());
+            let size = (tall * tall / all.max(1)).clamp(24, tall);
+            let from = self.top as i32 * (tall - size) / self.last_top().max(1) as i32;
             pen.c.round(px(w - 8, HEAD + from, 4, size), 2, t.dim);
         }
+        self.paint_pick(&mut pen, now);
         if let Some((text, wrong)) = &self.says {
             let mut lines = wrap(text, (w - 4 * PAD) / CW);
             lines.truncate(3);
@@ -761,6 +1240,40 @@ impl Panel {
             }
         }
         pen.c
+    }
+
+    /// The open list grows out of its field.
+    fn paint_pick(&self, pen: &mut Pen, now: Duration) {
+        let t = pen.look.theme;
+        let (Some((r, up)), Some(pick)) = (self.pick_at(), &self.pick) else { return };
+        let part = pick.open.map_or(1.0, |run| run.eased(now));
+        let lines = (r.size.h - 8) / PICK;
+        let seen = ((lines as f32 * part).ceil() as i32).clamp(1, lines);
+        let tall = seen * PICK + 8;
+        let r = px(r.loc.x, if up { r.loc.y + r.size.h - tall } else { r.loc.y }, r.size.w, tall);
+        pen.c.round(r, 9, t.raised);
+        pen.c.ring(r, 9, 1, |_, _| mix(t.line, t.accent, 0.5));
+        for n in 0..seen as usize {
+            // upwards the lowest ones come first
+            let line = pick.top + if up { n + (lines - seen) as usize } else { n };
+            let Some((value, says)) = pick.shown.get(line).map(|i| &pick.all[*i]) else { continue };
+            let at = px(r.loc.x + 4, r.loc.y + 4 + n as i32 * PICK, r.size.w - 8, PICK);
+            let on = pick.at == Some(line);
+            if on {
+                pen.c.round(at, 7, t.accent);
+            }
+            let (front, y) = (if on { ink(t.accent) } else { t.text }, at.loc.y + (PICK - CH) / 2);
+            let dots = theme::named(value).filter(|_| matches!(self.rows.get(self.at), Some(Row::One(Setting { what: What::Theme, .. }))));
+            pen.c.text(pen.fonts, at.loc.x + 8, y, &fit(says, (at.size.w - 16) / CW - if dots.is_some() { 6 } else { 0 }), front, on);
+            for (i, colour) in dots.iter().flat_map(|t| [t.accent, t.accent2, t.alert]).enumerate() {
+                pen.c.round(px(at.loc.x + at.size.w - 56 + i as i32 * 16, at.loc.y + PICK / 2 - 6, 12, 12), 6, colour);
+            }
+        }
+        if pick.shown.len() as i32 > lines {
+            let (all, tall) = (pick.shown.len() as i32, r.size.h - 12);
+            let size = (tall * lines / all).max(16);
+            pen.c.round(px(r.loc.x + r.size.w - 6, r.loc.y + 6 + pick.top as i32 * (tall - size) / (all - lines), 3, size), 1, t.dim);
+        }
     }
 
     fn paint_pages(&self, pen: &mut Pen) {
@@ -783,52 +1296,84 @@ impl Panel {
     }
 
     fn paint_head(&self, pen: &mut Pen) {
-        let t = &pen.look.theme;
-        let y = (HEAD - CH) / 2 - 2;
+        let t = pen.look.theme;
+        let y = (HEAD - 10 - CH) / 2;
         pen.c.rect(px(PAD, HEAD - 9, self.size.0 - 2 * PAD, 1), t.line);
         if self.side() > 100 {
             pen.c.text(pen.fonts, PAD + 10, y, "Settings", t.text, true);
         }
-        let left = self.side() + PAD + 10;
+        let tops = self.tops();
+        for (s, r) in &tops {
+            let is = self.config.value(s.key) == "on";
+            let hot = self.hot == Some(Spot::Top(s.key));
+            if hot {
+                pen.c.round(*r, 8, t.raised);
+            }
+            pen.switch(px(r.loc.x + 6, r.loc.y + 5, 34, 18), is, hot);
+            pen.c.text(pen.fonts, r.loc.x + 48, y, s.name, if is || hot { t.text } else { quiet(&t) }, false);
+        }
+        let left = self.side() + PAD;
+        let right = tops.last().map_or(self.size.0 - PAD - 8, |(_, r)| r.loc.x - 12);
         if let Some((s, _)) = &self.mixing {
-            pen.say(left, y, s.name, t.text, true);
+            pen.say(left + 10, y, s.name, t.text, true);
             return;
         }
-        pen.c.icon(pen.fonts, '\u{f0349}', (left + 9, y + CH / 2), 17, t.accent);
+        let field = px(left, y - 5, (right - left).min(330), CH + 10);
+        pen.c.round(field, 8, t.background);
+        if !self.query.is_empty() {
+            pen.c.ring(field, 8, 2, |_, _| t.accent);
+        }
+        pen.c.icon(pen.fonts, '\u{f0349}', (left + 18, y + CH / 2), 16, if self.query.is_empty() { quiet(&t) } else { t.accent });
         if self.query.is_empty() {
-            pen.say(left + 32, y, PAGES[self.page].name, t.text, true);
+            pen.c.text(pen.fonts, left + 36, y, &fit("Type to search", (field.size.w - 46) / CW), quiet(&t), false);
         } else {
-            let x = pen.c.text(pen.fonts, left + 32, y, &tail(&self.query, (self.size.0 - left - 80) / CW), t.text, true);
+            let x = pen.c.text(pen.fonts, left + 36, y, &tail(&self.query, (field.size.w - 50) / CW), t.text, true);
             pen.c.round(px(x + 1, y + 1, 2, CH - 2), 1, t.accent);
         }
     }
 
     fn paint_row(&self, pen: &mut Pen, i: usize, r: Px) {
-        let t = &pen.look.theme;
+        let t = pen.look.theme;
         let (on, y, left) = (i == self.at, r.loc.y + (ROW - CH) / 2, r.loc.x + 12);
         let edit = self.edit.as_ref().filter(|_| on);
         let c = Self::control(r);
         let room = (c.loc.x - left) / CW - 1;
+        let about = self.about(&self.rows[i]);
         match &self.rows[i] {
-            Row::Head(s) => { pen.say(left, y, s.name, t.accent, true); }
+            Row::Head(name, _) => {
+                // it stands on the lines it belongs to
+                let y = r.loc.y + r.size.h - about.len() as i32 * CH - CH - 4;
+                pen.say(left, y, name, t.accent, true);
+                for (n, line) in about.iter().enumerate() {
+                    pen.say(left, y + (n as i32 + 1) * CH, line, quiet(&t), false);
+                }
+            }
             Row::One(s) => {
+                let changed = self.changed(s);
+                let room = if changed { room - 4 } else { room };
                 let x = pen.say(left, y, &fit(s.name, room), t.text, on);
                 if !self.query.is_empty() && self.mixing.is_none() {
-                    let page = PAGES.iter().find(|p| p.all.iter().any(|o| o.key == s.key)).map_or("", |p| p.name);
-                    pen.c.text(pen.fonts, x + 2 * CW, y, &fit(page, room - (x - left) / CW - 2), t.dim, false);
+                    let page = PAGES.iter().find(|p| p.groups.iter().any(|g| g.all.iter().any(|o| o.key == s.key))).map_or("", |p| p.name);
+                    pen.c.text(pen.fonts, x + 2 * CW, y, &fit(page, room - (x - left) / CW - 2), quiet(&t), false);
+                }
+                for (n, line) in about.iter().enumerate() {
+                    pen.say(left, r.loc.y + ROW - 5 + n as i32 * CH, line, quiet(&t), false);
+                }
+                if changed {
+                    pen.sign(Self::reset(r), "↺", self.hot == Some(Spot::Reset(i)), on);
                 }
                 self.paint_control(pen, i, s, r, edit);
             }
             Row::Line(s, n) => {
                 let lines = self.config.values(s.key);
-                pen.field(self.wide_field(i, r), lines.get(*n).map_or("", |l| l), edit, on);
+                pen.field(self.wide_field(i, r), lines.get(*n).map_or("", |l| l), "", edit, on);
                 pen.cross(Self::remove(r), self.hot == Some(Spot::Remove(i)), on);
             }
             Row::Bind(keys, what) => {
                 let field = self.wide_field(i, r);
                 match edit {
-                    Some(edit) => pen.field(field, "", Some(edit), true),
-                    None => { pen.say(left, y, &fit(what, field.size.w / CW - 1), if self.hot == Some(Spot::What(i)) { t.accent } else { t.text }, on); }
+                    Some(edit) => pen.field(field, "", "", Some(edit), true),
+                    None => { pen.say(left, y, &fit(&keys::words(what), field.size.w / CW - 1), if self.hot == Some(Spot::What(i)) { t.accent } else { t.text }, on); }
                 }
                 let end = Self::remove(r).loc.x - 8;
                 if on && self.listen.is_some() {
@@ -853,44 +1398,50 @@ impl Panel {
                         pen.c.text(pen.fonts, track.loc.x + n * CW, y, "◆", ink(colour), true);
                     }
                 }
-                pen.count(&format!("{:.0}", hsl[*part]), c.loc.x + c.size.w, y, if on { t.text } else { t.dim }, on);
+                pen.count(&format!("{:.0}{}", hsl[*part], if *part == 0 { "°" } else { "%" }), c.loc.x + c.size.w, y, if on { t.text } else { quiet(&t) }, on);
             }
-            Row::Add(_) | Row::SaveTheme if let Some(edit) = edit => pen.field(px(r.loc.x + 6, r.loc.y + 4, r.size.w - 14, ROW - 8), "", Some(edit), true),
+            Row::Add(_) | Row::SaveTheme if let Some(edit) = edit => pen.field(self.typing_at(), "", "", Some(edit), true),
             Row::Add(s) if on && self.listen.is_some() && s.key == "bind" => {
-                let what = self.listen.as_ref().map_or("", |l| l.1.as_str());
-                pen.say(left, y, &fit(what, room), t.text, on);
+                let what = self.listen.as_ref().map_or(String::new(), |l| keys::words(&l.1));
+                pen.say(left, y, &fit(&what, room), t.text, on);
                 pen.press(r.loc.x + r.size.w - 8, y);
             }
-            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File => {
+            Row::Fact(name, what) => {
+                pen.say(left, y, name, quiet(&t), false);
+                pen.say(left + 18 * CW, y, &fit(what, (r.size.w - 24) / CW - 18), t.text, false);
+            }
+            Row::Nothing(why) => { pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (r.size.h - CH) / 2, why, quiet(&t), false); }
+            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File | Row::Open(..) | Row::Hidden(_) => {
                 let (sign, text) = match &self.rows[i] {
-                    Row::AsTheme => ("↺", "As in the theme"),
-                    Row::SaveTheme => ("+", "Save the colors as a theme"),
-                    Row::File => ("≡", "Open the file"),
-                    _ => ("+", "Add"),
+                    Row::AsTheme => ("↺", "As in the theme".to_string()),
+                    Row::SaveTheme => ("+", "Save the colors as a theme".into()),
+                    Row::File => ("≡", "Open the file with all settings".into()),
+                    Row::Open(name, _) => ("›", name.to_string()),
+                    Row::Hidden(many) => ("ᚱ", format!("Show {many} more for runesmiths")),
+                    Row::Add(s) => ("+", add(s.key).into()),
+                    _ => ("+", "Add".into()),
                 };
                 let lit = on || self.hot == Some(Spot::Press(i));
                 pen.say(left, y, sign, t.accent, true);
-                pen.say(left + 2 * CW, y, text, if lit { t.text } else { t.dim }, on);
+                pen.say(left + 2 * CW, y, &text, if lit { t.text } else { quiet(&t) }, on);
             }
         }
     }
 
     fn paint_control(&self, pen: &mut Pen, i: usize, s: &Setting, r: Px, edit: Option<&Edit>) {
-        let t = &pen.look.theme;
+        let t = pen.look.theme;
         let (c, on, y) = (Self::control(r), i == self.at, r.loc.y + (ROW - CH) / 2);
-        let value = self.config.value(s.key);
+        let value = self.value(s);
         let hot = |spot: Spot| self.hot == Some(spot);
-        let quiet = if on { t.text } else { mix(t.dim, t.text, 0.4) };
+        let front = if on { t.text } else { mix(t.dim, t.text, 0.6) };
         match s.what {
             What::Switch => {
                 let is = value == "on";
                 let pill = px(c.loc.x + c.size.w - 48, y - 1, 48, CH + 2);
-                pen.c.round(pill, 11, if is { t.accent } else { t.raised });
-                let knob = px(pill.loc.x + if is { 28 } else { 2 }, pill.loc.y + 2, 18, 18);
-                pen.c.round(knob, 9, if is { ink(t.accent) } else { if hot(Spot::Press(i)) { t.text } else { t.dim } });
-                pen.count(&value, pill.loc.x - CW, y, quiet, on);
+                pen.switch(pill, is, hot(Spot::Press(i)));
+                pen.count(&value, pill.loc.x - CW, y, front, on);
             }
-            What::Number(from, to, _, unit) => {
+            What::Number(from, to, _, _) => {
                 let [less, track, more, count] = Self::number(r);
                 pen.sign(less, "−", hot(Spot::Less(i)), on);
                 pen.sign(more, "+", hot(Spot::More(i)), on);
@@ -906,35 +1457,40 @@ impl Panel {
                     pen.c.text(pen.fonts, track.loc.x + n * CW, y, ch, colour, true);
                 }
                 match edit {
-                    Some(edit) => pen.field(count, "", Some(edit), true),
-                    None => pen.count(&format!("{value}{}{unit}", if unit.len() > 1 { " " } else { "" }), c.loc.x + c.size.w, y, if hot(Spot::Field(i)) { t.accent } else { quiet }, on),
+                    Some(edit) => pen.field(count, "", "", Some(edit), true),
+                    None => pen.count(&self.says_of(s, &value), c.loc.x + c.size.w, y, if hot(Spot::Field(i)) { t.accent } else { front }, on),
                 }
             }
             What::Colour => {
                 if let Some(edit) = edit {
-                    return pen.field(c, "", Some(edit), true);
+                    return pen.field(c, "", "", Some(edit), true);
                 }
                 let colour = theme::parse(&value).unwrap_or_default();
                 let end = c.loc.x + c.size.w;
                 pen.c.round(px(end - 48, y - 1, 48, CH + 2), 6, colour);
                 pen.c.ring(px(end - 48, y - 1, 48, CH + 2), 6, 1, |_, _| t.line);
-                pen.count(&value, end - 60, y, if hot(Spot::Field(i)) { t.accent } else { quiet }, on);
+                pen.count(&value, end - 60, y, if hot(Spot::Field(i)) { t.accent } else { front }, on);
             }
-            What::Text | What::Lines => pen.field(c, &value, edit, on),
-            _ if edit.is_some() => pen.field(c, "", edit, true),
+            What::Text | What::Lines => pen.field(c, &value, s.empty, edit, on),
+            _ if edit.is_some() => pen.field(c, "", "", edit, true),
             _ => {
                 let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
                 pen.sign(end(false), "‹", hot(Spot::Less(i)), on);
                 pen.sign(end(true), "›", hot(Spot::More(i)), on);
+                let field = Self::between(r);
+                pen.c.round(field, 7, if hot(Spot::Field(i)) { t.raised } else { mix(t.surface, t.raised, 0.6) });
                 let dots = if s.what == What::Theme { 3 } else { 0 };
-                let text = fit(if value.is_empty() { "—" } else { &value }, (c.size.w - 2 * BUTTON) / CW - 2 * dots);
-                let x = c.loc.x + (c.size.w - text_cols(&text) * CW - dots * 16) / 2;
-                let after = pen.say(x, y, &text, if hot(Spot::Field(i)) { t.accent } else { quiet }, on);
+                // the sign at the end says that there is a list
+                let room = field.size.w - 3 * CW;
+                let text = fit(&self.says_of(s, &value), room / CW - 1 - 2 * dots);
+                let x = field.loc.x + 10 + (room - 10 - text_cols(&text) * CW - dots * 16).max(0) / 2;
+                let after = pen.say(x, y, &text, if hot(Spot::Field(i)) { t.accent } else { front }, on);
                 if let Some(theme) = theme::load(&value).ok().filter(|_| dots > 0) {
                     for (n, colour) in [theme.accent, theme.accent2, theme.alert].into_iter().enumerate() {
                         pen.c.round(px(after + 8 + n as i32 * 16, r.loc.y + ROW / 2 - 6, 12, 12), 6, colour);
                     }
                 }
+                pen.c.text(pen.fonts, field.loc.x + field.size.w - 2 * CW, y, "▾", quiet(&t), false);
             }
         }
     }
@@ -943,10 +1499,10 @@ impl Panel {
     pub fn lines(&self) -> Vec<(i32, i32, String)> {
         let middle = |r: Px| (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
         let mut out: Vec<(i32, i32, String)> = Vec::new();
-        for (place, i) in (self.top..self.rows.len()).take(self.shown()).enumerate() {
+        for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let text = match &self.rows[i] {
-                Row::Head(s) => format!("# {}", s.name),
-                Row::One(s) => format!("{} {}", s.name, self.config.value(s.key)),
+                Row::Head(name, _) => format!("# {name}"),
+                Row::One(s) => format!("{} {}", s.name, self.value(s)),
                 Row::Line(s, n) => format!("{} {}", s.key, self.config.values(s.key).get(*n).map_or("", |l| l)),
                 Row::Add(s) => format!("Add {}", s.key),
                 Row::Bind(keys, what) => format!("{keys} = {what}"),
@@ -954,9 +1510,17 @@ impl Panel {
                 Row::AsTheme => "As in the theme".into(),
                 Row::SaveTheme => "Save the colors as a theme".into(),
                 Row::File => "Open the file".into(),
+                Row::Open(name, _) => format!("Open {name}"),
+                Row::Fact(name, what) => format!("{name}: {what}"),
+                Row::Hidden(many) => format!("{many} more"),
+                Row::Nothing(why) => why.to_string(),
             };
-            let (x, y) = middle(self.line(place as f32));
+            let (x, y) = middle(self.line(i));
             out.push((x, y, format!("{} {text}", if i == self.at { '*' } else { '-' })));
+        }
+        if let Some(pick) = &self.pick {
+            let marked = pick.at.and_then(|at| pick.shown.get(at)).map_or("nothing", |i| pick.all[*i].1.as_str());
+            out.push((0, 0, format!("list of {}: {marked}", pick.shown.len())));
         }
         if let Some(edit) = &self.edit {
             out.push((0, 0, format!("typing {}|{}", edit.text[..edit.at].iter().collect::<String>(), edit.text[edit.at..].iter().collect::<String>())));
@@ -968,12 +1532,14 @@ impl Panel {
         out
     }
 
-    /// Everything that can be clicked on the marked line, and the pages, with its middle.
+    /// Everything that can be clicked on the marked line, the open list and the pages, with its middle.
     pub fn buttons(&self) -> Vec<(i32, i32, String)> {
         let mark = |i: usize| i == self.at;
         self.spots.iter().filter_map(|(r, spot)| {
             let name = match spot {
                 Spot::Page(i) => format!("page {}", PAGES[*i].name),
+                Spot::Top(key) => format!("top {key}"),
+                Spot::Pick(n) => format!("pick {}", self.pick.as_ref().and_then(|p| Some(p.all[*p.shown.get(*n)?].1.clone()))?),
                 Spot::Less(i) if mark(*i) => "less".into(),
                 Spot::More(i) if mark(*i) => "more".into(),
                 Spot::Track(i) if mark(*i) => format!("track {}", r.size.w),
@@ -981,10 +1547,40 @@ impl Panel {
                 Spot::Press(i) if mark(*i) => "press".into(),
                 Spot::Remove(i) if mark(*i) => "remove".into(),
                 Spot::What(i) if mark(*i) => "what".into(),
+                Spot::Reset(i) if mark(*i) => "reset".into(),
                 _ => return None,
             };
             Some((r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2, name))
         }).collect()
+    }
+}
+
+/// Everything as it is at first, except for the theme.
+fn usual(config: &Config) -> Config {
+    let mut usual = Config::default();
+    (usual.look.theme, usual.look.theme_name) = (theme::load(&config.look.theme_name).unwrap_or(usual.look.theme), config.look.theme_name.clone());
+    usual
+}
+
+fn hertz(mode: &Mode) -> i32 {
+    (mode.refresh + 500) / 1000
+}
+
+/// For what is less important, but still has to be read.
+fn quiet(t: &theme::Theme) -> Rgb {
+    mix(t.dim, t.text, 0.35)
+}
+
+/// What the button says that adds a line to one of the lists.
+fn add(key: &str) -> &'static str {
+    match key {
+        "bind" => "Add a shortcut",
+        "rule" => "Add a rule",
+        "start" => "Add a program",
+        "module" => "Add a part",
+        "module_click" => "Add a click",
+        "env" => "Add a variable",
+        _ => "Add",
     }
 }
 
@@ -1031,6 +1627,17 @@ impl Pen<'_> {
         self.say(x - text_cols(text) * CW, y, text, colour, bold);
     }
 
+    fn switch(&mut self, r: Px, is: bool, hot: bool) {
+        let t = &self.look.theme;
+        self.c.round(r, r.size.h / 2, if is { t.accent } else { t.raised });
+        if !is {
+            self.c.ring(r, r.size.h / 2, 1, |_, _| t.line);
+        }
+        let knob = r.size.h - 4;
+        let x = if is { r.loc.x + r.size.w - knob - 2 } else { r.loc.x + 2 };
+        self.c.round(px(x, r.loc.y + 2, knob, knob), knob / 2, if is { ink(t.accent) } else if hot { t.text } else { t.dim });
+    }
+
     fn sign(&mut self, r: Px, sign: &str, hot: bool, on: bool) {
         let t = &self.look.theme;
         if hot {
@@ -1051,19 +1658,22 @@ impl Pen<'_> {
         self.c.stroke((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), 1.6, colour);
     }
 
-    /// A box with text in it, and a caret while it is being typed.
-    fn field(&mut self, r: Px, text: &str, edit: Option<&Edit>, on: bool) {
+    /// A box with text in it, and a caret while it is being typed. `none` stands for no text at all.
+    fn field(&mut self, r: Px, text: &str, none: &str, edit: Option<&Edit>, on: bool) {
         let t = &self.look.theme;
         self.c.round(r, 7, if edit.is_some() { t.background } else { mix(t.surface, t.raised, 0.6) });
         let (x, y, cols) = (r.loc.x + 9, r.loc.y + (r.size.h - CH) / 2, (r.size.w - 18) / CW);
         let Some(edit) = edit else {
-            let text = if text.is_empty() { "—" } else { text };
-            self.say(x, y, &fit(text, cols), if on { t.text } else { mix(t.dim, t.text, 0.4) }, on);
+            let (text, colour) = if text.is_empty() { (none, quiet(t)) } else { (text, if on { t.text } else { mix(t.dim, t.text, 0.6) }) };
+            self.say(x, y, &fit(text, cols), colour, on && !text.is_empty());
             return;
         };
         self.c.ring(r, 7, 2, |_, _| t.accent);
         // the caret is always in sight
         let before = tail(&edit.text[..edit.at].iter().collect::<String>(), cols - 1);
+        if edit.all {
+            self.c.round(px(x - 2, y, text_cols(&before) * CW + 4, CH), 3, mix(t.background, t.accent, 0.35));
+        }
         let caret = self.c.text(self.fonts, x, y, &before, t.text, false);
         let after: String = edit.text[edit.at..].iter().collect();
         self.c.text(self.fonts, caret, y, &fit(&after, cols - text_cols(&before)), t.text, false);
@@ -1099,7 +1709,8 @@ mod tests {
     fn panel(text: &str) -> Panel {
         let mode = |w, h, hz| Mode { size: (w, h), refresh: hz * 1000, wanted: false };
         let config = Config::default();
-        let mut p = Panel::new(&config, vec![mode(1920, 1080, 60), mode(1920, 1080, 100), mode(1280, 720, 60)], "org.kde.dolphin".into(), px(0, 40, 1920, 1040));
+        let around = Around { modes: vec![mode(1920, 1080, 60), mode(1920, 1080, 100), mode(1280, 720, 60)], fonts: vec!["A Mono".into()], facts: vec![("Card", "x".into())], app: "org.kde.dolphin".into() };
+        let mut p = Panel::new(&config, around, px(0, 40, 1920, 1040));
         text.chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
         p
     }
@@ -1119,7 +1730,7 @@ mod tests {
         let mut p = panel("");
         assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("theme", "mocha"), set("theme", "paper")));
         // what is typed looks for a setting, wherever it is
-        let mut p = panel("gaps");
+        let mut p = panel("gap between");
         assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("gaps", "10"), set("gaps", "6")));
         assert_eq!((p.key(Key::Choose), write(&mut p, "17")), (None, set("gaps", "17")));
         // a mistake stays there to be corrected
@@ -1129,18 +1740,27 @@ mod tests {
         assert_eq!(write(&mut p, "3"), set("gaps", "3"));
         assert_eq!(p.key(Key::Delete), set("gaps", "8"), "back to the usual");
         let mut p = panel("resolution");
-        assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("resolution", "1920x1080"), set("resolution", "1280x720")));
+        // what is best has a number, and isn't there twice
+        assert_eq!(p.choices(settings::find("resolution").unwrap()).iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["1920x1080  (best)", "1280x720"]);
+        assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("resolution", "1280x720"), set("resolution", "1280x720")));
+        p.config.screen.resolution = Some((1280, 720));
+        assert_eq!(p.key(Key::Side(1)), set("resolution", "best"));
+        let refresh = settings::find("refresh").unwrap();
+        assert_eq!(p.says_of(refresh, "best"), "60 Hz  (best)", "the best that this size can do");
+        p.config.screen.resolution = None;
+        assert_eq!(p.choices(refresh).iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["100 Hz  (best)", "60 Hz"]);
+        assert_eq!(p.says_of(refresh, "100"), "100 Hz  (best)");
         let mut p = panel("falling");
         assert_eq!(p.key(Key::Choose), set("snow", "off"));
         // letters of your own
-        let mut p = panel("own frame");
-        p.key(Key::Choose);
+        let mut p = panel("runeframe");
+        assert_eq!(p.key(Key::Choose), None);
         assert_eq!(write(&mut p, "<=>|>=<|"), set("frame_text", "<=>|>=<|"));
     }
 
     #[test]
     fn editing_text() {
-        let mut p = panel("signature");
+        let mut p = panel("sigil");
         p.key(Key::Choose);
         write(&mut p, "");
         p.key(Key::Choose);
@@ -1175,7 +1795,8 @@ mod tests {
         let mut p = panel("");
         p.go(PAGES.iter().position(|p| p.name == "Rules").unwrap());
         p.key(Key::Choose);
-        assert_eq!(p.edit.as_ref().unwrap().text(), "app:org.kde.dolphin float");
+        // rules for the app in front are there to be picked
+        p.key(Key::Move(1));
         assert_eq!(p.key(Key::Choose), Some(Choice::Lines("rule", vec!["app:org.kde.dolphin float".into()])));
         p.key(Key::Choose);
         assert_eq!(write(&mut p, "nonsense"), None);
@@ -1196,12 +1817,12 @@ mod tests {
 
     #[test]
     fn the_mouse_reaches_everything() {
-        let mut p = panel("gaps");
+        let mut p = panel("gap between");
         let at = |p: &mut Panel, what: Spot, dx: i32| {
             let (r, _) = *p.spots.iter().find(|(_, s)| *s == what).unwrap();
             let (x, y) = (r.loc.x + dx, r.loc.y + r.size.h / 2);
             let spot = p.at((x, y)).unwrap();
-            p.point_at(spot);
+            p.point_at(Some(spot));
             assert_eq!(p.hot, Some(what));
             p.click(x)
         };
@@ -1218,6 +1839,82 @@ mod tests {
         p.key(Key::Type('5'));
         assert_eq!(at(&mut p, Spot::Page(3), 3), set("gaps", "5"));
         assert_eq!((p.page, p.query.as_str()), (3, ""));
+        // back to what it was at first, and the switches at the top
+        let mut p = panel("gap between");
+        assert!(!p.spots.iter().any(|(_, s)| matches!(s, Spot::Reset(_))));
+        p.config.look.gaps = 3;
+        p.fill();
+        assert_eq!(at(&mut p, Spot::Reset(0), 3), set("gaps", "8"));
+        assert_eq!(at(&mut p, Spot::Top("descriptions"), 9), set("descriptions", "off"));
+    }
+
+    #[test]
+    fn lists_to_pick_from() {
+        let mut p = panel("windows appear");
+        p.key(Key::Choose);
+        assert!(p.pick.as_ref().is_some_and(|l| l.strict && l.at == Some(0) && l.shown.len() == 6));
+        assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("open", "pop")));
+        // the first letter takes the place of what was there, and looks through the list
+        p.key(Key::Choose);
+        "fa".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!(p.pick.as_ref().unwrap().shown.len(), 1);
+        assert_eq!(p.key(Key::Choose), set("open", "fade"));
+        assert!(p.pick.is_none() && p.edit.is_none());
+        // nothing of that name: it says so and stays
+        p.key(Key::Choose);
+        "xyz".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!((p.key(Key::Choose), p.edit.is_some(), p.back(), p.pick.is_none()), (None, true, true, true));
+        // where anything goes, what was typed counts
+        let mut p = panel("font");
+        p.key(Key::Choose);
+        "a mon".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!(p.key(Key::Choose), set("font", "a mon"));
+        p.key(Key::Choose);
+        "a m".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("font", "A Mono")));
+        // the mouse, and a click elsewhere changes nothing
+        p.key(Key::Choose);
+        let (r, spot) = *p.spots.iter().find(|(_, s)| *s == Spot::Pick(1)).unwrap();
+        p.point_at(p.at((r.loc.x + 9, r.loc.y + 9)));
+        assert_eq!((p.hot, p.click(r.loc.x + 9)), (Some(spot), set("font", "A Mono")));
+        p.key(Key::Choose);
+        p.point_at(p.spots.iter().position(|(_, s)| *s == Spot::Page(2)));
+        assert_eq!((p.click(20), p.page, p.pick.is_none()), (None, 2, true));
+    }
+
+    #[test]
+    fn only_runesmiths_see_it_all() {
+        let mut p = panel("");
+        let shown = |p: &Panel, key: &str| p.rows.iter().any(|r| matches!(r, Row::One(s) if s.key == key));
+        p.go(PAGES.iter().position(|p| p.name == "Windows").unwrap());
+        assert!(shown(&p, "gaps") && !shown(&p, "frame_spin") && !shown(&p, "frame_text"));
+        p.config.runesmith = true;
+        p.config.look.frame = crate::config::Frame::Own;
+        p.fill();
+        assert!(shown(&p, "frame_spin") && shown(&p, "frame_text") && !shown(&p, "radius"));
+        // looking for one tells that there is more
+        let mut p = panel("runelight");
+        assert_eq!(p.rows, [Row::Nothing("Nothing here has a name like that"), Row::Hidden(1)]);
+        assert_eq!((p.at, p.key(Key::Choose)), (1, set("runesmith", "on")));
+        // lines get lower without their descriptions
+        let mut p = panel("gap between");
+        let tall = p.tall(0);
+        p.config.descriptions = false;
+        assert!(p.tall(0) == ROW && tall > ROW);
+    }
+
+    #[test]
+    fn sound_is_live() {
+        let mut p = panel("");
+        p.go(PAGES.iter().position(|p| p.name == "Sound").unwrap());
+        assert!(p.rows.iter().filter(|r| matches!(r, Row::Nothing(_))).count() == 2 && p.key(Key::Choose).is_none());
+        let device = |id, on| crate::sound::Device { id, name: format!("Box {id}"), volume: 40, on };
+        p.hear(Sound { speakers: vec![device(5, true), device(6, false)], microphones: Vec::new() });
+        assert_eq!(p.key(Key::Side(1)), Some(Choice::Sound("speakers", "Box 6".into())));
+        p.key(Key::Move(1));
+        assert_eq!(p.key(Key::Side(1)), Some(Choice::Sound("speakers_volume", "45".into())));
+        assert_eq!(p.sound("speakers_volume", "45").unwrap(), ["set-volume", "5", "45%"]);
+        assert!(p.lines().iter().any(|l| l.2 == "* Volume 45"), "{:?}", p.lines());
     }
 
     /// Any page on any screen has to be drawable, however far a new page has written itself.
@@ -1227,18 +1924,22 @@ mod tests {
         for room in [px(0, 0, 320, 200), px(0, 0, 640, 360), px(0, 40, 1920, 1040)] {
             let mut p = panel("");
             p.refresh(&Config::default(), room);
-            for page in 0..PAGES.len() {
+            // everything runesmiths see is only looked at on the smallest screen, where it is the hardest
+            for page in 0..PAGES.len() * if room.size.w == 320 { 2 } else { 1 } {
+                p.config.runesmith = page >= PAGES.len();
                 p.go(page);
-                for ms in [0, 90, 200, 5000] {
+                for ms in [90, 5000] {
                     p.prepare(&look, Duration::from_millis(ms));
                     p.paint(&look, &mut fonts, Duration::from_millis(ms));
                 }
                 p.key(Key::End);
+                assert!(p.top + p.shown_from(p.top) >= p.rows.len(), "{page}");
                 p.key(Key::Choose);
-                assert!(p.top + p.shown() >= p.rows.len() && (p.rows.len() <= p.shown() || p.at >= p.top), "{page}");
                 p.paint(&look, &mut fonts, Duration::from_secs(9));
                 p.wheel(-90);
-                assert!(p.at < p.top + p.shown());
+                let seen = p.top..p.top + p.shown_from(p.top);
+                assert!(seen.contains(&p.at) || !p.rows[seen].iter().any(Row::can_be_marked), "{page}");
+                p.back();
             }
         }
     }

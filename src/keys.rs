@@ -100,6 +100,93 @@ super+rightclick = stretch
 super+scrollup = workspace previous
 super+scrolldown = workspace next";
 
+/// What a shortcut can do, and how people say that.
+const WORDS: &[(&str, &str)] = &[
+    ("terminal", "Open the terminal"),
+    ("files", "Open the file manager"),
+    ("browser", "Open the browser"),
+    ("apps", "Show all apps"),
+    ("windows", "Switch between windows"),
+    ("settings", "Open the settings"),
+    ("power", "Lock, sleep or shut down"),
+    ("lock", "Lock the screen"),
+    ("close", "Close the window"),
+    ("kill", "Force the window to quit"),
+    ("fullscreen", "Fullscreen"),
+    ("maximize", "Make the window as big as possible"),
+    ("minimize", "Hide the window"),
+    ("restore", "Bring hidden windows back"),
+    ("desktop", "Show the desktop"),
+    ("float", "Float the window, or tile it again"),
+    ("flip", "Tiles beside or below each other"),
+    ("top", "Keep the window on top"),
+    ("center", "Put the window in the middle"),
+    ("drag", "Move the window under the mouse"),
+    ("stretch", "Resize the window under the mouse"),
+    ("wider", "Make the window wider"),
+    ("narrower", "Make the window narrower"),
+    ("taller", "Make the window taller"),
+    ("shorter", "Make the window shorter"),
+    ("workspace back", "Go to the workspace before this one"),
+    ("workspace next", "Next workspace"),
+    ("workspace previous", "Previous workspace"),
+    ("take next", "Take the window to the next workspace"),
+    ("take previous", "Take the window to the previous workspace"),
+    ("screenshot", "Picture of a part of the screen"),
+    ("screenshot screen", "Picture of the whole screen"),
+    ("screenshot window", "Picture of the window"),
+    ("mute", "Sound on or off"),
+    ("mic", "Microphone on or off"),
+    ("player play-pause", "Play or pause the music"),
+    ("player next", "Next song"),
+    ("player previous", "Previous song"),
+    ("player stop", "Stop the music"),
+    ("language next", "Next keyboard layout"),
+    ("language previous", "Previous keyboard layout"),
+    ("mode off", "Back to the usual shortcuts"),
+    ("quit", "Quit RuneWM"),
+];
+
+/// A shortcut's work in words; what has none stays as it is.
+pub fn words(action: &str) -> String {
+    if let Some((_, words)) = WORDS.iter().find(|(a, _)| *a == action) {
+        return words.to_string();
+    }
+    if action.contains(" then ") {
+        return action.split(" then ").map(|a| words(a.trim())).collect::<Vec<_>>().join(", then: ");
+    }
+    let (first, rest) = action.split_once(' ').unwrap_or((action, ""));
+    match first {
+        "run" => format!("Start {rest}"),
+        "focus" => format!("Go to the window {}", side(rest)),
+        "push" => format!("Move the window {}", side(rest)),
+        "snap" => format!("Snap the window to the {}", rest.replace("top", "top ").replace("bottom", "bottom ").trim()),
+        "workspace" => format!("Go to workspace {rest}"),
+        "take" => format!("Take the window to workspace {rest}"),
+        "send" => format!("Send the window to workspace {rest}"),
+        "volume" if rest.starts_with('-') => format!("Volume down by {}%", &rest[1..]),
+        "volume" => format!("Volume up by {}%", rest.trim_start_matches('+')),
+        "pocket" => format!("Take out the pocket {}", rest.split(' ').next().unwrap_or("")),
+        "mode" => format!("Shortcuts of the mode {rest}"),
+        "set" => match rest.split_once(' ').and_then(|(key, value)| Some((crate::settings::find(key)?, value.trim()))) {
+            Some((s, "toggle")) => format!("{}: on or off", s.name),
+            Some((s, value)) => format!("{}: {value}", s.name),
+            None => action.into(),
+        },
+        _ => action.into(),
+    }
+}
+
+fn side(way: &str) -> &str {
+    match way { "left" => "on the left", "right" => "on the right", "up" => "above", "down" => "below", _ => way }
+}
+
+/// Things to do, for the list in the settings.
+pub fn ideas() -> crate::lists::Choices {
+    let more = ["run firefox", "workspace 1", "take 1", "send 1", "focus left", "push left", "snap left", "volume +5", "set snow toggle", "set gaps +4", "pocket notes kitty"];
+    WORDS.iter().map(|(a, _)| *a).chain(more).map(|a| (a.to_string(), format!("{}  ({a})", words(a)))).collect()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 struct Mods {
     logo: bool,
@@ -389,6 +476,11 @@ pub fn action(text: &str) -> Result<Action, String> {
         "send" => return ws().map(|ws| A::Send { ws, follow: false }),
         "volume" => return rest.parse().ok().filter(|n| (-100..=100).contains(n)).map(A::Volume)
             .ok_or(format!("volume needs a number such as +5, got {rest:?}")),
+        "language" => return match rest {
+            "next" => Ok(A::Language(1)),
+            "previous" => Ok(A::Language(-1)),
+            _ => Err(format!("language needs next or previous, got {rest:?}")),
+        },
         "player" => return ["play-pause", "next", "previous", "stop"].into_iter().find(|w| *w == rest).map(A::Player)
             .ok_or(format!("player needs play-pause, next, previous or stop, got {rest:?}")),
         "screenshot" => return match rest {
@@ -501,6 +593,20 @@ mod tests {
             "super+a = wider 0", "super+a = pocket x", "super+a = close then dance"] {
             assert!(binds.add(bad).is_err(), "{bad}");
         }
+    }
+
+    /// Everything in the list works, and every usual shortcut can be said in words.
+    #[test]
+    fn in_words() {
+        for (what, says) in ideas() {
+            assert!(action(&what).is_ok(), "{what}: {:?}", action(&what));
+            assert!(crate::text::text_cols(&says) < 72 && says != what, "{says}");
+        }
+        for (keys, what) in Binds::default().list() {
+            assert!(words(what) != what, "{keys} = {what}");
+        }
+        assert_eq!(words("snap topleft"), "Snap the window to the top left");
+        assert_eq!(words("float then run a b then set snow toggle"), "Float the window, or tile it again, then: Start a b, then: Falling snow: on or off");
     }
 
     #[test]

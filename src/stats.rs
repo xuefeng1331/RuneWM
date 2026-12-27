@@ -2,6 +2,7 @@
 
 use std::{
     collections::VecDeque,
+    path::Path,
     process::{Command, Stdio},
     sync::mpsc,
     time::Duration,
@@ -23,11 +24,13 @@ pub struct Stats {
     pub ram_total: f32,
     /// percent, and whether it is muted
     pub volume: Option<(u32, bool)>,
+    /// percent, and whether it is being charged; nothing on a computer without one
+    pub battery: Option<(u8, bool)>,
 }
 
 impl Default for Stats {
     fn default() -> Self {
-        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, volume: None }
+        Self { cpu: VecDeque::from([0; HISTORY]), ram_gib: 0.0, ram_total: 0.0, volume: None, battery: None }
     }
 }
 
@@ -54,6 +57,7 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
         if let channel::Event::Msg(stats) = event
             && state.ui.stats != stats
         {
+            state.warn_of_battery(state.ui.stats.battery, stats.battery);
             state.ui.stats = stats;
             state.queue_redraw();
         }
@@ -64,6 +68,7 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
     std::thread::spawn(move || {
         let mut stats = Stats::default();
         let mut before = cpu_times();
+        let mut ticks = 0u32;
         loop {
             // being poked early only refreshes the volume
             let tick = matches!(poked.recv_timeout(Duration::from_secs(2)), Err(mpsc::RecvTimeoutError::Timeout));
@@ -71,11 +76,17 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
                 let now = cpu_times();
                 stats.add_cpu(busy(before, now));
                 before = now;
+                ticks += 1;
+                // starting up leaves a lot of small change behind; after that once a minute is enough
+                if ticks % 30 == 2 {
+                    give_back();
+                }
             }
             if tick || stats.ram_gib == 0.0 {
                 (stats.ram_gib, stats.ram_total) = std::fs::read_to_string("/proc/meminfo").map(|t| ram(&t)).unwrap_or_default();
             }
             stats.volume = volume();
+            stats.battery = battery(Path::new("/sys/class/power_supply"));
             if out.send(stats.clone()).is_err() {
                 return;
             }
@@ -83,6 +94,17 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
     });
     let _ = poke.send(());
     poke
+}
+
+/// Gives memory that isn't used anymore back to the system.
+fn give_back() {
+    #[cfg(target_env = "gnu")]
+    // SAFETY: both lock what they look at
+    unsafe {
+        if libc::mallinfo2().fordblks > 4 << 20 {
+            libc::malloc_trim(0);
+        }
+    }
 }
 
 /// All CPU time so far, and the idle part of it.
@@ -107,6 +129,29 @@ fn ram(meminfo: &str) -> (f32, f32) {
     };
     let all = kib("MemTotal:");
     ((all - kib("MemAvailable:")).max(0.0) / 1048576.0, all / 1048576.0)
+}
+
+/// All batteries of the computer together. Those of a mouse or a headset don't count.
+fn battery(supplies: &Path) -> Option<(u8, bool)> {
+    let mut found = Vec::new();
+    for dir in std::fs::read_dir(supplies).ok()?.flatten().map(|e| e.path()) {
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default().trim().to_string();
+        if read("type") == "Battery" && read("scope") != "Device" && let Ok(percent) = read("capacity").parse::<u32>() {
+            found.push((percent.min(100), read("status")));
+        }
+    }
+    let percent = found.iter().map(|(p, _)| p).sum::<u32>().checked_div(found.len() as u32)?;
+    Some((percent as u8, !found.iter().any(|(_, status)| status == "Discharging")))
+}
+
+impl Rune {
+    /// Says so before the light goes out.
+    fn warn_of_battery(&mut self, before: Option<(u8, bool)>, now: Option<(u8, bool)>) {
+        let (Some((now, false)), before) = (now, before.map_or(100, |(b, charging)| if charging { 100 } else { b })) else { return };
+        if [15, 7, 3].iter().any(|mark| now <= *mark && before > *mark) {
+            self.warn(&format!("The battery is at {now}%"), "Time to plug it in.");
+        }
+    }
 }
 
 fn volume() -> Option<(u32, bool)> {
@@ -153,6 +198,24 @@ mod tests {
             assert_eq!((s.cpu.len(), s.ram_text().len()), (HISTORY, 5));
         }
         assert_eq!((s.cpu[0], s.cpu[HISTORY - 1]), (20, 29), "the newest is on the right");
+    }
+
+    #[test]
+    fn batteries() {
+        let dir = std::env::temp_dir().join(format!("runewm-power-{}", std::process::id()));
+        let supply = |name: &str, all: &[(&str, &str)]| {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            all.iter().for_each(|(file, text)| std::fs::write(dir.join(name).join(file), format!("{text}\n")).unwrap());
+        };
+        supply("AC", &[("type", "Mains"), ("online", "1")]);
+        supply("mouse", &[("type", "Battery"), ("scope", "Device"), ("capacity", "5"), ("status", "Discharging")]);
+        assert_eq!(battery(&dir), None);
+        supply("BAT0", &[("type", "Battery"), ("capacity", "80"), ("status", "Full")]);
+        assert_eq!(battery(&dir), Some((80, true)));
+        supply("BAT1", &[("type", "Battery"), ("capacity", "40"), ("status", "Discharging")]);
+        assert_eq!(battery(&dir), Some((60, false)));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(battery(&dir), None);
     }
 
     #[test]

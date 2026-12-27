@@ -1,7 +1,7 @@
-//! Every setting there is, in one table: the file, the settings window and `runewm msg do set` all work from it.
+//! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewWindows, Side, Switch, Title},
+    config::{Bar, BarStyle, Behind, Buttons, Corner, Effect, Frame, NewTiles, NewWindows, Paper, Side, Switch, Title},
 };
 
 /// What a setting can be.
@@ -9,12 +9,14 @@ use crate::{
 pub enum What {
     Switch,
     Names(&'static [&'static str]),
-    /// from, to, one step, and what is counted
+    /// from, to, one step, and what is counted; after a `|` stands a word for zero
     Number(f32, f32, f32, &'static str),
     /// anything
     Text,
     /// anything, but these are worth a try
     Ideas(&'static [&'static str]),
+    /// anything, but most likely something that is on this computer
+    Pick(List),
     Colour,
     /// one of the themes, own ones included
     Theme,
@@ -25,209 +27,450 @@ pub enum What {
     Lines,
 }
 
+/// What there is to pick from, found on the computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum List {
+    Fonts,
+    Cursors,
+    Layouts,
+    KeyOptions,
+    Pictures,
+    Terminals,
+    Files,
+    Browsers,
+    Locks,
+    Shaders,
+    Speakers,
+    Microphones,
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Setting {
     pub key: &'static str,
     pub name: &'static str,
     pub what: What,
-    /// for the file
+    /// one short line for everybody
+    pub about: &'static str,
+    /// how to write it, for the file and the wiki
     pub note: &'static str,
+    /// only shown to runesmiths
+    pub expert: bool,
+    /// only shown when another setting has one of these values: `key=a|b`, or `key!=a|b`
+    pub when: &'static str,
+    /// what it means when nothing is set
+    pub empty: &'static str,
+    /// it isn't in the file, it is how things are right now
+    pub live: bool,
+}
+
+impl Setting {
+    const fn note(self, note: &'static str) -> Self {
+        Self { note, ..self }
+    }
+
+    const fn expert(self) -> Self {
+        Self { expert: true, ..self }
+    }
+
+    const fn when(self, when: &'static str) -> Self {
+        Self { when, ..self }
+    }
+
+    const fn live(self) -> Self {
+        Self { live: true, ..self }
+    }
+
+    const fn empty(self, empty: &'static str) -> Self {
+        Self { empty, ..self }
+    }
+
+    /// Whether it has anything to say right now. `value` tells what other settings are.
+    pub fn matters(&self, value: impl Fn(&str) -> String) -> bool {
+        self.when.split('&').all(|when| {
+            let (key, all, yes) = match (when.split_once("!="), when.split_once('=')) {
+                (Some((key, all)), _) => (key, all, false),
+                (_, Some((key, all))) => (key, all, true),
+                _ => return true,
+            };
+            let now = value(key);
+            all.split('|').any(|v| v == now) == yes
+        })
+    }
+}
+
+pub struct Group {
+    pub name: &'static str,
+    pub all: &'static [Setting],
 }
 
 pub struct Page {
     pub name: &'static str,
     pub icon: char,
-    pub all: &'static [Setting],
+    pub groups: &'static [Group],
 }
 
-const fn s(key: &'static str, name: &'static str, what: What, note: &'static str) -> Setting {
-    Setting { key, name, what, note }
+impl Page {
+    /// Everything on it that is in the file.
+    pub fn all(&self) -> impl Iterator<Item = &'static Setting> {
+        self.groups.iter().flat_map(|g| g.all).filter(|s| !s.live)
+    }
+}
+
+const fn s(key: &'static str, name: &'static str, what: What, about: &'static str) -> Setting {
+    Setting { key, name, what, about, note: "", expert: false, when: "", empty: "none", live: false }
+}
+
+const fn g(name: &'static str, all: &'static [Setting]) -> Group {
+    Group { name, all }
 }
 
 const fn n(from: f32, to: f32, step: f32, unit: &'static str) -> What {
     What::Number(from, to, step, unit)
 }
 
-use What::{Colour, Ideas, Lines, Names, Refresh, Resolution, Text, Theme};
+use What::{Colour, Ideas, Lines, Names, Pick, Refresh, Resolution, Text, Theme};
 const ON: What = What::Switch;
-const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 50 50", "25 10 50 80", "maximize", "off"]);
+const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 100 50", "0 50 100 50", "0 0 50 50", "50 0 50 50", "0 50 50 50", "50 50 50 50", "0 0 33 100", "25 10 50 80", "maximize", "off"]);
 const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
+/// a picture of the user's, not a drawing of ours
+const OF_PICTURES: &str = "wallpaper!=mountains|stars|runes|plain";
 
 pub const PAGES: &[Page] = &[
-    Page { name: "Look", icon: '\u{f03d8}', all: &[
-        s("theme", "Theme", Theme, "a theme of yours is a file in the folder themes beside this one, with colors like the ones below"),
-        s("background", "Background", Colour, "your own colors, on top of the theme"),
-        s("surface", "Panels", Colour, ""),
-        s("raised", "Raised", Colour, ""),
-        s("line", "Lines", Colour, ""),
-        s("text", "Text", Colour, ""),
-        s("dim", "Quiet text", Colour, ""),
-        s("accent", "Accent", Colour, ""),
-        s("accent2", "Second accent", Colour, ""),
-        s("alert", "Alert", Colour, ""),
-        s("font", "Font", Text, "a monospace font; empty is JetBrains Mono"),
-        s("letters", "Magic letters", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦"]), "what windows, menus and the rain are made of on their way; empty is runes"),
+    Page { name: "Look", icon: '\u{f03d8}', groups: &[
+        g("Theme", &[
+            s("theme", "Theme", Theme, "All colors of the desktop at once")
+                .note("a theme of yours is a file in the folder themes beside this one, with colors like the ones below"),
+            s("font", "Font", Pick(List::Fonts), "For everything that RuneWM writes itself").empty("JetBrains Mono")
+                .note("a font where all letters are equally wide"),
+            s("letters", "Runeset", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦", "♠♥♦♣", "アイウエオカキ"]),
+                "The letters that windows and menus are made of as they appear").empty("ᚠᚢᚦᚨᚱᚲ, the runes"),
+        ]),
+        g("Colors", &[
+            s("accent", "Accent", Colour, "The active window, buttons and everything that is marked").note("your own colors, on top of the theme"),
+            s("accent2", "Second accent", Colour, "The other end of color blends"),
+            s("background", "Background", Colour, "The wallpaper behind the letters"),
+            s("surface", "Panels", Colour, "The bar, menus and notifications"),
+            s("raised", "Buttons", Colour, "Whatever lies on top of a panel"),
+            s("line", "Lines", Colour, "Frames of windows that are not active"),
+            s("text", "Text", Colour, "Everything there is to read"),
+            s("dim", "Quiet text", Colour, "What is less important"),
+            s("alert", "Alert", Colour, "Warnings, and the button that closes a window"),
+        ]),
     ]},
-    Page { name: "Wallpaper", icon: '\u{f0e09}', all: &[
-        s("wallpaper", "Wallpaper", Ideas(&["mountains", "stars", "runes", "plain"]),
-            "mountains, stars, runes, plain, a picture file that is turned into letters (needs ImageMagick), or your own art in a .txt file"),
-        s("wallpaper_letters", "Picture letters", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "the letters of a picture, from dark to light"),
-        s("signature", "Signature", Text, "the name in the corner"),
-        s("snow", "Falling snow", ON, ""),
-        s("snow_letters", "Flakes", Ideas(&["· + *", "❄ * ·", "✿ ❀ ·", "0 1", "ᚠ ᚱ ᛟ", "♥ ♡ ·"]), "what falls, with spaces in between"),
-        s("snow_amount", "How many", n(0.0, 400.0, 10.0, ""), ""),
-        s("snow_speed", "How fast", n(0.1, 10.0, 0.1, "x"), ""),
+    Page { name: "Wallpaper", icon: '\u{f0e09}', groups: &[
+        g("Wallpaper", &[
+            s("wallpaper", "Wallpaper", Pick(List::Pictures), "A drawing made of letters, or a picture of yours")
+                .note("mountains, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
+            s("wallpaper_as", "Show the picture as", Names(Paper::NAMES), "A letterscape paints your picture with colored letters").when(OF_PICTURES),
+            s("wallpaper_letters", "Letters of the picture", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "From the darkest place to the brightest")
+                .when("wallpaper!=mountains|stars|runes|plain&wallpaper_as=letters"),
+            s("signature", "Sigil", Text, "Your name or your sign, in the corner of the wallpaper"),
+        ]),
+        g("Snow", &[
+            s("snow", "Falling snow", ON, "It snows letters on the wallpaper"),
+            s("snow_letters", "Snowflakes", Ideas(&["· + *", "❄ * ·", "✿ ❀ ·", "0 1", "ᚠ ᚱ ᛟ", "♥ ♡ ·"]), "What falls, with a space after each").when("snow=on"),
+            s("snow_amount", "Number of snowflakes", n(0.0, 400.0, 10.0, ""), "On the screen at the same time").when("snow=on"),
+            s("snow_speed", "Snow speed", n(0.1, 10.0, 0.1, "x"), "2 falls twice as fast").when("snow=on"),
+        ]),
     ]},
-    Page { name: "Windows", icon: '\u{f05b2}', all: &[
-        s("frame", "Frame", Names(Frame::NAMES), "own is drawn with the letters in frame_text"),
-        s("frame_text", "Own frame", Ideas(&["╔═╗║╝═╚║", "╭─╮│╯─╰│", "┏━┓┃┛━┗┃", "+-+|+-+|", "/~\\|/~\\|", "████████", "*·*·*·*·"]),
-            "eight letters: top left, top, top right, right, bottom right, bottom, bottom left, left"),
-        s("border", "Frame width", n(1.0, 4.0, 1.0, "px"), ""),
-        s("radius", "Round corners", n(0.0, 60.0, 1.0, "px"), "for the round frame"),
-        s("gaps", "Gaps", n(0.0, 40.0, 2.0, "px"), "between windows"),
-        s("gaps_out", "Gap to the edge", n(0.0, 200.0, 2.0, "px"), "between windows and the edge of the screen, on top of the other one"),
-        s("shadow", "Shadow", n(0.0, 100.0, 2.0, "px"), "how far it reaches; 0 is none"),
-        s("shadow_strength", "How dark it is", n(0.0, 100.0, 5.0, "%"), ""),
-        s("shadow_color", "Shadow color", Colour, ""),
-        s("frame_colors", "Frame colors", Ideas(&["", "#ff9ec4 #9fd8ff 45deg", "#f5c2e7 #cba6f7 #89b4fa 90deg", "#ffd166 #ef476f 0deg"]),
-            "one to four colors and an angle, such as #ff9ec4 #9fd8ff 45deg; empty is the theme's"),
-        s("frame_colors_inactive", "Of the others", Ideas(&["", "#444444", "#44444480"]), "one to four colors and an angle; two more letters make a color see-through"),
-        s("frame_spin", "The colors turn", n(0.0, 120.0, 1.0, "s"), "seconds once around; 0 is still"),
-        s("behind", "Behind see-through windows", Names(Behind::NAMES), "glass is the wallpaper, blurred; clear is whatever is there"),
-        s("glass_blur", "Glass blur", n(0.0, 100.0, 4.0, "px"), ""),
-        s("glass_tint", "Glass tint", n(0.0, 100.0, 5.0, "%"), "how much of the background color is in it"),
-        s("title", "Title", Names(Title::NAMES), ""),
-        s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]), "{title}, {app} and {ws} are filled in"),
-        s("buttons", "Buttons", Names(Buttons::NAMES), "text shows what is in button_text"),
-        s("button_text", "Button text", Ideas(&["_ + x", "− □ ×", "ᛚ ᛟ ᚷ", "▁ ▢ ✕", "[_] [+] [x]"]), "minimize, maximize and close, with spaces in between"),
-        s("buttons_side", "Buttons side", Names(Side::NAMES), ""),
-        s("opacity", "Opacity", n(20.0, 100.0, 5.0, "%"), "of the window with the keyboard"),
-        s("opacity_inactive", "Opacity of the others", n(20.0, 100.0, 5.0, "%"), ""),
-        s("darken", "Darken the others", n(0.0, 80.0, 5.0, "%"), ""),
-        s("new_windows", "New windows", Names(NewWindows::NAMES), ""),
-        s("follow_mouse", "Mouse picks the window", ON, "without it, a click does"),
+    Page { name: "Windows", icon: '\u{f05b2}', groups: &[
+        g("Frame", &[
+            s("frame", "Frame style", Names(Frame::NAMES), "The line around every window").note("own is drawn with the letters in frame_text"),
+            s("frame_text", "Runeframe", Ideas(&["╔═╗║╝═╚║", "╭─╮│╯─╰│", "┏━┓┃┛━┗┃", "+-+|+-+|", "/~\\|/~\\|", "████████", "*·*·*·*·", "ᚠ᛫ᚱ᛬ᛟ᛫ᛏ᛬"]),
+                "Eight letters, clockwise from the top left corner").when("frame=own|retro"),
+            s("border", "Frame width", n(1.0, 4.0, 1.0, "px"), "How thick the line is").when("frame!=own|retro"),
+            s("radius", "Round corners", n(0.0, 60.0, 1.0, "px|square"), "How round the corners of windows are").when("frame=round"),
+            s("frame_colors", "Frame colors", Ideas(&["", "#ff9ec4 #9fd8ff 45deg", "#f5c2e7 #cba6f7 #89b4fa 90deg", "#ffd166 #ef476f 0deg"]),
+                "One to four colors and an angle, for the active window").empty("from the theme").expert()
+                .note("such as #ff9ec4 #9fd8ff 45deg"),
+            s("frame_colors_inactive", "Frame colors of other windows", Ideas(&["", "#444444", "#44444480"]),
+                "The same for windows that are not active").empty("from the theme").expert()
+                .note("two more letters make a color see-through, such as #44444480"),
+            s("frame_spin", "Runelight", n(0.0, 120.0, 1.0, "s|still"), "Seconds the frame colors take to travel once around").expert(),
+        ]),
+        g("Space", &[
+            s("gaps", "Gap between windows", n(0.0, 40.0, 2.0, "px"), "0 puts them side by side"),
+            s("gaps_out", "Gap to the screen edge", n(0.0, 200.0, 2.0, "px"), "On top of the gap between windows"),
+        ]),
+        g("Title and buttons", &[
+            s("title", "Title", Names(Title::NAMES), "Where the name of the window stands"),
+            s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]),
+                "{title}, {app} and {ws} (its workspace) are filled in").when("title!=off").expert(),
+            s("buttons", "Buttons", Names(Buttons::NAMES), "For minimize, maximize and close").note("text shows what is in button_text"),
+            s("button_text", "Letters on the buttons", Ideas(&["_ + x", "− □ ×", "ᛚ ᛟ ᚷ", "▁ ▢ ✕", "[_] [+] [x]"]),
+                "Minimize, maximize and close, with spaces between").when("buttons=text"),
+            s("buttons_side", "Side of the buttons", Names(Side::NAMES), "Left is where Macs have them, right is where Windows has them").when("buttons!=off"),
+        ]),
+        g("Shadow", &[
+            s("shadow", "Shadow size", n(0.0, 100.0, 2.0, "px|none"), "How far the shadow under a window reaches"),
+            s("shadow_strength", "Shadow strength", n(0.0, 100.0, 5.0, "%"), "100% is as dark as it gets").when("shadow!=0"),
+            s("shadow_color", "Shadow color", Colour, "Something bright makes windows glow").when("shadow!=0").expert(),
+        ]),
+        g("See-through windows", &[
+            s("opacity", "Opacity of the active window", n(20.0, 100.0, 5.0, "%"), "Less than 100% lets the wallpaper shine through"),
+            s("opacity_inactive", "Opacity of other windows", n(20.0, 100.0, 5.0, "%"), "The same for windows that are not active"),
+            s("darken", "Darken other windows", n(0.0, 80.0, 5.0, "%|not at all"), "Makes it easier to see which window is active"),
+            s("behind", "Behind see-through windows", Names(Behind::NAMES), "Glass blurs what is behind, clear shows it as it is")
+                .note("glass is the wallpaper, blurred; clear is whatever is there; color is the background color"),
+            s("glass_blur", "Glass blur", n(0.0, 100.0, 4.0, "px|none"), "How blurred it is behind the glass").when("behind=glass"),
+            s("glass_tint", "Glass tint", n(0.0, 100.0, 5.0, "%|none"), "How much background color is in the glass").when("behind=glass"),
+        ]),
+        g("Behavior", &[
+            s("new_windows", "New windows", Names(NewWindows::NAMES), "Tiles fill the screen, floating windows lie on top"),
+            s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("new_windows=tile"),
+            s("follow_mouse", "Mouse picks the window", ON, "The window under the mouse is active, without a click"),
+        ]),
     ]},
-    Page { name: "Rules", icon: '\u{f0279}', all: &[
-        s("rule", "Rules", Lines, "for windows as they open: whose they are, then what happens to them. app: and title: look for a part of the name.\n\
-            # float, tile, top (over everything), maximize, fullscreen, workspace 3, stay (don't go there with it),\n\
-            # size 800 600 or size 50% 50%, at 100 100 or at 10% 10%, opacity 90\n\
-            # rule = app:mpv title:\"my film\" float top size 40% 40% at 58% 56%"),
+    Page { name: "Snapping", icon: '\u{f056f}', groups: &[
+        g("Snapping", &[
+            s("snap", "Snap windows", ON, "Windows take part of the screen when dragged to its edge"),
+            s("snap_distance", "Pull of edges", n(0.0, 200.0, 2.0, "px|none"), "From how far away a dragged window sticks to an edge").when("snap=on"),
+        ]),
+        g("Where a window lands", &[
+            s("snap_left", "At the left edge", ZONES, "When you drag a window there and let go").when("snap=on").note("left, top, width and height in percent; or maximize, or off"),
+            s("snap_right", "At the right edge", ZONES, "The numbers are left, top, width and height in percent").when("snap=on"),
+            s("snap_top", "At the top edge", ZONES, "The whole screen, or only a half").when("snap=on"),
+            s("snap_bottom", "At the bottom edge", ZONES, "Off is safest if your windows often touch it").when("snap=on"),
+            s("snap_topleft", "In the top left corner", ZONES, "Corners win over edges").when("snap=on"),
+            s("snap_topright", "In the top right corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
+            s("snap_bottomleft", "In the bottom left corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
+            s("snap_bottomright", "In the bottom right corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
+        ]),
     ]},
-    Page { name: "Snapping", icon: '\u{f056f}', all: &[
-        s("snap", "Snapping", ON, "windows stick to edges, and take a part of the screen when they are thrown at one"),
-        s("snap_distance", "Pull", n(0.0, 200.0, 2.0, "px"), "from how far away edges pull; 0 is not at all"),
-        s("snap_left", "Left edge", ZONES, "left, top, width and height in percent; or maximize, or off"),
-        s("snap_right", "Right edge", ZONES, ""),
-        s("snap_top", "Top edge", ZONES, ""),
-        s("snap_bottom", "Bottom edge", ZONES, ""),
-        s("snap_topleft", "Top left corner", ZONES, ""),
-        s("snap_topright", "Top right corner", ZONES, ""),
-        s("snap_bottomleft", "Bottom left corner", ZONES, ""),
-        s("snap_bottomright", "Bottom right corner", ZONES, ""),
+    Page { name: "Animations", icon: '\u{f070e}', groups: &[
+        g("Animations", &[
+            s("animations", "Animations", ON, "Turn this off and everything happens at once"),
+            s("speed", "Animation speed", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast, 0.5 takes twice as long").when("animations=on"),
+        ]),
+        g("Windows and workspaces", &[
+            s("open", "Windows appear", Names(Effect::NAMES), "Runecast writes the window, letter by letter").when("animations=on"),
+            s("close", "Windows disappear", Names(Effect::NAMES), "Runecast lets it crumble into letters").when("animations=on"),
+            s("switch", "Workspaces change", Names(Switch::NAMES), "How you get from one workspace to the next").when("animations=on"),
+        ]),
+        g("Timing", &[
+            s("curve", "Curve", CURVES, "How movements start and stop").when("animations=on")
+                .note("soft, or the four numbers of a cubic-bezier; below 0 and above 1 it swings"),
+            s("open_time", "Time to appear", n(0.0, 3000.0, 20.0, "ms"), "1000 ms are one second").when("animations=on").expert(),
+            s("close_time", "Time to disappear", n(0.0, 3000.0, 20.0, "ms"), "0 lets windows vanish at once").when("animations=on").expert(),
+            s("move_time", "Time to move", n(0.0, 3000.0, 20.0, "ms"), "When windows change their place or size").when("animations=on").expert(),
+            s("switch_time", "Time to change the workspace", n(0.0, 3000.0, 20.0, "ms"), "How long the way to another workspace takes").when("animations=on").expert(),
+            s("open_curve", "Curve of appearing", OWN_CURVES, "Only for windows that appear").empty("same as Curve").when("animations=on").expert(),
+            s("close_curve", "Curve of disappearing", OWN_CURVES, "Only for windows that disappear").empty("same as Curve").when("animations=on").expert(),
+            s("move_curve", "Curve of moving", OWN_CURVES, "Only for windows that change their place or size").empty("same as Curve").when("animations=on").expert(),
+            s("switch_curve", "Curve of changing the workspace", OWN_CURVES, "Only for the way to another workspace").empty("same as Curve").when("animations=on").expert(),
+        ]),
+        g("Shaders", &[
+            s("effect_shader", "Own window effect", Pick(List::Shaders), "A shader file, for windows that appear or disappear with own").expert()
+                .note("a file with a shader, for open = own and close = own"),
+            s("screen_shader", "Screen shader", Pick(List::Shaders), "A shader file that the whole screen goes through").expert(),
+        ]),
     ]},
-    Page { name: "Motion", icon: '\u{f070e}', all: &[
-        s("animations", "Animations", ON, ""),
-        s("speed", "Speed", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast"),
-        s("open", "Windows open", Names(Effect::NAMES), ""),
-        s("open_time", "Opening takes", n(0.0, 3000.0, 20.0, "ms"), ""),
-        s("close", "Windows close", Names(Effect::NAMES), ""),
-        s("close_time", "Closing takes", n(0.0, 3000.0, 20.0, "ms"), ""),
-        s("move_time", "Moving takes", n(0.0, 3000.0, 20.0, "ms"), ""),
-        s("switch", "Workspaces change", Names(Switch::NAMES), ""),
-        s("switch_time", "Changing takes", n(0.0, 3000.0, 20.0, "ms"), ""),
-        s("curve", "Curve", CURVES, "soft, or the four numbers of a cubic-bezier; below 0 and above 1 it swings"),
-        s("open_curve", "Curve of opening", OWN_CURVES, "one of its own; empty is the one above"),
-        s("close_curve", "Curve of closing", OWN_CURVES, ""),
-        s("move_curve", "Curve of moving", OWN_CURVES, ""),
-        s("switch_curve", "Curve of changing", OWN_CURVES, ""),
-        s("effect_shader", "Own effect", Text, "a file with a shader, for open = own and close = own"),
-        s("screen_shader", "Shader over the screen", Text, "a file with a shader that everything goes through"),
+    Page { name: "Bar", icon: '\u{f035c}', groups: &[
+        g("Bar", &[
+            s("bar", "Place", Names(Bar::NAMES), "Where the bar is on the screen"),
+            s("bar_style", "Style", Names(BarStyle::NAMES), "Pills float, solid is one strip, slim is one line of text").when("bar!=off"),
+            s("bar_height", "Height", n(24.0, 80.0, 2.0, "px"), "Room for bigger or smaller pills").when("bar_style!=slim").note("not for the slim one"),
+            s("bar_margin", "Distance from the edge", n(0.0, 100.0, 2.0, "px"), "Lifts the bar off the edges of the screen").when("bar!=off"),
+            s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "0% leaves only the text").when("bar!=off"),
+        ]),
+        g("Workspaces and clock", &[
+            s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off"),
+            s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●"]), "One letter for each of the ten").when("bar!=off"),
+            s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%H:%M:%S", "%I:%M %p", "%A, %d %B  %H:%M", "%d/%m/%Y  %H:%M", "%Y-%m-%d  %H:%M", "ᛏ %H:%M"]),
+                "How the bar shows the date and the time").when("bar!=off").note("the same letters as `date` uses"),
+        ]),
+        g("Parts by hand", &[
+            s("bar_left", "Left side", Text, "The parts, one after the other").expert()
+                .note("apps, workspaces, title, clock, cpu, ram, volume, battery, language, settings, power, sharing, mode, and your own from below"),
+            s("bar_center", "Middle", Text, "These stay in the middle of the screen").expert(),
+            s("bar_right", "Right side", Text, "These end at the right edge").expert(),
+        ]),
+        g("Your own parts", &[
+            s("module", "Your own parts", Lines, "A name, a number of seconds, and a command whose output is shown").expert()
+                .note("a command that keeps running can print a new line whenever it likes. The name goes into bar_left and so on.\n\
+                # module = disk 60 df -h --output=avail / | tail -1"),
+            s("module_click", "A click on your own parts", Lines, "The name of a part, and a command").expert().note("module_click = disk dolphin /"),
+        ]),
     ]},
-    Page { name: "Bar", icon: '\u{f035c}', all: &[
-        s("bar", "Bar", Names(Bar::NAMES), ""),
-        s("bar_style", "Style", Names(BarStyle::NAMES), ""),
-        s("bar_height", "Height", n(24.0, 80.0, 2.0, "px"), "not for the slim one"),
-        s("bar_margin", "Away from the edge", n(0.0, 100.0, 2.0, "px"), ""),
-        s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "of what is behind the parts"),
-        s("bar_left", "Left", Text, "apps, workspaces, title, clock, cpu, ram, volume, settings, power, sharing, and your own from below"),
-        s("bar_center", "Middle", Text, ""),
-        s("bar_right", "Right", Text, ""),
-        s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "always; the ones after that show up when they are used"),
-        s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%I:%M %p", "%d/%m/%Y %H:%M", "ᛏ %H:%M"]), "the same letters as `date` uses"),
-        s("module", "Your own parts", Lines, "a name, how many seconds between two looks, and a command; what it prints is shown.\n\
-            # A command that keeps running can print a new line whenever it likes. The name goes into bar_left and so on.\n\
-            # module = disk 60 df -h --output=avail / | tail -1"),
-        s("module_click", "What a click on them does", Lines, "module_click = disk dolphin /"),
+    Page { name: "Screen", icon: '\u{f0379}', groups: &[
+        g("Screen", &[
+            s("resolution", "Resolution", Resolution, "How many pixels the screen shows").note("best, or a size such as 1920x1080"),
+            s("refresh", "Refresh rate", Refresh, "New pictures per second; more looks smoother").note("best, or a number of hertz"),
+            s("scale", "Size of everything", n(0.5, 4.0, 0.05, "x"), "2 makes text and windows twice as big"),
+            s("rotate", "Rotation", Names(&["0", "90", "180", "270"]), "For a screen that stands on its side"),
+        ]),
+        g("Light", &[
+            s("brightness", "Brightness", n(10.0, 100.0, 5.0, "%"), "Lower is easier on the eyes at night"),
+            s("night", "Night light", Ideas(&["off", "on", "20:00-07:00", "22:00-06:00"]), "Less blue light in the evening, easier on the eyes")
+                .note("on, off, or a time such as 20:00-07:00"),
+            s("warmth", "Warmth", n(1000.0, 6500.0, 100.0, "K"), "Lower is warmer; a light bulb has about 2700 K").when("night!=off"),
+        ]),
+        g("When you are away", &[
+            s("lock_after", "Lock after", n(0.0, 1440.0, 1.0, "min|never"), "Minutes without a key or the mouse"),
+            s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min|never"), "Films and games keep it on"),
+            s("suspend_after", "Sleep after", n(0.0, 1440.0, 5.0, "min|never"), "The computer sleeps until you wake it"),
+        ]),
     ]},
-    Page { name: "Screen", icon: '\u{f0379}', all: &[
-        s("resolution", "Resolution", Resolution, "best, or a size such as 1920x1080"),
-        s("refresh", "Refresh rate", Refresh, "best, or a number of hertz"),
-        s("scale", "Scale", n(0.5, 4.0, 0.05, "x"), "2 makes everything twice as big"),
-        s("rotate", "Rotation", Names(&["0", "90", "180", "270"]), ""),
-        s("brightness", "Brightness", n(10.0, 100.0, 5.0, "%"), ""),
-        s("night", "Warm light", Ideas(&["off", "on", "20:00-07:00", "22:00-06:00"]), "on, off, or a time such as 20:00-07:00"),
-        s("warmth", "Warmth", n(1000.0, 6500.0, 100.0, "K"), "less is warmer"),
-        s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min"), "minutes without a key or the mouse; 0 is never"),
-        s("lock_after", "Lock after", n(0.0, 1440.0, 1.0, "min"), "the same for the lock"),
+    Page { name: "Sound", icon: '\u{f057e}', groups: &[
+        g("Speakers", &[
+            s("speakers", "Speakers", Pick(List::Speakers), "Where the sound comes out").live(),
+            s("speakers_volume", "Volume", n(0.0, 100.0, 5.0, "%|silent"), "The volume keys change it too").live(),
+        ]),
+        g("Microphone", &[
+            s("microphone", "Microphone", Pick(List::Microphones), "What programs listen to").live(),
+            s("microphone_volume", "Microphone volume", n(0.0, 100.0, 5.0, "%|silent"), "How loud others hear you").live(),
+        ]),
+    ] },
+    Page { name: "Notifications", icon: '\u{f009a}', groups: &[
+        g("Notifications", &[
+            s("notes", "Corner", Names(Corner::NAMES), "Where notifications show up"),
+            s("notes_time", "Time on screen", n(1.0, 120.0, 1.0, "s"), "Unless the program wants something else"),
+            s("quiet", "Do not disturb", ON, "Only warnings come through"),
+        ]),
     ]},
-    Page { name: "Messages", icon: '\u{f009a}', all: &[
-        s("notes", "Corner", Names(Corner::NAMES), "where notifications show up"),
-        s("notes_time", "They stay for", n(1.0, 120.0, 1.0, "s"), "when the app doesn't say"),
-        s("quiet", "Do not disturb", ON, "only warnings come through"),
+    Page { name: "Mouse", icon: '\u{f037d}', groups: &[
+        g("Mouse", &[
+            s("mouse_speed", "Pointer speed", n(-1.0, 1.0, 0.05, "|normal"), "From -1, very slow, to 1, very fast"),
+            s("mouse_accel", "Acceleration", ON, "Quick moves go further; many players turn it off"),
+            s("left_handed", "Left-handed", ON, "Swaps the left and the right button"),
+            s("scroll_speed", "Scroll speed", n(0.1, 10.0, 0.1, "x"), "2 scrolls twice as far"),
+            s("natural_scroll", "Natural scrolling", ON, "The page follows your finger, as on a phone"),
+        ]),
+        g("Touchpad", &[
+            s("touchpad_tap", "Tap to click", ON, "A tap is a click, a tap with two fingers a right click"),
+            s("touchpad_natural", "Natural scrolling on the touchpad", ON, "The page follows your fingers, as on a phone"),
+            s("touchpad_typing", "Touchpad rests while you type", ON, "So the hand on it does nothing by accident"),
+        ]),
+        g("Pointer", &[
+            s("cursor", "Pointer theme", Pick(List::Cursors), "What the mouse pointer looks like"),
+            s("cursor_size", "Pointer size", n(8.0, 256.0, 4.0, "px"), "Bigger is easier to find"),
+            s("cursor_hide", "Hide the pointer after", n(0.0, 600.0, 1.0, "s|never"), "Until the mouse moves again"),
+        ]),
     ]},
-    Page { name: "Mouse", icon: '\u{f037d}', all: &[
-        s("mouse_speed", "Speed", n(-1.0, 1.0, 0.05, ""), "-1 to 1"),
-        s("mouse_accel", "Acceleration", ON, "off: the same way on the table is always the same way on screen"),
-        s("natural_scroll", "Natural scrolling", ON, "the page follows the finger"),
-        s("scroll_speed", "Scroll speed", n(0.1, 10.0, 0.1, "x"), ""),
-        s("left_handed", "Left-handed", ON, ""),
-        s("cursor", "Cursor", Text, "the name of a cursor theme"),
-        s("cursor_size", "Cursor size", n(8.0, 256.0, 4.0, "px"), ""),
-        s("cursor_hide", "Hide it after", n(0.0, 600.0, 1.0, "s"), "seconds without moving; 0 is never"),
+    Page { name: "Keyboard", icon: '\u{f030c}', groups: &[
+        g("Keyboard", &[
+            s("keyboard", "Layout", Pick(List::Layouts), "Type two with a comma to have both, such as us,vn").note("one or more, such as us,vn"),
+            s("keyboard_options", "Special keys", Pick(List::KeyOptions), "What Caps Lock does, or which keys change the layout")
+                .note("options of XKB, such as caps:escape,grp:alt_shift_toggle"),
+            s("numlock", "Num Lock at the start", ON, "The number block types numbers right away"),
+            s("repeat_delay", "Key repeat starts after", n(100.0, 2000.0, 25.0, "ms"), "How long a key is held down before it repeats"),
+            s("repeat_rate", "Key repeat speed", n(1.0, 200.0, 5.0, "/s"), "Letters per second while a key is held down"),
+        ]),
     ]},
-    Page { name: "Keyboard", icon: '\u{f030c}', all: &[
-        s("keyboard", "Layout", Ideas(&["us", "us,vn", "de", "fr", "gb"]), "one or more, such as us,vn"),
-        s("keyboard_options", "Options", Ideas(&["", "caps:escape", "ctrl:nocaps", "grp:alt_shift_toggle", "compose:ralt"]), "options of XKB, such as caps:escape,grp:alt_shift_toggle"),
-        s("repeat_delay", "Repeat starts after", n(100.0, 2000.0, 25.0, "ms"), ""),
-        s("repeat_rate", "Repeats", n(1.0, 200.0, 5.0, "/s"), ""),
+    Page { name: "Shortcuts", icon: '\u{f0634}', groups: &[
+        g("Shortcuts", &[
+            s("bind", "Shortcuts", Lines, "Click the keys to change them")
+                .note("bind = keys = what to do. `run` starts any command, `set` changes a setting, nothing after the = takes a shortcut away.\n\
+                # bind = super+g = run steam\n# bind = super+f7 = set gaps +4\n# bind = super+f8 = set snow toggle"),
+        ]),
     ]},
-    Page { name: "Shortcuts", icon: '\u{f0634}', all: &[
-        s("bind", "Shortcuts", Lines, "bind = keys = what to do. `run` starts any command, `set` changes a setting, nothing after the = takes a shortcut away.\n\
-            # bind = super+g = run steam\n# bind = super+f7 = set gaps +4\n# bind = super+f8 = set snow toggle"),
+    Page { name: "Programs", icon: '\u{f08c6}', groups: &[
+        g("Your programs", &[
+            s("terminal", "Terminal", Pick(List::Terminals), "Super+Enter opens it"),
+            s("browser", "Browser", Pick(List::Browsers), "Super+W opens it"),
+            s("files", "File manager", Pick(List::Files), "Super+E opens it"),
+            s("lock", "Lock screen", Pick(List::Locks), "Super+L starts it"),
+        ]),
+        g("Started with the desktop", &[
+            s("start", "Started with the desktop", Lines, "They start together with RuneWM").note("as many as you like"),
+        ]),
+        g("Variables for programs", &[
+            s("env", "Variables for programs", Lines, "NAME=value, for everything that is started from here").expert().note("such as EDITOR=nano"),
+        ]),
+        g("When something happens", &[
+            s("on", "When something happens", Lines, "An event and a command").expert()
+                .note("the events are open, close, focus, title, state, move, workspace, mode, lock, unlock, screen, settings, share and quit.\n\
+                # The command knows more from RUNEWM_WINDOW, RUNEWM_APP, RUNEWM_TITLE, RUNEWM_WORKSPACE and RUNEWM_MODE.\n\
+                # on = open notify-send \"$RUNEWM_APP\" \"$RUNEWM_TITLE\""),
+        ]),
     ]},
-    Page { name: "Programs", icon: '\u{f08c6}', all: &[
-        s("terminal", "Terminal", Text, ""),
-        s("files", "Files", Text, ""),
-        s("browser", "Browser", Text, ""),
-        s("lock", "Lock screen", Text, ""),
-        s("start", "Started with the desktop", Lines, "as many as you like"),
-        s("env", "Variables for programs", Lines, "NAME=value"),
-        s("on", "When something happens", Lines, "an event and a command: open, close, focus, title, state, move, workspace, mode, lock, unlock, screen, settings, share, quit.\n\
-            # The command knows more from RUNEWM_WINDOW, RUNEWM_APP, RUNEWM_TITLE, RUNEWM_WORKSPACE and RUNEWM_MODE.\n\
-            # on = open notify-send \"$RUNEWM_APP\" \"$RUNEWM_TITLE\""),
+    Page { name: "Rules", icon: '\u{f0279}', groups: &[
+        g("Rules for windows", &[
+            s("rule", "Rules for windows", Lines, "What happens to the windows of a program as they open")
+                .note("first whose they are, then what happens. app: and title: look for a part of the name.\n\
+                # float, tile, top (over everything), maximize, fullscreen, workspace 3, stay (don't go there with it),\n\
+                # size 800 600 or size 50% 50%, at 100 100 or at 10% 10%, opacity 90, and settings such as frame=double\n\
+                # rule = app:mpv title:\"my film\" float top size 40% 40% at 58% 56%"),
+        ]),
+    ]},
+    Page { name: "System", icon: '\u{f02fd}', groups: &[
+        g("This window", &[
+            s("descriptions", "Descriptions", ON, "These lines under the settings"),
+            s("runesmith", "Runesmith", ON, "Shows the settings for people who forge their own desktop"),
+        ]),
     ]},
 ];
 
+pub fn all() -> impl Iterator<Item = &'static Setting> {
+    PAGES.iter().flat_map(|p| p.all())
+}
+
 pub fn find(key: &str) -> Option<&'static Setting> {
-    PAGES.iter().flat_map(|p| p.all).find(|s| s.key == key)
+    all().find(|s| s.key == key)
+}
+
+/// A word for a value that doesn't say enough by itself.
+pub fn word(key: &str, value: &str) -> Option<&'static str> {
+    Some(match (key, value) {
+        ("rotate", "0") => "as it is",
+        ("rotate", "90") => "90° to the right",
+        ("rotate", "180") => "upside down",
+        ("rotate", "270") => "90° to the left",
+        ("frame", "own") => "Runeframe",
+        ("open" | "close", "runes") => "Runecast",
+        ("open" | "close", "own") => "own shader",
+        ("switch", "runes") => "Runecast",
+        ("wallpaper_as", "letters") => "letterscape",
+        ("new_windows", "tile") => "fill the screen",
+        ("new_windows", "float") => "float",
+        ("new_tiles", "auto") => "where there is more room",
+        ("behind", "color") => "background color",
+        ("notes", "topright") => "top right",
+        ("notes", "topleft") => "top left",
+        ("notes", "bottomright") => "bottom right",
+        ("notes", "bottomleft") => "bottom left",
+        ("curve" | "open_curve" | "close_curve" | "move_curve" | "switch_curve", curve) => match curve {
+            "soft" => "soft, slows down at the end",
+            "0 0 1 1" => "steady",
+            "0.3 0 0.2 1" => "slow start and end",
+            "0.34 1.56 0.64 1" => "bouncy",
+            "0.68 -0.4 0.3 1.4" => "swinging",
+            _ => return None,
+        },
+        (key, zone) if key.starts_with("snap_") => match zone {
+            "0 0 50 100" => "left half",
+            "50 0 50 100" => "right half",
+            "0 0 100 50" => "top half",
+            "0 50 100 50" => "bottom half",
+            "0 0 50 50" => "top left quarter",
+            "50 0 50 50" => "top right quarter",
+            "0 50 50 50" => "bottom left quarter",
+            "50 50 50 50" => "bottom right quarter",
+            "0 0 33 100" => "left third",
+            "25 10 50 80" => "the middle",
+            "maximize" => "the whole screen",
+            "off" => "nothing happens",
+            _ => return None,
+        },
+        _ => return None,
+    })
 }
 
 /// Everything with its default, commented out. `value` tells the defaults, one or many.
 pub fn template(value: impl Fn(&str) -> Vec<String>) -> String {
     let mut out = String::from("# RuneWM. Take the # away in front of a line to change it. Saving is enough, it shows right away.\n");
-    for page in PAGES {
+    for page in PAGES.iter().filter(|p| p.all().next().is_some()) {
         out += &format!("\n# ---- {}\n", page.name);
-        for s in page.all {
-            // the names say more than words
-            let note = match s.what {
-                Names(names) => [names.join(", "), s.note.into()].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("; "),
-                What::Number(from, to, ..) if s.note.is_empty() => format!("{from} to {to}"),
-                _ => s.note.into(),
+        for s in page.all() {
+            let how = match s.what {
+                Names(names) => names.join(", "),
+                What::Number(from, to, ..) => format!("{from} to {to}"),
+                What::Switch => "on or off".into(),
+                _ => String::new(),
             };
-            if !note.is_empty() {
-                out += &format!("# {note}\n");
-            }
+            let about = if s.about.is_empty() { s.name } else { s.about };
+            out += &format!("\n# {}\n", [about, &how, s.note].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": "));
             for value in value(s.key) {
                 out += &format!("#{} = {value}\n", s.key);
             }
@@ -239,15 +482,33 @@ pub fn template(value: impl Fn(&str) -> Vec<String>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::snap::EDGES;
+    use crate::{snap::EDGES, text::text_cols};
 
     #[test]
-    fn every_edge_is_there() {
+    fn every_setting_is_in_order() {
         assert!(EDGES.iter().all(|e| find(&format!("snap_{e}")).is_some()));
-        let mut keys: Vec<_> = PAGES.iter().flat_map(|p| p.all).map(|s| s.key).collect();
-        let all = keys.len();
+        let mut keys: Vec<_> = all().map(|s| s.key).collect();
+        let many = keys.len();
         keys.sort();
         keys.dedup();
-        assert_eq!(keys.len(), all, "one of them is there twice");
+        assert_eq!(keys.len(), many, "one of them is there twice");
+        for s in PAGES.iter().flat_map(|p| p.groups).flat_map(|g| g.all) {
+            // a line that is longer than this is hard to read, and doesn't fit
+            assert!(!s.about.is_empty(), "{} needs a description", s.key);
+            assert!(text_cols(s.about) <= 65, "{}: {} letters", s.key, text_cols(s.about));
+            assert!(text_cols(s.name) <= 34, "{}: the name is too long", s.key);
+            assert!(!s.about.ends_with('.') && !s.about.contains("  "), "{}: {:?}", s.key, s.about);
+            for other in s.when.split('&').map(|when| when.split(['!', '=']).next().unwrap_or("")) {
+                assert!(other.is_empty() || find(other).is_some(), "{} waits for {other:?}", s.key);
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_matters() {
+        let is = |key: &str, other: &'static str| find(key).unwrap().matters(|_| other.into());
+        assert!(is("radius", "round") && !is("radius", "double") && is("snow", "whatever"));
+        assert!(is("warmth", "on") && !is("warmth", "off") && is("wallpaper_as", "/a/b.png") && !is("wallpaper_as", "stars"));
+        assert!(is("wallpaper_letters", "letters") && !is("wallpaper_letters", "picture") && !is("wallpaper_letters", "plain"));
     }
 }

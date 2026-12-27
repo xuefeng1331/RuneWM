@@ -77,10 +77,13 @@ Click it to stop.
 
 ## Make it yours
 
-Press Super+comma, or click the gear in the bar. There are thirteen pages, and everything shows at once.
+Press Super+comma, or click the gear in the bar. There are fifteen pages, and everything you change shows at once.
 
 - Type to search. All pages, all settings, even your shortcuts.
-- Left and right change a value. Enter lets you type your own. Delete goes back to the usual one.
+- Left and right change a value. Enter opens the list, where you can also type. Delete or ↺ goes back to the usual one.
+- Every setting has a line that says what it does. **Descriptions** at the top turns those lines off.
+- **Runesmith** next to it shows the deep end: own shaders, own bar parts, animation curves, things that run when
+  something happens. Leave it off and nobody will ever bother you with it.
 - Tab goes to the next page. Escape goes one step back.
 - On **Shortcuts**, press Enter on a line, then the new keys.
 - A new screen size, rate, scale or rotation asks if you can still see it. No answer in 12 seconds, and it goes back.
@@ -154,13 +157,34 @@ From a terminal or a script, `runewm msg do set theme sakura` does the same.
 
 `start` and `env` can be there more than once. An empty `start =` starts nothing.
 
+### All the way down
+
+Glass behind windows, your own shaders, a look for a single app, key modes, pockets, scripts that listen to what happens,
+a config split over many files. The [wiki](https://github.com/xuefeng1331/RuneWM/wiki) has all of it, with whole
+desktops to copy.
+
+## What it runs on
+
+- **Graphics:** NVIDIA, AMD and Intel, with the normal kernel drivers and Mesa or NVIDIA's own. It needs OpenGL ES 2.
+  With more than one card it takes the one your monitor is plugged into. `RUNEWM_CARD=/dev/dri/card0` picks another.
+- **Processor:** anything 64-bit that Rust and your distribution run on. Intel or AMD makes no difference.
+- **Laptops:** brightness uses the lamp of the screen itself, and the bar shows the battery and warns before it's empty.
+- One monitor at a time, for now.
+
+To be fair to you: it was built and tried on one NVIDIA card. Mesa, the driver for AMD and Intel, was tested without a
+card and in a virtual PC. If yours acts up, [say so](https://github.com/xuefeng1331/RuneWM/issues) and add the log.
+
 ## Tests
 
 ```sh
 cargo test
 tests/run.py        # hidden sessions, nothing shows on your screen
+RUNEWM_SOFTWARE=1 tests/run.py t_look    # the same on Mesa, without a graphics card
 tests/vm/run.py     # a virtual PC with its own monitor, needs QEMU
 ```
+
+The hidden sessions have their own home, their own message bus and a few harmless apps, so they can't touch your desktop.
+They also lock themselves into 6 GB of memory (with `systemd-run`), because some of them try hard to eat all of it.
 
 `vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `runewm:`.
 

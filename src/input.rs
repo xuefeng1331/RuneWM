@@ -35,7 +35,7 @@ use crate::{
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
-    panel::Panel,
+    panel::{Around, Panel},
     motion::Run,
     notes::NotePart,
     shell::{WORKSPACES, fixed_size},
@@ -127,6 +127,8 @@ pub enum Action {
     Screenshot(Area),
     /// what to tell playerctl
     Player(&'static str),
+    /// the next keyboard layout, or the one before
+    Language(i32),
     Quit,
 }
 
@@ -203,6 +205,7 @@ impl Rune {
             }
             (Action::Mute, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
             (Action::MuteMic, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
+            (Action::Language(by), _) => self.next_language(by),
             (Action::Player(what), _) => self.spawn(&format!("playerctl {what}")),
             (_, None) => {}
             (Action::Close, Some(id)) => self.close(id),
@@ -290,7 +293,9 @@ impl Rune {
                 Kind::Windows => Menu::windows(&self.wm, screen, run),
                 Kind::Settings => {
                     let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
-                    Menu::settings(Panel::new(&self.config, self.modes(), app, screen), screen, run)
+                    let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
+                    self.look_for_sound();
+                    Menu::settings(Panel::new(&self.config, around, screen), screen, run)
                 }
                 Kind::Power => Menu::power(screen, run),
                 Kind::Share => {
@@ -369,6 +374,12 @@ impl Rune {
                 }
                 return self.change(key, value);
             }
+            Choice::Sound(key, value) => {
+                if let Some(ask) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()).and_then(|p| p.sound(key, value)) {
+                    self.audio(&ask.iter().map(String::as_str).collect::<Vec<_>>());
+                }
+                return self.queue_redraw();
+            }
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
             _ => {}
@@ -376,7 +387,7 @@ impl Rune {
         let ask = self.take_ask();
         self.close_menu();
         match choice {
-            Choice::Set(..) | Choice::Lines(..) | Choice::SaveTheme(_) => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) => {}
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),
@@ -609,6 +620,39 @@ impl Rune {
         if let Some(action) = tapped {
             self.run(action);
         }
+        // a key may have changed it
+        self.show_language();
+    }
+
+    /// The bar says which layout is on, where there is more than one.
+    pub fn show_language(&mut self) {
+        if !self.config.keyboard.contains(',') && self.ui.language.is_empty() {
+            return;
+        }
+        let on = self.keyboard.clone().with_xkb_state(self, |c| c.xkb().lock().unwrap().active_layout().0 as usize);
+        let all: Vec<&str> = self.config.keyboard.split(',').collect();
+        let now = if all.len() < 2 { String::new() } else { all.get(on).map_or(String::new(), |l| l.trim().to_uppercase()) };
+        if now != self.ui.language {
+            self.ui.language = now;
+            self.queue_redraw();
+        }
+    }
+
+    fn next_language(&mut self, by: i32) {
+        self.keyboard.clone().with_xkb_state(self, |mut c| if by < 0 { c.cycle_prev_layout() } else { c.cycle_next_layout() });
+        self.show_language();
+    }
+
+    pub fn lock_numbers(&mut self, on: bool) {
+        let keyboard = self.keyboard.clone();
+        let mods = ModifiersState { num_lock: on, ..keyboard.modifier_state() };
+        keyboard.set_modifier_state(mods);
+        self.backend.set_leds(keyboard.led_state());
+        // whoever has the keyboard hears about it
+        if let Some(focus) = keyboard.current_focus() {
+            let (seat, mods) = (self.seat.clone(), keyboard.modifier_state());
+            smithay::input::keyboard::KeyboardTarget::modifiers(&focus, &seat, self, mods, SERIAL_COUNTER.next_serial());
+        }
     }
 
     pub fn set_mode(&mut self, mode: String) {
@@ -803,10 +847,8 @@ impl Rune {
         if focus.is_none() && !pointer.is_grabbed() {
             self.cursor_status = CursorImageStatus::Named(self.frame_cursor(&hit));
         }
-        if let (Hit::Menu(Some(line)), Some(menu)) = (&hit, &mut self.ui.menu)
-            && hit != self.hover
-        {
-            menu.point_at(*line);
+        if hit != self.hover && let Some(menu) = &mut self.ui.menu {
+            menu.point_at(if let Hit::Menu(line) = &hit { *line } else { None });
         }
         self.hover = hit;
         pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
@@ -912,6 +954,7 @@ impl Rune {
                 BarPart::Volume => self.run(Action::Mute),
                 BarPart::Sharing => self.stop_sharing(),
                 BarPart::Mode => self.set_mode(String::new()),
+                BarPart::Language => self.next_language(if button == LEFT { 1 } else { -1 }),
                 BarPart::Own(i) => if let Some(own) = self.config.look.own.get(*i) { self.spawn(&own.click) },
             },
             (Hit::Note(id, part), _) => {
@@ -926,7 +969,7 @@ impl Rune {
             (Hit::Menu(Some(line)), _) if button == LEFT => {
                 let at = self.pointer.current_location();
                 if let Some(menu) = &mut self.ui.menu {
-                    menu.point_at(*line);
+                    menu.point_at(Some(*line));
                     if let Some(choice) = menu.click(at.x as i32) {
                         self.choose(choice);
                     }
