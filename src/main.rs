@@ -7,8 +7,11 @@ mod handlers;
 mod input;
 mod ipc;
 mod layout;
+mod lock;
 mod menu;
+mod notes;
 mod render;
+mod screencopy;
 mod shell;
 mod state;
 mod stats;
@@ -66,6 +69,13 @@ fn run(headless: bool) -> Result<(), Box<dyn Error>> {
     state.set_screen(name, size, refresh);
     state.offer_formats();
     state.poke_stats = Some(stats::start(&handle));
+    // in a window, the desktop around it already does these
+    if !state.backend.is_window() {
+        notes::start(&handle);
+        for command in state.config.start.clone() {
+            state.spawn(&command);
+        }
+    }
     // the clock turns over on the minute
     let to_next = || Duration::from_secs(60 - SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() % 60));
     handle.insert_source(Timer::from_duration(to_next()), move |_, _, state| {

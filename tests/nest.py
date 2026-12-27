@@ -207,9 +207,10 @@ class Nest:
         self.msg("button", button, 1)
         self.msg("button", button, 0)
 
-    def drag(self, start, end, button=LEFT):
+    def drag(self, start, end, button=LEFT, pause=0):
         self.go(*start)
         self.msg("button", button, 1)
         for i in range(1, 6):
             self.go(*(a + (b - a) * i / 5 for a, b in zip(start, end)))
+            time.sleep(pause)
         self.msg("button", button, 0)

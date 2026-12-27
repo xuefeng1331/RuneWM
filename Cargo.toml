@@ -9,10 +9,12 @@ publish = false
 ab_glyph = "0.2"
 fontdb = "0.24"
 libc = "0.2"
+serde = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-width = "0.2"
 xcursor = "0.3"
+zbus = "6"
 
 [dependencies.smithay]
 version = "0.7.1"

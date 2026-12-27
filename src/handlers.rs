@@ -87,6 +87,7 @@ pub enum KeyFocus {
     Window(Window),
     Layer(LayerSurface),
     Popup(PopupKind),
+    Lock(WlSurface),
 }
 
 impl IsAlive for KeyFocus {
@@ -95,6 +96,7 @@ impl IsAlive for KeyFocus {
             Self::Window(w) => w.alive(),
             Self::Layer(l) => l.alive(),
             Self::Popup(p) => p.alive(),
+            Self::Lock(s) => s.alive(),
         }
     }
 }
@@ -105,6 +107,7 @@ impl WaylandFocus for KeyFocus {
             Self::Window(w) => w.wl_surface(),
             Self::Layer(l) => Some(Cow::Borrowed(l.wl_surface())),
             Self::Popup(p) => Some(Cow::Borrowed(p.wl_surface())),
+            Self::Lock(s) => Some(Cow::Borrowed(s)),
         }
     }
 }
@@ -132,6 +135,7 @@ macro_rules! to_target {
             },
             KeyFocus::Layer(l) => { let $target = l.wl_surface(); $call }
             KeyFocus::Popup(p) => { let $target = p.wl_surface(); $call }
+            KeyFocus::Lock($target) => $call,
         }
     };
 }

@@ -6,6 +6,7 @@ import sys
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 a = argparse.ArgumentParser()
@@ -18,6 +19,8 @@ a.add_argument("--maximized", action="store_true")
 a.add_argument("--menu", help="x,y in the window where a right-click style menu opens on any click")
 a.add_argument("--blink", type=float, help="hides after this many seconds and comes back as long after")
 a.add_argument("--grow", help="WxH taken after a second")
+a.add_argument("--drag", help="text that can be dragged out of the window")
+a.add_argument("--drop", action="store_true", help="prints text dropped on it")
 a.add_argument("--entry", action="store_true", help="a text box")
 a.add_argument("--rename", help="title to take once open")
 a.add_argument("--color", default="#406080")
@@ -95,6 +98,17 @@ def on_activate(app):
             act = Gio.SimpleAction(name=f"entry{i}")
             act.connect("activate", lambda _, __, i=i: say("chose", i))
             app.add_action(act)
+    if args.drag:
+        source = Gtk.DragSource()
+        source.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_value(args.drag))
+        source.connect("drag-begin", lambda *_: say("drag begins"))
+        source.connect("drag-end", lambda *_: say("drag ends"))
+        source.connect("drag-cancel", lambda *_: say("drag cancelled"))
+        win.add_controller(source)
+    if args.drop:
+        target = Gtk.DropTarget.new(str, Gdk.DragAction.COPY)
+        target.connect("drop", lambda _, value, x, y: say("dropped", value) or True)
+        win.add_controller(target)
     if args.fullscreen:
         win.fullscreen()
     if args.maximized:

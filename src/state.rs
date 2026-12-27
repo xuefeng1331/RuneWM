@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::Arc, time::Duration};
+use std::{collections::HashSet, os::unix::process::CommandExt, process::Command, sync::Arc, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -41,6 +41,7 @@ use smithay::{
             wlr_layer::WlrLayerShellState,
             xdg::{XdgShellState, decoration::XdgDecorationState},
         },
+        session_lock::SessionLockManagerState,
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
         socket::ListeningSocketSource,
@@ -54,7 +55,7 @@ use smithay::{
 use tracing::{error, info, warn};
 
 use crate::{
-    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, render::Redraw, shell::Wm, stats::Poke,
+    backend::Backend, config::Config, cursor::Cursor, input::{Drag, Hit, REPEAT_DELAY, REPEAT_RATE}, lock::Lock, render::Redraw, screencopy, shell::Wm, stats::Poke,
     text::Fonts, ui::Ui,
 };
 
@@ -82,6 +83,7 @@ pub struct Protocols {
     pub dmabuf: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
     pub syncobj: Option<DrmSyncobjState>,
+    pub lock: SessionLockManagerState,
     /// kept alive, never read
     _rest: (
         OutputManagerState, ViewporterState, XdgDecorationState, PresentationState, FractionalScaleManagerState,
@@ -128,6 +130,13 @@ pub struct Glyph {
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
+
+    pub lock: Lock,
+    pub copies: Vec<screencopy::Waiting>,
+    /// the session bus, once connected
+    pub bus: Option<zbus::Connection>,
+    pub telling: Option<JoinHandle<()>>,
+    pub note_stamp: u64,
 }
 
 impl Glyph {
@@ -178,6 +187,7 @@ impl Glyph {
         RelativePointerManagerState::new::<Self>(&dh);
         PointerConstraintsState::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
+        crate::screencopy::offer(&dh);
 
         let proto = Protocols {
             compositor: CompositorState::new::<Self>(&dh),
@@ -193,6 +203,7 @@ impl Glyph {
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
             syncobj: None,
+            lock: SessionLockManagerState::new::<Self, _>(&dh, |_| true),
             _rest: (
                 OutputManagerState::new_with_xdg_output::<Self>(&dh),
                 ViewporterState::new::<Self>(&dh),
@@ -234,6 +245,11 @@ impl Glyph {
             cursor_timer: false,
             repeat: None,
             poke_stats: None,
+            lock: Lock::default(),
+            copies: Vec::new(),
+            bus: None,
+            telling: None,
+            note_stamp: 0,
         })
     }
 
@@ -255,6 +271,7 @@ impl Glyph {
             .env("XDG_CURRENT_DESKTOP", "glyphwm")
             .env("XCURSOR_THEME", &self.config.cursor)
             .env("XCURSOR_SIZE", self.config.cursor_size.to_string())
+            .envs(self.config.env.iter().map(|(k, v)| (k, v)))
             .env_remove("DISPLAY")
             .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
             .stdin(std::process::Stdio::null())

@@ -11,8 +11,10 @@ use std::{
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
+    desktop::PopupManager,
     input::pointer::AxisFrame,
     reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
+    wayland::seat::WaylandFocus,
 };
 use tracing::warn;
 
@@ -162,8 +164,21 @@ impl Glyph {
                 let _ = writeln!(out, "menu-row{y} {row}");
             }
         }
+        for note in &self.ui.notes {
+            let r = note.rect;
+            let rows: Vec<_> = (0..r.h).map(|y| note.panel.grid().row(y)).collect();
+            let _ = writeln!(out, "note{} {} {} {} {} {}", note.id(), r.x, r.y, r.w, r.h, rows.join("|"));
+        }
+        if self.lock.on {
+            let _ = writeln!(out, "locked {}", self.lock.surface.is_some());
+        }
         let seen: Vec<_> = self.wm.visible().iter().map(|w| w.id).collect();
         for w in &self.wm.wins {
+            let base = w.content(size).loc;
+            for (popup, at) in w.window.wl_surface().iter().flat_map(|s| PopupManager::popups_for_surface(s)) {
+                let (at, size) = (base + at, popup.geometry().size);
+                let _ = writeln!(out, "popup {} {} {} {}", at.x, at.y, size.w, size.h);
+            }
             let (r, drawn) = (w.rect, w.window.geometry().size);
             let title: String = w.title().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
             let flags: Vec<_> = [

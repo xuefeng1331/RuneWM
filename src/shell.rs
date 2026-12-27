@@ -2,7 +2,7 @@
 
 use smithay::{
     backend::renderer::{element::solid::SolidColorBuffer, utils::with_renderer_surface_state},
-    desktop::{Window, WindowSurface, layer_map_for_output},
+    desktop::{PopupKind, PopupManager, Window, WindowSurface, layer_map_for_output},
     reexports::{
         wayland_protocols::xdg::shell::server::xdg_toplevel::State as Tl,
         wayland_server::{Resource, protocol::wl_surface::WlSurface},
@@ -106,6 +106,8 @@ pub struct Wm {
     pub trees: [Tree; WORKSPACES],
     pub ws: usize,
     before: usize,
+    /// the windows are out of the way, to see the desktop
+    pub bare: bool,
     /// least to most recently used
     recent: Vec<u64>,
     last_id: u64,
@@ -128,7 +130,7 @@ impl Wm {
 
     /// The windows of the current workspace that can be seen, front to back.
     pub fn visible(&self) -> Vec<&Win> {
-        let here = |w: &&Win| w.ws == self.ws && !w.minimized;
+        let here = |w: &&Win| w.ws == self.ws && !w.minimized && !self.bare;
         let full = self.wins.iter().position(|w| here(&w) && w.fullscreen);
         let mut out: Vec<_> = self
             .wins
@@ -149,7 +151,7 @@ impl Wm {
 
     /// The window the keyboard belongs to on the current workspace.
     pub fn focused(&self) -> Option<u64> {
-        self.recent.iter().rev().copied().find(|id| self.get(*id).is_some_and(|w| w.ws == self.ws && !w.minimized))
+        self.recent.iter().rev().copied().find(|id| self.get(*id).is_some_and(|w| w.ws == self.ws && !w.minimized && !self.bare))
     }
 
     pub fn by_last_use(&self) -> impl Iterator<Item = &Win> {
@@ -427,7 +429,9 @@ impl Glyph {
             };
             map.layers().rev().find(wants).cloned()
         });
-        let focus = if self.ui.modal() {
+        let focus = if self.lock.on {
+            self.lock.surface.as_ref().map(|s| KeyFocus::Lock(s.wl_surface().clone()))
+        } else if self.ui.modal() {
             None
         } else if let Some(layer) = layer {
             Some(KeyFocus::Layer(layer))
@@ -445,7 +449,8 @@ impl Glyph {
         }
         // an open menu holds the keyboard for its own window; it closes when another window takes over
         if let Some(KeyFocus::Popup(popup)) = &current {
-            let same = smithay::desktop::find_popup_root_surface(popup).ok()
+            let root = smithay::desktop::find_popup_root_surface(popup).ok();
+            let same = root
                 == focus.as_ref().and_then(|f| f.wl_surface()).map(|s| s.into_owned());
             if same && popup.alive() {
                 return;
@@ -453,6 +458,12 @@ impl Glyph {
             let serial = SERIAL_COUNTER.next_serial();
             keyboard.unset_grab(self);
             self.pointer.clone().unset_grab(self, serial, self.time().as_millis() as u32);
+            // and the app has to hear that its menu is gone
+            for (popup, _) in root.iter().flat_map(PopupManager::popups_for_surface) {
+                if let (PopupKind::Xdg(_), Some(root)) = (&popup, &root) {
+                    let _ = PopupManager::dismiss_popup(root, &popup);
+                }
+            }
         }
         keyboard.set_focus(self, focus, SERIAL_COUNTER.next_serial());
         self.queue_redraw();
@@ -462,6 +473,7 @@ impl Glyph {
     pub fn focus(&mut self, id: u64) {
         let Some(i) = self.wm.wins.iter().position(|w| w.id == id) else { return };
         let change = self.wm.focused() != Some(id);
+        self.wm.bare = false;
         self.wm.recent.retain(|r| *r != id);
         self.wm.recent.push(id);
         let top = self.wm.wins.iter().rposition(|w| w.ws == self.wm.ws);
@@ -506,7 +518,19 @@ impl Glyph {
         }
     }
 
+    /// Hides the windows, or brings them back where they were.
+    pub fn show_desktop(&mut self, on: bool) {
+        if self.wm.bare != on {
+            self.wm.bare = on;
+            self.drag = None;
+            self.arrange();
+            self.refocus();
+            self.pointer_moved();
+        }
+    }
+
     pub fn go_to(&mut self, ws: usize) {
+        self.show_desktop(false);
         if ws >= WORKSPACES || ws == self.wm.ws {
             return;
         }

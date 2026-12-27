@@ -8,7 +8,7 @@ use smithay::{
         GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent, KeyState,
         KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
-    desktop::{WindowSurfaceType, layer_map_for_output},
+    desktop::{WindowSurfaceType, layer_map_for_output, utils::under_from_surface_tree},
     input::{
         keyboard::{FilterResult, Keysym, ModifiersState, keysyms},
         pointer::{
@@ -32,7 +32,8 @@ use crate::{
     apps::installed,
     layout::{Dir, MIN_H, MIN_W, Rect},
     menu::{Choice, Key, Kind, Menu, Power},
-    shell::WORKSPACES,
+    notes::NotePart,
+    shell::{WORKSPACES, Win},
     state::Glyph,
     text::{CH, CW},
     ui::{BarPart, Part, cell_at, frame_part},
@@ -83,6 +84,7 @@ pub enum Action {
     Centre,
     Minimize,
     RestoreAll,
+    Desktop,
     Focus(Dir),
     Push(Dir),
     Go(usize),
@@ -98,9 +100,17 @@ pub enum Action {
     Volume(i32),
     Mute,
     MuteMic,
+    Screenshot(Area),
     /// what to tell playerctl
     Player(&'static str),
     Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Area {
+    Pick,
+    Screen,
+    Window,
 }
 
 /// What holding a key down does again and again.
@@ -110,11 +120,13 @@ enum Held {
     Action(Action),
 }
 
+fn vt_key(sym: Keysym) -> Option<Action> {
+    let first = keysyms::KEY_XF86Switch_VT_1;
+    (first..=keysyms::KEY_XF86Switch_VT_12).contains(&sym.raw()).then(|| Action::Vt((sym.raw() - first + 1) as i32))
+}
+
 fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
     use Action as A;
-    if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&sym.raw()) {
-        return Some(A::Vt((sym.raw() - keysyms::KEY_XF86Switch_VT_1 + 1) as i32));
-    }
     if mods.ctrl && mods.alt && sym == Keysym::BackSpace {
         return Some(A::Quit);
     }
@@ -127,6 +139,9 @@ fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
         Keysym::XF86_AudioNext => Some(A::Player("next")),
         Keysym::XF86_AudioPrev => Some(A::Player("previous")),
         Keysym::XF86_AudioStop => Some(A::Player("stop")),
+        Keysym::Print if mods.shift => Some(A::Screenshot(Area::Screen)),
+        Keysym::Print if mods.ctrl => Some(A::Screenshot(Area::Window)),
+        Keysym::Print => Some(A::Screenshot(Area::Pick)),
         Keysym::Delete if mods.ctrl && mods.alt => Some(A::Power),
         Keysym::Tab if mods.alt && !mods.logo && !mods.ctrl => Some(A::Windows),
         _ => None,
@@ -158,6 +173,7 @@ fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
         (false, false, Keysym::w) => A::Browser,
         (false, false, Keysym::q) => A::Close,
         (true, false, Keysym::q) => A::Kill,
+        (true, false, Keysym::s) => A::Screenshot(Area::Pick),
         (false, false, Keysym::f) => A::Fullscreen,
         (true, false, Keysym::f) => A::Maximize,
         (false, true, Keysym::space) => A::Float,
@@ -165,6 +181,8 @@ fn shortcut(mods: ModifiersState, sym: Keysym) -> Option<Action> {
         (false, false, Keysym::c) => A::Centre,
         (false, false, Keysym::m) => A::Minimize,
         (true, false, Keysym::m) => A::RestoreAll,
+        (false, false, Keysym::d) => A::Desktop,
+        (false, true, Keysym::Escape) => A::Kill,
         (false, false, Keysym::Tab) => A::Back,
         (false, false, Keysym::space) => A::Apps,
         (false, false, Keysym::l) => A::Lock,
@@ -183,6 +201,7 @@ pub enum Hit {
     Bar(Option<BarPart>),
     /// Over an open menu, or anywhere else while one is open (no line).
     Menu(Option<usize>),
+    Note(u32, NotePart),
     Nothing,
 }
 
@@ -199,11 +218,13 @@ impl Glyph {
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
             (Action::RestoreAll, _) => self.restore_all(),
+            (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Quit, _) => self.running = false,
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),
             (Action::Power, _) => self.open_menu(Kind::Power),
+            (Action::Screenshot(area), _) => self.take_picture(area),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
                 let change = format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' });
@@ -226,6 +247,31 @@ impl Glyph {
                 self.send_to(id, ws, true);
             }
         }
+    }
+
+    /// Saves a picture of the screen and puts it on the clipboard, with grim and slurp.
+    fn take_picture(&self, area: Area) {
+        let region = match area {
+            Area::Pick => "at=$(slurp -d) || exit; set -- -g \"$at\"".into(),
+            Area::Screen => String::new(),
+            Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
+                Some(Win { rect: r, .. }) => {
+                    format!("set -- -g '{},{} {}x{}'", r.x * CW, r.y * CH, r.w * CW, r.h * CH)
+                }
+                None => String::new(),
+            },
+        };
+        self.spawn(&format!(
+            "set --; {region}
+            dir=\"$(xdg-user-dir PICTURES)/Screenshots\"; mkdir -p \"$dir\"
+            file=\"$dir/$(date +%Y-%m-%d_%H-%M-%S).png\"
+            if grim \"$@\" \"$file\"; then
+                notify-send -a Screenshot 'Saved and copied' \"$file\" &
+                wl-copy -t image/png < \"$file\"
+            else
+                notify-send -a Screenshot -u critical 'The screenshot failed'
+            fi"
+        ));
     }
 
     /// Runs wpctl, then has the bar show what came of it.
@@ -418,8 +464,14 @@ impl Glyph {
                 };
             }
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
-            let vt = shortcut(ModifiersState::default(), key.modified_sym());
+            let vt = vt_key(key.modified_sym());
             let action = vt.or_else(|| shortcut(this.mods(*mods), key.raw_latin_sym_or_raw_current_sym()?));
+            if this.lock.on && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
+                // the way out if the lock itself has died
+                if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
+                    return FilterResult::Forward;
+                }
+            }
             if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Apps | Action::Power | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
@@ -459,6 +511,12 @@ impl Glyph {
         let Some(output) = &self.output else { return Hit::Nothing };
         let screen = self.output_size();
         let (x, y) = cell_at(at);
+        if self.lock.on {
+            let under = self.lock.surface.as_ref().and_then(|s| {
+                under_from_surface_tree(s.wl_surface(), at, (0, 0), WindowSurfaceType::ALL)
+            });
+            return under.map_or(Hit::Nothing, |(surface, origin)| Hit::App(surface, origin.to_f64()));
+        }
         if let Some(menu) = &self.ui.menu {
             return Hit::Menu(menu.line_at(x, y));
         }
@@ -471,6 +529,9 @@ impl Glyph {
             })
         };
         if let Some(hit) = on_layer(Layer::Overlay) {
+            return hit;
+        }
+        if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
             return hit;
         }
         let windows = self.wm.visible();
@@ -621,7 +682,7 @@ impl Glyph {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize))) => return CursorIcon::Pointer,
-            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_))) => return CursorIcon::Pointer,
+            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..)) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
         match (edges.left || edges.right, edges.top || edges.bottom) {
@@ -686,6 +747,9 @@ impl Glyph {
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Volume => self.run(Action::Mute),
             },
+            (Hit::Note(id, part), _) => {
+                self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
+            }
             (Hit::Menu(None), _) => {
                 let (x, y) = cell_at(self.pointer.current_location());
                 if self.ui.menu.as_ref().is_some_and(|m| !m.rect.contains(x, y)) {
@@ -725,7 +789,7 @@ impl Glyph {
             self.run(Action::Volume(if notches > 0.0 { -5 } else { 5 }));
             return;
         }
-        if notches != 0.0 && (matches!(hit, Hit::Bar(_)) || self.mods(self.keyboard.modifier_state()).logo) {
+        if notches != 0.0 && !self.lock.on && (matches!(hit, Hit::Bar(_)) || self.mods(self.keyboard.modifier_state()).logo) {
             let ws = (self.wm.ws as i32 + notches.signum() as i32).clamp(0, WORKSPACES as i32 - 1);
             self.go_to(ws as usize);
             return;
@@ -828,7 +892,7 @@ impl Glyph {
         }
     }
 
-    fn end_drag(&mut self) {
+    pub fn end_drag(&mut self) {
         let Some(drag) = self.drag.take() else { return };
         if let Drag::Move { id, tiled: true, moved: true, .. } = drag {
             self.drop_tile(id);
@@ -877,6 +941,9 @@ mod tests {
         assert_eq!(shortcut(shift, Keysym::q), Some(Action::Kill));
         assert_eq!(shortcut(logo, Keysym::x), None);
         assert_eq!(shortcut(ModifiersState::default(), Keysym::q), None);
+        let only_shift = ModifiersState { shift: true, ..Default::default() };
+        assert_eq!(shortcut(only_shift, Keysym::Print), Some(Action::Screenshot(Area::Screen)));
+        assert_eq!(vt_key(Keysym::XF86_Switch_VT_3), Some(Action::Vt(3)));
         // apps' own Ctrl+Super shortcuts are left alone
         assert_eq!(shortcut(ModifiersState { ctrl: true, ..logo }, Keysym::q), None);
     }

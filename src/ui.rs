@@ -8,6 +8,7 @@ use crate::{
     art::landscape,
     layout::Rect,
     menu::Menu,
+    notes::Note,
     shell::{WORKSPACES, Win, Wm},
     stats::{Stats, clock},
     text::{CH, CW, Fonts, Grid, Panel, Style, fit, text_cols},
@@ -114,12 +115,13 @@ pub struct Ui {
     pub parts: Vec<(Range<i32>, BarPart)>,
     pub wallpaper: Panel,
     pub menu: Option<Menu>,
+    pub notes: Vec<Note>,
     pub stats: Stats,
 }
 
 impl Default for Ui {
     fn default() -> Self {
-        Self { bar: Panel::new(), parts: Vec::new(), wallpaper: Panel::new(), menu: None, stats: Stats::default() }
+        Self { bar: Panel::new(), parts: Vec::new(), wallpaper: Panel::new(), menu: None, notes: Vec::new(), stats: Stats::default() }
     }
 }
 

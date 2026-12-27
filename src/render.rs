@@ -136,6 +136,7 @@ impl Glyph {
         let elements = backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default();
         let result = backend.draw(&elements);
         drop(elements);
+        let drew = matches!(result, Some((true, _)));
         let outcome = match result {
             Some((changed, states)) => {
                 self.note_shown(&output, &states);
@@ -151,6 +152,10 @@ impl Glyph {
         self.backend = backend;
         if !matches!(outcome, Outcome::Paused) {
             self.send_frames(&output);
+            self.confirm_lock();
+        }
+        if drew {
+            self.finish_copies();
         }
         outcome
     }
@@ -171,9 +176,19 @@ impl Glyph {
             ui::draw_frame(win, focused == Some(win.id), hot, &mut self.fonts);
         }
 
+        let hot_note = if let Hit::Note(id, part) = self.hover { Some((id, part)) } else { None };
+        crate::notes::draw(&mut self.ui.notes, cols, hot_note, &mut self.fonts);
+
         let mut out = Vec::new();
         if with_cursor {
             self.cursor_elements(renderer, &mut out);
+        }
+        if self.lock.on {
+            // nothing else, whatever happens to the lock; an empty screen is the background colour
+            if let Some(lock) = self.lock.surface.as_ref().filter(|s| s.alive()) {
+                out.extend(tree(renderer, lock.wl_surface(), (0, 0).into(), Kind::Unspecified));
+            }
+            return out;
         }
         let layers = |renderer: &mut GlesRenderer, layer: Layer, out: &mut Vec<Elem>| {
             let map = layer_map_for_output(&output);
@@ -190,6 +205,9 @@ impl Glyph {
             text(renderer, &menu.panel, (menu.rect.x, menu.rect.y), &mut out);
         }
         layers(renderer, Layer::Overlay, &mut out);
+        for note in &self.ui.notes {
+            text(renderer, &note.panel, (note.rect.x, note.rect.y), &mut out);
+        }
         // menus go over every window, whichever they belong to
         for win in seen.iter().filter_map(|id| self.wm.get(*id)) {
             let Some(surface) = win.window.wl_surface() else { continue };
@@ -277,6 +295,15 @@ impl Glyph {
 
     /// Every app surface that is on screen now.
     fn each_surface(&self, output: &Output, mut f: impl FnMut(&WlSurface)) {
+        if let CursorImageStatus::Surface(surface) = &self.cursor_status {
+            f(surface);
+        }
+        if self.lock.on {
+            if let Some(lock) = &self.lock.surface {
+                f(lock.wl_surface());
+            }
+            return;
+        }
         for win in self.wm.visible() {
             if let Some(surface) = win.window.wl_surface() {
                 PopupManager::popups_for_surface(&surface).for_each(|(p, _)| f(p.wl_surface()));
@@ -286,9 +313,6 @@ impl Glyph {
         for layer in layer_map_for_output(output).layers() {
             PopupManager::popups_for_surface(layer.wl_surface()).for_each(|(p, _)| f(p.wl_surface()));
             f(layer.wl_surface());
-        }
-        if let CursorImageStatus::Surface(surface) = &self.cursor_status {
-            f(surface);
         }
         if let Some((icon, _)) = &self.dnd_icon {
             f(icon);

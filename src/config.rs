@@ -11,6 +11,8 @@ pub struct Config {
     pub keyboard: String,
     pub cursor: String,
     pub cursor_size: u32,
+    /// set for every program that is started
+    pub env: Vec<(String, String)>,
     /// commands run once at login
     pub start: Vec<String>,
 }
@@ -25,6 +27,9 @@ impl Default for Config {
             keyboard: "us".into(),
             cursor: "Chibi-Chisa-BLZ-x-VSThemesORG".into(),
             cursor_size: 48,
+            // what fcitx needs for apps that don't speak Wayland's own input method protocol
+            env: [("XMODIFIERS", "@im=fcitx"), ("QT_IM_MODULE", "fcitx"), ("SDL_IM_MODULE", "fcitx"), ("GLFW_IM_MODULE", "ibus"), ("QT_QPA_PLATFORMTHEME", "qt6ct")]
+                .map(|(k, v)| (k.into(), v.into())).into(),
             start: vec!["fcitx5 -d".into()],
         }
     }
@@ -61,6 +66,14 @@ impl Config {
                     Ok(size @ 8..=256) => config.cursor_size = size,
                     _ => tracing::warn!("config: cursor_size must be 8 to 256, got {value:?}"),
                 },
+                // `env = NAME=value`, on top of the usual ones
+                "env" => match value.split_once('=') {
+                    Some((name, value)) if !name.trim().is_empty() => {
+                        config.env.retain(|(k, _)| k != name.trim());
+                        config.env.push((name.trim().into(), value.trim().into()));
+                    }
+                    _ => tracing::warn!("config: env needs NAME=value, got {value:?}"),
+                },
                 // an empty `start =` means nothing starts
                 "start" => {
                     has_start = true;
@@ -90,5 +103,8 @@ mod tests {
         assert_eq!(c.start, ["a", "b --c"]);
         assert_eq!(c.cursor_size, 48);
         assert!(Config::parse("start =").start.is_empty());
+        let env = Config::parse("env = QT_IM_MODULE = x=y\nenv = A=\nenv = =").env;
+        assert!(env.contains(&("QT_IM_MODULE".into(), "x=y".into())) && env.contains(&("A".into(), "".into())));
+        assert_eq!(env.len(), Config::default().env.len() + 1);
     }
 }

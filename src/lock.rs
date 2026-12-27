@@ -1,0 +1,80 @@
+//! Locking the screen, for hyprlock and the like. While locked, nothing but the lock's own surface is drawn or reached.
+
+use smithay::{
+    delegate_session_lock,
+    reexports::{
+        wayland_protocols::ext::session_lock::v1::server::ext_session_lock_v1::ExtSessionLockV1,
+        wayland_server::{Resource, protocol::wl_output::WlOutput},
+    },
+    wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
+};
+use tracing::info;
+
+use crate::state::Glyph;
+
+#[derive(Default)]
+pub struct Lock {
+    pub on: bool,
+    pub surface: Option<LockSurface>,
+    /// told once the first locked picture is out
+    waiting: Option<SessionLocker>,
+    owner: Option<ExtSessionLockV1>,
+}
+
+impl SessionLockHandler for Glyph {
+    fn lock_state(&mut self) -> &mut SessionLockManagerState {
+        &mut self.proto.lock
+    }
+
+    fn lock(&mut self, confirmation: SessionLocker) {
+        // a second one is refused, unless the first has died and left the screen locked
+        if self.lock.on && self.lock.owner.as_ref().is_some_and(|o| o.is_alive()) {
+            return;
+        }
+        info!("locking");
+        self.lock.on = true;
+        self.lock.surface = None;
+        self.lock.owner = Some(confirmation.ext_session_lock().clone());
+        self.lock.waiting = Some(confirmation);
+        self.ui.menu = None;
+        self.end_drag();
+        if self.output.is_none() {
+            self.confirm_lock();
+        }
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    fn unlock(&mut self) {
+        info!("unlocked");
+        self.lock = Lock::default();
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    fn new_surface(&mut self, surface: LockSurface, _: WlOutput) {
+        let size = self.output_size();
+        surface.with_pending_state(|state| state.size = Some((size.w as u32, size.h as u32).into()));
+        surface.send_configure();
+        self.lock.surface = Some(surface);
+        self.refocus();
+    }
+}
+delegate_session_lock!(Glyph);
+
+impl Glyph {
+    /// A picture without any windows has gone out, so the lock can say it is safe.
+    pub fn confirm_lock(&mut self) {
+        if let Some(locker) = self.lock.waiting.take() {
+            locker.lock();
+        }
+    }
+
+    pub fn resize_lock(&mut self) {
+        let size = self.output_size();
+        if let Some(surface) = self.lock.surface.as_ref().filter(|s| s.alive()) {
+            surface.with_pending_state(|state| state.size = Some((size.w as u32, size.h as u32).into()));
+            surface.send_configure();
+        }
+    }
+}
