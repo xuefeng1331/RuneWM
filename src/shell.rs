@@ -780,7 +780,7 @@ impl Rune {
     /// The settings that say how big frames are have changed: floating windows keep the size of the app.
     pub fn refit(&mut self) {
         // it was made for another screen, or another look
-        self.ui.map = None;
+        let had_map = self.ui.map.take().is_some();
         let (area, screen) = (self.usable(), self.output_size());
         // on another screen everything comes back into view; otherwise a window may go on hanging over the edge
         let moved = std::mem::replace(&mut self.wm.screen, screen) != screen;
@@ -795,6 +795,10 @@ impl Rune {
                     win.float_rect = win.float_rect.map(|r| Rect { x: at.x, y: at.y, ..r }.within_reach(area));
                 }
             }
+        }
+        if had_map {
+            // the map had the keyboard
+            self.refocus();
         }
     }
 

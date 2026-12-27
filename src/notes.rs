@@ -564,6 +564,8 @@ impl Rune {
         };
         // the last one of the same program makes room
         let same = |n: &&Note| n.message.app == message.app && n.id() != id && n.id() < TRIAL - 1;
+        // but a warning only for another warning
+        let same = |n: &&Note| same(n) && (message.critical || !n.message.critical);
         if set.group && !ours && !message.app.is_empty() && let Some(old) = self.ui.notes.iter().find(same) {
             message.many = old.message.many + 1;
             let old = old.id();
@@ -588,7 +590,9 @@ impl Rune {
         while self.ui.notes.len() > self.config.cards.most.max(1) as usize {
             // what asks something, and warnings, stay longer than the rest
             let can_go = |n: &&Note| !n.message.critical && n.id() < TRIAL - 1 && n.id() != id;
-            let oldest = self.ui.notes.iter().find(can_go).unwrap_or(&self.ui.notes[0]).id();
+            // nobody but the user answers the question about the screen
+            let must_go = |n: &&Note| n.id() != TRIAL && n.id() != id;
+            let Some(oldest) = self.ui.notes.iter().find(can_go).or_else(|| self.ui.notes.iter().find(must_go)).map(Note::id) else { break };
             self.drop_note(oldest, Gone::Expired);
         }
         if wait.is_some() {

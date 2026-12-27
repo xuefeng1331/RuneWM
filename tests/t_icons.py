@@ -321,6 +321,11 @@ def test_wallpapers_take_turns(n):
         n.until(lambda: n.msg("get", "wallpaper_folder").strip() == "~/walls", "the folder")
         n.msg("do", "wallpaper")
         n.until(lambda: now() == name, name)
+    # at night another one is on, but the day goes on from its own
+    n.msg("do", "set night_wallpaper stars"), n.msg("do", "set night_hours 00:00-23:59")
+    for name in "2.txt", "1.txt":
+        n.msg("do", "wallpaper")
+        n.until(lambda: now() == name, name)
 
 
 def test_folder_comes_and_goes(n):

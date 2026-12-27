@@ -534,7 +534,8 @@ impl Rune {
         let fits = |p: &PathBuf| p.extension().is_some_and(|e| ends.contains(&e.to_string_lossy().to_lowercase().as_str()));
         let mut all: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(fits).collect();
         all.sort();
-        let now = full(&self.config.look.wallpaper);
+        // the one of the day, also while the one of the night is on
+        let now = full(&self.config.value("wallpaper"));
         let here = all.iter().position(|p| *p == now);
         let next = match here {
             // any of the others

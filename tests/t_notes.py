@@ -153,5 +153,29 @@ def test_warnings_can_end(n):
     n.until(lambda: not any("an ad" in s for s in says(n)), "it to go after a second", 3)
 
 
-for test in [test_every_card, test_picture_is_there, test_it_waits_for_the_reader, test_how_many, test_when_it_is_quiet, test_keys_and_scripts, test_warnings_can_end]:
+def test_nobody_answers_for_the_user(n):
+    """a message must not answer the question about the screen, and must not take a warning away"""
+    do(n, "notes_most", "1"), n.msg("do", "settings")
+    n.until(lambda: n.msg("get", "scale"), "the settings")
+    # the question only comes for what was changed in the settings themselves
+    for c in "scale":
+        n.keys(c)
+    n.still(), n.keys("right"), n.keys("esc"), n.keys("esc")
+    comes(n, "Keep the screen like this?")
+    scale = n.msg("get", "scale")
+    send(n, "psst"), time.sleep(.5)
+    assert any("Keep the screen" in s for s in says(n)) and n.msg("get", "scale") == scale, (says(n), scale, n.msg("get", "scale"))
+
+
+def test_warnings_are_not_replaced(n):
+    do(n, "notes_group", "on")
+    send(n, "-a", "disk", "-u", "critical", "It is full"), send(n, "-a", "disk", "by the way")
+    comes(n, "by the way")
+    assert any("It is full" in s for s in says(n)), says(n)
+    # a newer warning takes the place of the old one
+    send(n, "-a", "disk", "-u", "critical", "It burns"), comes(n, "It burns")
+    assert not any("It is full" in s for s in says(n)), says(n)
+
+
+for test in [test_every_card, test_picture_is_there, test_it_waits_for_the_reader, test_how_many, test_when_it_is_quiet, test_keys_and_scripts, test_warnings_can_end, test_nobody_answers_for_the_user, test_warnings_are_not_replaced]:
     test.nest = dict(config=NEW)

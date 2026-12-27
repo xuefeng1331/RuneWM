@@ -142,6 +142,10 @@ def test_meanwhile(n):
     # a new look, in the middle of it
     opened(n), do(n, "set theme paper"), n.still()
     assert there(n) is None
+    # and the window in front has the keyboard again
+    n.state(), n.keys("q")
+    front = next(w.title for w in n.state() if w.id == n.focus)
+    n.until(lambda: "down q" in n.heard(front), "the keyboard to be back")
     for style in "names", "windows":
         do(n, "set overview_shows", style), do(n, "set overview_empty", "off" if style == "names" else "on"), opened(n)
         assert len(lines(n, "map-ws")) == (2 if style == "names" else 5), lines(n, "map-ws")
