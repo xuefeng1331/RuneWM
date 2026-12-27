@@ -215,6 +215,8 @@ pub struct Wm {
     screen: Size<i32, Logical>,
     /// sliding to another workspace: where the view was
     camera: Option<(f32, Run)>,
+    /// the same while fingers hold it
+    pub hand: Option<f32>,
     /// the workspace that is going, when they don't slide
     leaving: Option<(usize, Run)>,
     /// how far the windows were out of the way
@@ -308,6 +310,9 @@ impl Wm {
     }
 
     fn camera_at(&self, now: Duration) -> f32 {
+        if let Some(hand) = self.hand {
+            return hand;
+        }
         self.camera.map_or(self.ws as f32, |(from, run)| lerp(from as f64, self.ws as f64, run.eased(now)) as f32)
     }
 
@@ -340,6 +345,19 @@ impl Wm {
             Some((old, run)) => vec![(self.ws, (0, y), run.at(now)), (old, (0, y), 1.0 - run.at(now))],
             None => vec![(self.ws, (0, y), 1.0)],
         }
+    }
+
+    /// To another workspace without any way there.
+    pub fn set_workspace(&mut self, ws: usize) {
+        self.settle();
+        if ws != self.ws && ws < WORKSPACES {
+            (self.before, self.ws, self.jump) = (self.ws, ws, true);
+        }
+    }
+
+    /// Everything is where it is going to be.
+    pub fn settle(&mut self) {
+        (self.camera, self.leaving, self.lift, self.hand) = (None, None, None, None);
     }
 
     pub fn has_fullscreen(&self) -> bool {
@@ -761,6 +779,8 @@ impl Rune {
 
     /// The settings that say how big frames are have changed: floating windows keep the size of the app.
     pub fn refit(&mut self) {
+        // it was made for another screen, or another look
+        self.ui.map = None;
         let (area, screen) = (self.usable(), self.output_size());
         // on another screen everything comes back into view; otherwise a window may go on hanging over the edge
         let moved = std::mem::replace(&mut self.wm.screen, screen) != screen;
@@ -780,13 +800,56 @@ impl Rune {
 
     /// Works out every rectangle on the current workspace and tells the apps.
     pub fn arrange(&mut self) {
-        let (area, screen, ws) = (self.usable(), self.output_size(), self.wm.ws);
+        let jump = std::mem::take(&mut self.wm.jump);
+        if let Some(map) = &mut self.ui.map {
+            // all of them can be seen
+            map.changed(None);
+            for ws in (0..WORKSPACES).filter(|ws| *ws != self.wm.ws).collect::<Vec<_>>() {
+                self.arrange_on(ws, true);
+            }
+        }
+        self.arrange_on(self.wm.ws, jump);
+        let (screen, ws) = (self.output_size(), self.wm.ws);
+        // the ones that can't be seen aren't active either
+        for win in self.wm.wins.iter().filter(|w| w.ws != ws || w.minimized) {
+            match win.window.underlying_surface() {
+                WindowSurface::Wayland(t) => {
+                    t.with_pending_state(|s| s.states.unset(Tl::Activated));
+                    if t.is_initial_configure_sent() {
+                        t.send_pending_configure();
+                    }
+                }
+                WindowSurface::X11(x) => { let _ = x.set_activated(false); }
+            }
+        }
+        // X11 keeps an order of its own, bottom to top
+        if let Some(wm) = &mut self.x11.wm {
+            let order: Vec<_> = self.wm.visible().into_iter().rev().filter_map(|w| w.window.x11_surface().cloned()).collect();
+            if let Err(err) = wm.update_stacking_order_downwards(order.iter()) {
+                warn!("X11 stacking: {err}");
+            }
+        }
+        // the space only knows what can be seen; it tells apps which screen they are on
+        let seen: Vec<_> = self.wm.visible().iter().rev().map(|w| (w.window.clone(), w.content(screen).loc)).collect();
+        let gone: Vec<_> = self.space.elements().filter(|e| !seen.iter().any(|(w, _)| w == *e)).cloned().collect();
+        for window in gone {
+            self.space.unmap_elem(&window);
+        }
+        for (window, at) in seen {
+            self.space.map_element(window, at, false);
+        }
+        self.queue_redraw();
+    }
+
+    /// Works out every rectangle on one workspace.
+    fn arrange_on(&mut self, ws: usize, jump: bool) {
+        let (area, screen) = (self.usable(), self.output_size());
         let plan = self.plan(ws);
         self.wm.trees[ws].shape(plan, area);
         let focused = self.wm.focused();
         let (tiles, room, whole) = (self.wm.trees[ws].arrange(area), self.room(), self.whole_room());
         let lone = [false, true].map(|maximized| self.alone(tiles.len(), plan.kind == Tiling::Tabs, maximized));
-        let (now, look, jump) = (self.time(), &self.config.look, std::mem::take(&mut self.wm.jump));
+        let (now, look) = (self.time(), &self.config.look);
         let resizing = self.drag.as_ref().filter(|d| matches!(d, crate::input::Drag::Resize { .. })).is_some();
         for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized) {
             win.place = None;
@@ -848,35 +911,6 @@ impl Rune {
                 }
             }
         }
-        // the ones that can't be seen aren't active either
-        for win in self.wm.wins.iter().filter(|w| w.ws != ws || w.minimized) {
-            match win.window.underlying_surface() {
-                WindowSurface::Wayland(t) => {
-                    t.with_pending_state(|s| s.states.unset(Tl::Activated));
-                    if t.is_initial_configure_sent() {
-                        t.send_pending_configure();
-                    }
-                }
-                WindowSurface::X11(x) => { let _ = x.set_activated(false); }
-            }
-        }
-        // X11 keeps an order of its own, bottom to top
-        if let Some(wm) = &mut self.x11.wm {
-            let order: Vec<_> = self.wm.visible().into_iter().rev().filter_map(|w| w.window.x11_surface().cloned()).collect();
-            if let Err(err) = wm.update_stacking_order_downwards(order.iter()) {
-                warn!("X11 stacking: {err}");
-            }
-        }
-        // the space only knows what can be seen; it tells apps which screen they are on
-        let seen: Vec<_> = self.wm.visible().iter().rev().map(|w| (w.window.clone(), w.content(screen).loc)).collect();
-        let gone: Vec<_> = self.space.elements().filter(|e| !seen.iter().any(|(w, _)| w == *e)).cloned().collect();
-        for window in gone {
-            self.space.unmap_elem(&window);
-        }
-        for (window, at) in seen {
-            self.space.map_element(window, at, false);
-        }
-        self.queue_redraw();
     }
 
     /// Gives the keyboard to whatever should have it now.
@@ -1078,6 +1112,9 @@ impl Rune {
     }
 
     pub fn go_to(&mut self, ws: usize) {
+        if ws < WORKSPACES && self.ui.map.as_ref().is_some_and(|m| m.open()) {
+            return self.leave_map(ws);
+        }
         self.show_desktop(false);
         if ws >= WORKSPACES || ws == self.wm.ws {
             return;
@@ -1085,7 +1122,7 @@ impl Rune {
         self.drop_drag();
         let (now, look) = (self.time(), &self.config.look);
         let camera = self.wm.camera_at(now);
-        (self.wm.camera, self.wm.leaving, self.wm.jump) = (None, None, true);
+        (self.wm.camera, self.wm.leaving, self.wm.hand, self.wm.jump) = (None, None, None, true);
         match look.switches() {
             Switch::Slide => self.wm.camera = Some((camera, Run::new(now, look.switch_time as u32, look).along(look.switch_curve))),
             Switch::Runes | Switch::Unroll | Switch::Glitch => self.wm.leaving = Some((self.wm.ws, Run::new(now, look.switch_time as u32, look))),
@@ -1096,6 +1133,26 @@ impl Rune {
         self.arrange();
         self.refocus();
         self.pointer_moved();
+    }
+
+    /// The fingers that held the workspaces are gone.
+    pub fn let_go(&mut self, ws: usize) {
+        if ws != self.wm.ws {
+            return self.go_to(ws);
+        }
+        if let Some(hand) = self.wm.hand.take() {
+            let look = &self.config.look;
+            self.wm.camera = Some((hand, Run::new(self.time(), look.switch_time as u32, look).along(look.switch_curve)));
+            self.queue_redraw();
+        }
+    }
+
+    /// The workspaces on both sides are as they will be, to be seen before one gets there.
+    pub fn arrange_beside(&mut self) {
+        let ws = self.wm.ws;
+        for ws in [ws.checked_sub(1), Some(ws + 1).filter(|ws| *ws < WORKSPACES)].into_iter().flatten() {
+            self.arrange_on(ws, true);
+        }
     }
 
     pub fn go_back(&mut self) {

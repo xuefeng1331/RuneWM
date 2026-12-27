@@ -238,6 +238,9 @@ impl CompositorHandler for Rune {
             if root == *surface {
                 self.window_commit(surface);
             }
+            if let Some(map) = &mut self.ui.map && let Some(id) = self.wm.id_of(&root) {
+                map.changed(self.wm.get(id).map(|w| w.ws));
+            }
         }
 
         if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)

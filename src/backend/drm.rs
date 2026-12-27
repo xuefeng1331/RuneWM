@@ -27,7 +27,7 @@ use smithay::{
     reexports::{
         calloop::LoopHandle,
         drm::control::{Device as _, Mode as DrmMode, ModeFlags, ModeTypeFlags, connector, crtc},
-        input::{AccelProfile, Device as InputDevice, DeviceCapability, Libinput},
+        input::{AccelProfile, ClickMethod, Device as InputDevice, DeviceCapability, Libinput, ScrollMethod, SendEventsMode},
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind,
     },
@@ -39,7 +39,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     backend::Backend,
-    config::Mouse,
+    config::{HoldScroll, Mouse, Pad, PadClick, PadScroll},
     display::{Mode, Screen, choose, transform, turned},
     render::{BACKGROUND, Final},
     state::Rune,
@@ -477,13 +477,39 @@ impl Drm {
         let profile = if mouse.accel { AccelProfile::Adaptive } else { AccelProfile::Flat };
         for device in &mut self.mice {
             // not every device can do all of it, and that's fine
-            let _ = device.config_accel_set_profile(profile);
-            let _ = device.config_accel_set_speed(mouse.speed as f64);
             let pad = device.config_tap_finger_count() > 0;
-            let _ = device.config_scroll_set_natural_scroll_enabled(if pad { mouse.pad_natural } else { mouse.natural });
             if pad {
+                let _ = device.config_accel_set_speed(mouse.pad_speed as f64);
+                let _ = device.config_scroll_set_natural_scroll_enabled(mouse.pad_natural);
                 let _ = device.config_tap_set_enabled(mouse.tap);
+                let _ = device.config_tap_set_drag_enabled(mouse.pad_drag);
+                let _ = device.config_tap_set_drag_lock_enabled(mouse.pad_lock);
                 let _ = device.config_dwt_set_enabled(mouse.rests);
+                let click = match mouse.pad_click {
+                    PadClick::Usual => device.config_click_default_method(),
+                    PadClick::Areas => Some(ClickMethod::ButtonAreas),
+                    PadClick::Fingers => Some(ClickMethod::Clickfinger),
+                };
+                if let Some(click) = click {
+                    let _ = device.config_click_set_method(click);
+                }
+                let _ = device.config_scroll_set_method(if mouse.pad_edge == PadScroll::Edge { ScrollMethod::Edge } else { ScrollMethod::TwoFinger });
+                let _ = device.config_send_events_set_mode(match mouse.pad {
+                    Pad::On => SendEventsMode::ENABLED,
+                    Pad::Off => SendEventsMode::DISABLED,
+                    Pad::Alone => SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE,
+                });
+            } else {
+                let _ = device.config_accel_set_profile(profile);
+                let _ = device.config_accel_set_speed(mouse.speed as f64);
+                let _ = device.config_scroll_set_natural_scroll_enabled(mouse.natural);
+                let _ = device.config_middle_emulation_set_enabled(mouse.both);
+                let button = match mouse.hold { HoldScroll::Middle => Some(0x112), HoldScroll::Back => Some(0x113), HoldScroll::Forward => Some(0x114), HoldScroll::Off => None };
+                let method = if button.is_some() { Some(ScrollMethod::OnButtonDown) } else { device.config_scroll_default_method() };
+                if let Some(button) = button.or(Some(device.config_scroll_default_button()).filter(|b| *b != 0)) {
+                    let _ = device.config_scroll_set_button(button);
+                }
+                let _ = device.config_scroll_set_method(method.unwrap_or(ScrollMethod::NoScroll));
             }
             let _ = device.config_left_handed_set(mouse.left_handed);
         }

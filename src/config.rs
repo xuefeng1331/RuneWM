@@ -91,6 +91,13 @@ named!(/// Which side of a tile the next one takes.
     NewTiles { Auto = "auto", Right = "right", Below = "below" });
 named!(/// What a window looks like that has the whole screen to itself.
     Alone { Same = "same", Close = "close", Bare = "bare" });
+named!(/// When a touchpad does something.
+    Pad { On = "on", Off = "off", Alone = "alone" });
+named!(/// What makes a press on a touchpad a right click.
+    PadClick { Usual = "usual", Areas = "areas", Fingers = "fingers" });
+named!(PadScroll { Fingers = "fingers", Edge = "edge" });
+named!(HoldScroll { Off = "off", Middle = "middle", Back = "back", Forward = "forward" });
+named!(OverviewShows { Windows = "windows", Names = "names" });
 named!(/// What is behind the last window when a key goes on.
     Beyond { Stop = "stop", Around = "around", Workspace = "workspace" });
 named!(/// What becomes of a picture on the wallpaper.
@@ -273,6 +280,8 @@ pub enum Module {
     WindowMode,
     /// how tiles share the screen
     Tiling,
+    /// opens all workspaces at once
+    Overview,
     /// free room on the disk
     Disk,
     /// what goes through the network
@@ -293,13 +302,13 @@ pub enum Module {
     Own(usize),
 }
 
-pub const MODULES: [(&str, Module); 28] = [
+pub const MODULES: [(&str, Module); 29] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
     ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
     ("battery", Module::Battery), ("language", Module::Language), ("windows", Module::Windows), ("tray", Module::Tray), ("ime", Module::Ime),
     ("mic", Module::Mic), ("network", Module::Network), ("bluetooth", Module::Bluetooth), ("notifications", Module::Notifications), ("media", Module::Media),
     ("temp", Module::Temp), ("disk", Module::Disk), ("traffic", Module::Traffic), ("brightness", Module::Brightness), ("window_mode", Module::WindowMode),
-    ("line", Module::Line), ("tiling", Module::Tiling),
+    ("line", Module::Line), ("tiling", Module::Tiling), ("overview", Module::Overview),
 ];
 
 /// Where a part of the bar can be, in the order of `SIDES`; and nowhere.
@@ -466,6 +475,19 @@ pub struct Mouse {
     pub tap: bool,
     pub pad_natural: bool,
     pub rests: bool,
+    pub pad: Pad,
+    pub pad_speed: f32,
+    pub pad_scroll: f32,
+    pub pad_click: PadClick,
+    pub pad_edge: PadScroll,
+    pub pad_drag: bool,
+    pub pad_lock: bool,
+    /// left and right together are the middle button
+    pub both: bool,
+    /// moving the mouse scrolls while this one is held
+    pub hold: HoldScroll,
+    /// how far a swipe goes until it counts
+    pub swipe: i32,
 }
 
 /// The files on the desktop.
@@ -618,6 +640,20 @@ impl Default for Widgets {
     }
 }
 
+/// All workspaces at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overview {
+    pub shows: OverviewShows,
+    /// workspaces without windows are there, too
+    pub empty: bool,
+    pub paper: bool,
+    pub gap: i32,
+    /// 0 is what fits best
+    pub columns: i32,
+    pub dim: i32,
+    pub time: i32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub terminal: String,
@@ -642,6 +678,7 @@ pub struct Config {
     /// workspaces that have another one, and which
     pub plans: Vec<(usize, Tiling)>,
     pub alone: Alone,
+    pub overview: Overview,
     pub edge: Beyond,
     /// the pointer goes along when a key picks a window
     pub mouse_along: bool,
@@ -667,7 +704,7 @@ pub struct Config {
     pub icons: Icons,
     pub widgets: Widgets,
     /// what happens when the pointer is pushed into one, from the top left one around
-    pub corners: [String; 4],
+    pub deeds: [String; 12],
     /// pictures that take turns on the wallpaper, and minutes
     pub paper_folder: String,
     pub paper_every: i32,
@@ -919,7 +956,8 @@ impl Default for Config {
             numlock: false,
             repeat_delay: 250,
             repeat_rate: 40,
-            mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false, tap: true, pad_natural: true, rests: true },
+            mouse: Mouse { speed: 0.0, accel: true, natural: false, scroll: 1.0, left_handed: false, tap: true, pad_natural: true, rests: true, pad: Pad::On, pad_speed: 0.0, pad_scroll: 1.0, pad_click: PadClick::Usual, pad_edge: PadScroll::Fingers,
+                pad_drag: true, pad_lock: false, both: false, hold: HoldScroll::Off, swipe: 100 },
             cursor: std::env::var("XCURSOR_THEME").ok().filter(|c| !c.is_empty()).unwrap_or("default".into()),
             cursor_size: std::env::var("XCURSOR_SIZE").ok().and_then(|n| n.parse().ok()).filter(|n| (8..=256).contains(n)).unwrap_or(24),
             cursor_hide: 0.0,
@@ -929,6 +967,7 @@ impl Default for Config {
             plan: Plan::default(),
             plans: Vec::new(),
             alone: Alone::Same,
+            overview: Overview { shows: OverviewShows::Windows, empty: true, paper: true, gap: 24, columns: 0, dim: 60, time: 320 },
             edge: Beyond::Stop,
             mouse_along: false,
             new_focus: true,
@@ -951,7 +990,7 @@ impl Default for Config {
             snap: Snap::default(),
             icons: Icons::default(),
             widgets: Widgets::default(),
-            corners: Default::default(),
+            deeds: USUAL_DEEDS.map(String::from),
             paper_folder: String::new(),
             paper_every: 0,
             paper_order: PaperOrder::Name,
@@ -1090,7 +1129,8 @@ fields! {
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
     "window_mode" => window_mode, "new_tiles" => new_tiles, "tiling" => plan.kind, "main_side" => plan.side, "main_size" => plan.main, "main_count" => plan.count,
-    "new_place" => new_place, "alone" => alone, "focus_edge" => edge, "mouse_along" => mouse_along, "new_focus" => new_focus, "follow_mouse" => follow_mouse,
+    "new_place" => new_place, "alone" => alone, "overview_shows" => overview.shows, "overview_empty" => overview.empty, "overview_paper" => overview.paper, "overview_gap" => overview.gap,
+    "overview_columns" => overview.columns, "overview_dim" => overview.dim, "overview_time" => overview.time, "focus_edge" => edge, "mouse_along" => mouse_along, "new_focus" => new_focus, "follow_mouse" => follow_mouse,
     "snap" => snap.on, "snap_distance" => snap.reach,
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
@@ -1122,6 +1162,9 @@ fields! {
     "quiet" => quiet,
     "mouse_speed" => mouse.speed, "mouse_accel" => mouse.accel, "natural_scroll" => mouse.natural, "scroll_speed" => mouse.scroll,
     "touchpad_tap" => mouse.tap, "touchpad_natural" => mouse.pad_natural, "touchpad_typing" => mouse.rests,
+    "touchpad" => mouse.pad, "touchpad_speed" => mouse.pad_speed, "touchpad_scroll" => mouse.pad_scroll, "touchpad_click" => mouse.pad_click,
+    "touchpad_scroll_with" => mouse.pad_edge, "touchpad_drag" => mouse.pad_drag, "touchpad_drag_lock" => mouse.pad_lock,
+    "middle_click" => mouse.both, "scroll_button" => mouse.hold, "swipe_length" => mouse.swipe,
     "left_handed" => mouse.left_handed, "cursor" => cursor, "cursor_size" => cursor_size, "cursor_hide" => cursor_hide,
     "keyboard" => keyboard, "keyboard_options" => keyboard_options, "numlock" => numlock, "repeat_delay" => repeat_delay, "repeat_rate" => repeat_rate,
     "terminal" => terminal, "files" => files, "browser" => browser, "lock" => lock,
@@ -1167,10 +1210,15 @@ fn part_of(key: &str) -> Option<Module> {
     MODULES.iter().find(|(n, _)| *n == name).map(|(_, m)| *m)
 }
 
-/// `corner_topleft` and its like
-fn corner_of(key: &str) -> Option<usize> {
-    let corner = key.strip_prefix("corner_")?;
-    ["topleft", "topright", "bottomright", "bottomleft"].iter().position(|c| *c == corner)
+const DEEDS: [&str; 12] = [
+    "corner_topleft", "corner_topright", "corner_bottomright", "corner_bottomleft",
+    "swipe3_left", "swipe3_right", "swipe3_up", "swipe3_down", "swipe4_left", "swipe4_right", "swipe4_up", "swipe4_down",
+];
+const USUAL_DEEDS: [&str; 12] = ["", "", "", "", "workspace next", "workspace previous", "overview", "desktop", "", "", "", ""];
+
+/// What the pointer does in a corner, and fingers on a touchpad.
+fn deed_of(key: &str) -> Option<usize> {
+    DEEDS.iter().position(|d| *d == key)
 }
 
 /// `widget_clock` and its like
@@ -1366,11 +1414,11 @@ impl Config {
         if let Some(why) = misfit(key, inner) {
             return Err(format!("{key} {why}, got {inner:?}"));
         }
-        if corner_of(key).is_some() && !inner.is_empty() {
+        if deed_of(key).is_some() && !inner.is_empty() {
             crate::keys::action(inner)?;
         }
         let field: &mut dyn AnyField = if let Some(i) = zone_of(key) { &mut self.snap.zones[i] }
-            else if let Some(i) = corner_of(key) { &mut self.corners[i] }
+            else if let Some(i) = deed_of(key) { &mut self.deeds[i] }
             else if let Some(i) = widget_of(key) { &mut self.widgets.places[i] }
             else if let Some(i) = zoom_of(key) { &mut self.widgets.zooms[i] }
             else { self.field_mut(key).ok_or(format!("unknown key {key:?}"))? };
@@ -1562,7 +1610,7 @@ impl Config {
             return PLACES[self.look.modules.iter().position(|side| side.contains(&part)).unwrap_or(3)].into();
         }
         let text = if let Some(i) = zone_of(key) { self.snap.zones[i].text() }
-            else if let Some(i) = corner_of(key) { self.corners[i].clone() }
+            else if let Some(i) = deed_of(key) { self.deeds[i].clone() }
             else if let Some(i) = widget_of(key) { Field::text(&self.widgets.places[i]) }
             else if let Some(i) = zoom_of(key) { Field::text(&self.widgets.zooms[i]) }
             else { self.field(key).map(AnyField::get).unwrap_or_default() };

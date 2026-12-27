@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, HoldScroll, OverviewShows, Pad, PadClick, PadScroll},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -138,8 +138,12 @@ const fn zoom(key: &'static str, name: &'static str, when: &'static str) -> Sett
 
 /// What pushing the pointer into a corner does.
 const fn corner(key: &'static str, name: &'static str) -> Setting {
-    s(key, name, Ideas(&["", "desktop", "windows", "apps", "settings", "lock", "power", "workspace next", "workspace previous", "screenshot"]),
-        "What happens when you push the mouse into this corner").note("anything a shortcut can do, such as desktop, apps or run firefox").empty("nothing")
+    deed(key, name, "What happens when you push the mouse into this corner")
+}
+
+const fn deed(key: &'static str, name: &'static str, help: &'static str) -> Setting {
+    s(key, name, Ideas(&["", "overview", "desktop", "windows", "apps", "settings", "lock", "power", "workspace next", "workspace previous", "screenshot"]),
+        help).note("anything a shortcut can do, such as desktop, apps or run firefox").empty("nothing")
 }
 
 const fn g(name: &'static str, all: &'static [Setting]) -> Group {
@@ -378,6 +382,15 @@ pub const PAGES: &[Page] = &[
                 "Minimize, maximize and close, with spaces between").when("buttons=text"),
             s("buttons_side", "Side of the buttons", Names(Side::NAMES), "Left is where Macs have them, right is where Windows has them").when("buttons!=off"),
         ]),
+        g("Overview", &[
+            s("overview_shows", "Small workspaces show", Names(OverviewShows::NAMES), "Super+O shows all workspaces at once"),
+            s("overview_empty", "Empty workspaces", ON, "To put a window there, or to go there"),
+            s("overview_paper", "Wallpaper", ON, "In every small workspace and behind them"),
+            s("overview_dim", "Darken the wallpaper behind", n(0.0, 100.0, 5.0, "%"), "So that the small workspaces stand out").when("overview_paper=on"),
+            s("overview_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "Less space makes them bigger"),
+            s("overview_columns", "Beside each other", n(0.0, 10.0, 1.0, " |as many as fit best"), "How many workspaces are in a row").expert(),
+            s("overview_time", "Time to open", n(0.0, 3000.0, 20.0, "ms"), "The way from one workspace to all of them").when("animations=on").expert(),
+        ]),
         g("Shadow", &[
             s("shadow", "Shadow size", n(0.0, 100.0, 2.0, "px|none"), "How far the shadow under a window reaches"),
             s("shadow_strength", "Shadow strength", n(0.0, 100.0, 5.0, "%"), "100% is as dark as it gets").when("shadow!=0"),
@@ -538,6 +551,7 @@ pub const PAGES: &[Page] = &[
             part("part_bluetooth", "Bluetooth", "Only shown if your computer has it"),
             part("part_brightness", "Brightness", "Of a laptop's screen, change it with the wheel"),
             part("part_battery", "Battery", "Only shown if there is one"),
+            part("part_overview", "Overview", "Shows all workspaces at once"),
             part("part_tiling", "Layout", "How the tiles of this workspace share the screen"),
             part("part_notifications", "Notifications", "Everything you may have missed"),
             part("part_window_mode", "Window mode", "Switches between tiles and free windows"),
@@ -627,11 +641,33 @@ pub const PAGES: &[Page] = &[
             s("left_handed", "Left-handed", ON, "Swaps the left and the right button"),
             s("scroll_speed", "Scroll speed", n(0.1, 10.0, 0.1, "x"), "2 scrolls twice as far"),
             s("natural_scroll", "Natural scrolling", ON, "The page follows your finger, as on a phone"),
+            s("middle_click", "Both buttons are the middle one", ON, "For a mouse without a wheel to press"),
+            s("scroll_button", "Hold a button to scroll", Names(HoldScroll::NAMES), "Move the mouse to scroll while you hold it"),
         ]),
         g("Touchpad", &[
+            s("touchpad", "Touchpad", Names(Pad::NAMES), "It can rest while a mouse is plugged in"),
+            s("touchpad_speed", "Pointer speed on the touchpad", n(-1.0, 1.0, 0.05, "|normal"), "From -1, very slow, to 1, very fast"),
+            s("touchpad_scroll", "Scroll speed on the touchpad", n(0.1, 10.0, 0.1, "x"), "2 scrolls twice as far"),
+            s("touchpad_scroll_with", "Scroll with", Names(PadScroll::NAMES), "Two fingers anywhere, or one along the right edge"),
             s("touchpad_tap", "Tap to click", ON, "A tap is a click, a tap with two fingers a right click"),
             s("touchpad_natural", "Natural scrolling on the touchpad", ON, "The page follows your fingers, as on a phone"),
             s("touchpad_typing", "Touchpad rests while you type", ON, "So the hand on it does nothing by accident"),
+            s("touchpad_click", "Right click with", Names(PadClick::NAMES), "For touchpads that can be pressed down"),
+            s("touchpad_drag", "Tap and hold to drag", ON, "Tap twice, stay on it the second time, and move").when("touchpad_tap=on"),
+            s("touchpad_drag_lock", "Keep dragging", ON, "Lift the finger for a moment without dropping it").when("touchpad_tap=on&touchpad_drag=on"),
+        ]),
+        g("Swipes with three fingers", &[
+            deed("swipe3_left", "To the left", "Workspaces and the overview follow your fingers"),
+            deed("swipe3_right", "To the right", "Three fingers on the touchpad, moved to the right"),
+            deed("swipe3_up", "Up", "Three fingers on the touchpad, moved up"),
+            deed("swipe3_down", "Down", "Three fingers on the touchpad, moved down"),
+        ]),
+        g("Swipes with four fingers", &[
+            deed("swipe4_left", "Four to the left", "Four fingers on the touchpad, moved to the left"),
+            deed("swipe4_right", "Four to the right", "Four fingers on the touchpad, moved to the right"),
+            deed("swipe4_up", "Four up", "Four fingers on the touchpad, moved up"),
+            deed("swipe4_down", "Four down", "Four fingers on the touchpad, moved down"),
+            s("swipe_length", "Length of a swipe", n(20.0, 600.0, 10.0, "px"), "How far your fingers go until it counts").expert(),
         ]),
         g("Pointer", &[
             s("cursor", "Pointer theme", Pick(List::Cursors), "What the mouse pointer looks like"),
@@ -765,6 +801,16 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("new_place", "after") => "after the active one",
         ("new_place", "first") => "to the front",
         ("new_place", "last") => "to the end",
+        ("touchpad", "alone") => "only without a mouse",
+        ("touchpad_click", "usual") => "what is usual for it",
+        ("touchpad_click", "areas") => "the lower right corner",
+        ("touchpad_click", "fingers") => "two fingers",
+        ("touchpad_scroll_with", "fingers") => "two fingers",
+        ("touchpad_scroll_with", "edge") => "the right edge",
+        ("scroll_button", "middle") => "the middle one",
+        ("scroll_button", "back") => "the back button",
+        ("scroll_button", "forward") => "the forward button",
+        ("overview_shows", "names") => "names in boxes",
         ("alone", "same") => "like all others",
         ("alone", "close") => "no gaps around it",
         ("alone", "bare") => "no gaps and no frame",

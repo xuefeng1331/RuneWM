@@ -165,14 +165,14 @@ pub fn solid(id: &Id, area: Px, colour: Rgb, alpha: f32, commit: usize) -> Elem 
 }
 
 /// What it takes to draw one of our things.
-struct Pen<'a> {
-    renderer: &'a mut GlesRenderer,
-    fonts: &'a mut Fonts,
-    fx: &'a Fx,
-    look: &'a Look,
-    now: Duration,
-    screen: Size<i32, Logical>,
-    pointer: Point<i32, Logical>,
+pub struct Pen<'a> {
+    pub renderer: &'a mut GlesRenderer,
+    pub fonts: &'a mut Fonts,
+    pub fx: &'a Fx,
+    pub look: &'a Look,
+    pub now: Duration,
+    pub screen: Size<i32, Logical>,
+    pub pointer: Point<i32, Logical>,
     /// the colours of a frame go around
     turning: bool,
 }
@@ -243,7 +243,7 @@ impl Pen<'_> {
     }
 
     /// Everything of a window, front to back; the shadow of a tile goes into `under`. Returns whether it is on the move.
-    fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
+    pub fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
         let own = win.look.clone();
         let look = own.as_deref().unwrap_or(self.look);
         let coming = win.open.map_or(1.0, |run| run.at(self.now));
@@ -448,13 +448,13 @@ impl Pen<'_> {
 }
 
 /// On the way from one place to another.
-fn between(a: Px, b: Px, t: f32) -> Px {
+pub fn between(a: Px, b: Px, t: f32) -> Px {
     let on = |a: i32, b: i32| lerp(a as f64, b as f64, t).round() as i32;
     px(on(a.loc.x, b.loc.x), on(a.loc.y, b.loc.y), on(a.size.w, b.size.w).max(1), on(a.size.h, b.size.h).max(1))
 }
 
 /// A part of `from`, given from its corner, as it lies on screen when all of it is drawn as `to`.
-fn squeeze(part: Px, from: Px, to: Px) -> Px {
+pub fn squeeze(part: Px, from: Px, to: Px) -> Px {
     let x = |n: i32| to.loc.x + (n as f64 * to.size.w as f64 / from.size.w.max(1) as f64).round() as i32;
     let y = |n: i32| to.loc.y + (n as f64 * to.size.h as f64 / from.size.h.max(1) as f64).round() as i32;
     let (left, top) = (x(part.loc.x), y(part.loc.y));
@@ -634,6 +634,7 @@ impl Rune {
         self.ui.menu_gone.take_if(|(_, run)| run.over(now));
 
         self.place_lists();
+        self.sweep_map();
 
         let fading = !self.lock.on && self.ready_desk(now);
         self.moving |= fading;
@@ -766,6 +767,23 @@ impl Rune {
             if let Some(surface) = window.wl_surface() {
                 out.extend(tree(pen.renderer, &surface, window.geometry().loc.to_physical(1), Kind::Unspecified));
             }
+        }
+
+        if let Some(map) = &mut ui.map {
+            layers(pen.renderer, Layer::Top, &mut out);
+            if bar.size.h > 0 {
+                picture(pen.renderer, &ui.bar.buffer, bar.loc, None, 1.0, &mut out);
+            }
+            let cells = paper_cells(look, pixels);
+            let letter = letter_size(look) as f64;
+            let paper_size = Size::from((((cells.0 * CW) as f64 * letter / zoom), ((cells.1 * CH) as f64 * letter / zoom))).to_i32_round();
+            let paper = (config.overview.paper && ui.paper_key.is_some()).then_some(&ui.wallpaper.buffer);
+            *moving |= pen.map(map, wm, paper, paper_size, &config.overview, &mut out);
+            if !*moving {
+                // the small windows go on living, a bit slower
+                self.wake_in(5, Duration::from_millis(100));
+            }
+            return out;
         }
 
         let on_the_way = |w: &Win| w.moves.moving(now) || w.open.is_some_and(|run| !run.over(now));
@@ -1143,6 +1161,11 @@ impl Rune {
                 if self.moving { Some(output.clone()) } else { surface_primary_scanout_output(surface, states) }
             });
         });
+        if self.ui.map.is_some() {
+            for surface in self.wm.wins.iter().filter_map(|w| w.window.wl_surface()) {
+                send_frames_surface_tree(&surface, output, now, Some(Duration::from_millis(100)), |_, _| None);
+            }
+        }
         // somebody looks at these, even if the screen doesn't show them
         for surface in self.share.windows().filter_map(|id| self.wm.get(id)?.window.wl_surface()) {
             send_frames_surface_tree(&surface, output, now, None, |_, _| Some(output.clone()));

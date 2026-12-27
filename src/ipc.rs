@@ -176,6 +176,13 @@ impl Rune {
                     .v120(Axis::Vertical, (notches * 120.0) as i32);
                 self.on_axis(frame, notches);
             }
+            // fingers down, moved by, and up again
+            "swipe" => match rest.split_whitespace().next() {
+                Some("begin") => { self.swipe_begins(number(1)? as u32); }
+                Some("by") => { self.swipe_goes((number(1)?, number(2)?)); }
+                Some(end) => { self.swipe_ends(end == "cancel"); }
+                None => return Err("swipe begin, by or end".into()),
+            },
             _ => return Err(format!("unknown command {command:?}")),
         }
         Ok(String::new())
@@ -206,6 +213,12 @@ impl Rune {
         }
         for line in self.desk.says(&self.config, self.menu_room()) {
             let _ = writeln!(out, "{line}");
+        }
+        if let Some(hand) = self.wm.hand {
+            let _ = writeln!(out, "camera {hand:.3}");
+        }
+        if let Some(map) = &self.ui.map {
+            out += &map.says(&self.wm, self.output_size(), &self.config.look);
         }
         if let Some(menu) = &self.ui.menu {
             let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));

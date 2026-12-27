@@ -39,6 +39,7 @@ super+ctrl+alt+down = snap bottom
 super+m = minimize
 super+shift+m = restore
 super+d = desktop
+super+o = overview
 super+left = focus left
 super+right = focus right
 super+up = focus up
@@ -121,6 +122,7 @@ const WORDS: &[(&str, &str)] = &[
     ("minimize", "Hide the window"),
     ("restore", "Bring hidden windows back"),
     ("desktop", "Show the desktop"),
+    ("overview", "Show all workspaces at once"),
     ("float", "Float the window, or tile it again"),
     ("flip", "Tiles beside or below each other"),
     ("tiling next", "Next layout for the tiles"),
@@ -529,6 +531,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "minimize" => A::Minimize,
         "restore" => A::RestoreAll,
         "desktop" => A::Desktop,
+        "overview" => A::Overview,
         "show" => return rest.parse().map(A::Show).map_err(|_| format!("show needs the number of a window, as runewm msg json has it, got {rest:?}")),
         "drag" => A::Drag,
         "stretch" => A::Stretch,

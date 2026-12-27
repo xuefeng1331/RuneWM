@@ -46,8 +46,8 @@ use crate::{
     ui::{BarPart, bar_strip, cell_at},
 };
 
-const LEFT: u32 = 0x110;
-const MIDDLE: u32 = 0x112;
+pub const LEFT: u32 = 0x110;
+pub const MIDDLE: u32 = 0x112;
 const RIGHT: u32 = 0x111;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -96,6 +96,8 @@ pub enum Action {
     Minimize,
     RestoreAll,
     Desktop,
+    /// all workspaces at once
+    Overview,
     Focus(Dir),
     Push(Dir),
     Go(usize),
@@ -146,6 +148,14 @@ pub enum Action {
     Quit,
 }
 
+impl Action {
+    /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
+    fn over_the_map(&self) -> bool {
+        use Action::*;
+        matches!(self, Overview | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Area {
     Pick,
@@ -164,6 +174,8 @@ enum Held {
     Release(Action),
     /// for the icons on the desktop
     Desk(Keysym),
+    /// for the overview
+    Map(Keysym),
 }
 
 fn vt_key(sym: Keysym) -> Option<Action> {
@@ -178,6 +190,8 @@ pub enum Hit {
     /// A window's frame, or the gap an app leaves inside it (no part).
     Frame(u64, Option<Part>),
     Bar(Option<BarPart>),
+    /// the overview
+    Map,
     /// Over an open menu, or anywhere else while one is open (no line).
     Menu(Option<usize>),
     Note(u32, NotePart),
@@ -204,6 +218,7 @@ impl Rune {
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
             (Action::RestoreAll, _) => self.restore_all(),
+            (Action::Overview, _) => self.toggle_map(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Wallpaper(way), _) => self.next_wallpaper(way),
@@ -311,6 +326,9 @@ impl Rune {
         let open = self.ui.menu.as_ref().map(|m| m.kind);
         let button = self.ui.button.take();
         self.drop_menu();
+        if self.ui.map.as_ref().is_some_and(|m| m.open()) {
+            self.leave_map(self.wm.ws);
+        }
         if open != Some(kind) && self.output.is_some() {
             let (screen, look) = (self.menu_room(), &self.config.look.clone());
             let time = look.menu_time as u32;
@@ -487,7 +505,7 @@ impl Rune {
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
-                Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) => {}
+                Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) | Held::Map(_) => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
         });
@@ -514,7 +532,8 @@ impl Rune {
                 for axis in [Axis::Horizontal, Axis::Vertical] {
                     let steps = event.amount_v120(axis);
                     let amount = event.amount(axis).unwrap_or_else(|| steps.unwrap_or(0.0) * 15.0 / 120.0);
-                    let much = self.config.mouse.scroll as f64;
+                    let mouse = &self.config.mouse;
+                    let much = if event.source() == AxisSource::Finger { mouse.pad_scroll } else { mouse.scroll } as f64;
                     let (amount, steps) = (amount * much, steps.map(|s| s * much));
                     if amount != 0.0 {
                         frame = frame.relative_direction(axis, event.relative_direction(axis)).value(axis, amount);
@@ -532,15 +551,21 @@ impl Rune {
             }
             InputEvent::GestureSwipeBegin { event } => {
                 let (time, fingers) = (event.time_msec(), event.fingers());
-                pointer.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time, fingers })
+                if !self.swipe_begins(fingers) {
+                    pointer.gesture_swipe_begin(self, &GestureSwipeBeginEvent { serial, time, fingers })
+                }
             }
             InputEvent::GestureSwipeUpdate { event } => {
                 let (time, delta) = (event.time_msec(), event.delta());
-                pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time, delta })
+                if !self.swipe_goes((delta.x, delta.y)) {
+                    pointer.gesture_swipe_update(self, &GestureSwipeUpdateEvent { time, delta })
+                }
             }
             InputEvent::GestureSwipeEnd { event } => {
                 let (time, cancelled) = (event.time_msec(), event.cancelled());
-                pointer.gesture_swipe_end(self, &GestureSwipeEndEvent { serial, time, cancelled })
+                if !self.swipe_ends(cancelled) {
+                    pointer.gesture_swipe_end(self, &GestureSwipeEndEvent { serial, time, cancelled })
+                }
             }
             InputEvent::GesturePinchBegin { event } => {
                 let (time, fingers) = (event.time_msec(), event.fingers());
@@ -652,6 +677,11 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
             }
+            let map = this.ui.map.as_ref().is_some_and(|m| m.open()) && !this.lock.on;
+            if map && action.as_ref().is_none_or(|a| !a.over_the_map()) {
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(Some(key.modified_sym()).filter(|sym| !sym.is_modifier_key()).map(Held::Map));
+            }
             if let Some(after) = after.filter(|b| !b.on_modifier()) {
                 this.on_release.insert(code, after.action);
                 if action.is_none() {
@@ -698,6 +728,7 @@ impl Rune {
             }
             Some(Held::Release(action)) => self.run(action),
             Some(Held::Desk(sym)) => self.desk_key(sym),
+            Some(Held::Map(sym)) => self.map_key(sym),
             None => {}
         }
         if let Some(action) = tapped {
@@ -796,6 +827,10 @@ impl Rune {
         }
         if let Some(menu) = &self.ui.menu {
             return Hit::Menu(menu.line_at(x, y));
+        }
+        if self.ui.map.as_ref().is_some_and(|m| m.open()) {
+            let bar = self.config.look.bar != crate::config::Bar::Off && bar_strip(&self.config.look, (screen.w, screen.h)).contains((x, y));
+            return if bar { Hit::Bar(self.ui.bar_part((x, y))) } else { Hit::Map };
         }
         let on_layer = |layer: Layer| {
             let map = layer_map_for_output(output);
@@ -912,6 +947,9 @@ impl Rune {
         let pointer = self.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         self.drag_to(at);
+        if self.ui.map.is_some() {
+            self.point_at_map(at.to_i32_floor());
+        }
         if self.holds_desk() {
             self.pull_desk(at.to_i32_floor());
         }
@@ -1000,6 +1038,9 @@ impl Rune {
             if button == LEFT && self.holds_desk() {
                 self.drop_desk();
             }
+            if button == LEFT {
+                self.release_map(self.pointer.current_location().to_i32_floor());
+            }
             if button == self.drag_button {
                 self.drag_button = 0;
             }
@@ -1052,6 +1093,7 @@ impl Rune {
         };
         match (hit, window) {
             (Hit::App(..), _) => return false,
+            (Hit::Map, _) => self.press_map(button, self.pointer.current_location().to_i32_floor()),
             // nothing is there, so it is about the bar itself
             (Hit::Bar(None), _) if button == RIGHT && !self.lock.on => self.act(Act::Page("Bar")),
             (Hit::Bar(Some(BarPart::Tray(id))), _) => self.press_tray(*id, button == LEFT, button == MIDDLE),
@@ -1078,6 +1120,7 @@ impl Rune {
                     self.change("window_mode", if free { "tiles" } else { "free" });
                 }
                 BarPart::Tiling => self.change_tiling(Err(1)),
+                BarPart::Overview => self.toggle_map(),
                 BarPart::Apps => self.open_menu(Kind::Apps),
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Settings => self.open_menu(Kind::Settings),

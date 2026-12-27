@@ -192,6 +192,12 @@ pub struct Shot {
     size: Size<i32, Logical>,
 }
 
+impl Shot {
+    pub fn size(&self) -> Size<i32, Logical> {
+        self.size
+    }
+}
+
 const SHADES: &str = " .:-=+*#%@";
 
 /// What the shaders need besides the picture.
@@ -369,6 +375,12 @@ impl Fx {
     pub fn plain(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>) -> Elem {
         let round = clip.filter(|c| c.radius > 0.0);
         self.element(shot, at, alpha, round, self.clip.as_ref().filter(|_| round.is_some()).map(|p| (p.clone(), Vec::new())))
+    }
+
+    /// Only a part of it.
+    pub fn part(&self, shot: &Shot, part: Px, at: Px, alpha: f32) -> Elem {
+        let src = Rectangle::new((part.loc.x as f64, part.loc.y as f64).into(), (part.size.w as f64, part.size.h as f64).into());
+        Shown { id: Id::new(), shot: shot.clone(), src, at: at.to_physical(1), alpha, clip: None, program: None, commit: CommitCounter::from(self.frame) }.into()
     }
 
     fn element(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>, program: Option<(GlesTexProgram, Vec<Uniform<'static>>)>) -> Elem {

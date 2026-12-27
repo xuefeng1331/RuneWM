@@ -159,7 +159,7 @@ pub struct Rune {
     /// what the pointer was last seen on
     pub hover: Hit,
     /// the next picture of an animated cursor is on its way, or the next bit of snow
-    pub timers: [bool; 5],
+    pub timers: [bool; 6],
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
@@ -214,6 +214,8 @@ pub struct Rune {
     pub widgets: Vec<crate::modules::Module>,
     /// the pointer is in a corner that does something
     pub corner: bool,
+    /// fingers that move over a touchpad
+    pub swipe: Option<crate::swipe::Swipe>,
     /// when the wallpaper last changed by itself
     pub paper_since: Duration,
     /// the user's own parts of the bar
@@ -362,10 +364,11 @@ impl Rune {
             news: News::default(),
             drag: None,
             hover: Hit::Nothing,
-            timers: [false; 5],
+            timers: [false; 6],
             desk: Default::default(),
             widgets: Vec::new(),
             corner: false,
+            swipe: None,
             paper_since: Duration::ZERO,
             repeat: None,
             poke_stats: None,

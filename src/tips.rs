@@ -70,6 +70,7 @@ impl Ui {
             },
             BarPart::Brightness => s.light.map_or(String::new(), |n| format!("Brightness {n}%")),
             BarPart::Notifications => match signs.missed { _ if signs.quiet => "Do not disturb".into(), 0 => "No new notifications".into(), 1 => "1 new notification".into(), n => format!("{n} new notifications") },
+            BarPart::Overview => "All workspaces".into(),
             BarPart::Tiling => format!("Layout: {}", signs.tiling.1),
             BarPart::WindowMode => if signs.free { "Free windows" } else { "Tiles" }.into(),
             BarPart::Ime => "Input method".into(),

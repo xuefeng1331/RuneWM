@@ -34,6 +34,7 @@ pub enum BarPart {
     Notifications,
     WindowMode,
     Tiling,
+    Overview,
     Ime,
     Settings,
     Power,
@@ -390,6 +391,7 @@ impl Ui {
                 let icon = match n { _ if quiet => '\u{f009b}', 0 => '\u{f009a}', _ => '\u{f009e}' };
                 (sign(icon, if n > 0 { n.min(99).to_string() } else { String::new() }, !quiet && n > 0), Some(BarPart::Notifications))
             }
+            Module::Overview => (vec![Icon('\u{f0570}', t.text)], Some(BarPart::Overview)),
             Module::Tiling => (vec![Text(self.signs.tiling.0.into(), t.text, true)], Some(BarPart::Tiling)),
             Module::WindowMode => (vec![Icon(if self.signs.free { '\u{f05b2}' } else { '\u{f0574}' }, t.text)], Some(BarPart::WindowMode)),
             Module::Ime if self.signs.ime.is_empty() => return None,

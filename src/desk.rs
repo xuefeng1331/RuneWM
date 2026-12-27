@@ -557,7 +557,7 @@ impl Rune {
         let (right, bottom) = (at.x >= size.w as f64 - 1.0, at.y >= size.h as f64 - 1.0);
         let corner = match (left, top, right, bottom) { (true, true, ..) => 0, (_, true, true, _) => 1, (_, _, true, true) => 2, (true, _, _, true) => 3, _ => 4 };
         let was = std::mem::replace(&mut self.corner, corner < 4);
-        let Some(text) = self.config.corners.get(corner).filter(|t| !was && !t.is_empty()) else { return };
+        let Some(text) = self.config.deeds[..4].get(corner).filter(|t| !was && !t.is_empty()) else { return };
         // not in the middle of something else, and not in a game
         if self.lock.on || self.drag.is_some() || self.holds_desk() || self.pointer.is_grabbed() || self.wm.has_fullscreen() || !self.held_buttons.is_empty() {
             return;
