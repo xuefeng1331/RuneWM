@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle},
     layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
@@ -648,11 +648,23 @@ pub const PAGES: &[Page] = &[
             s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min|never"), "Films and games keep it on"),
             s("suspend_after", "Sleep after", n(0.0, 1440.0, 5.0, "min|never"), "The computer sleeps until you wake it"),
         ]),
+        g("Screenshots", &[
+            s("shots_save", "Save them", ON, "As a file, in the folder below"),
+            s("shots_folder", "Folder", Text, "It is made if it isn't there yet").note("a path such as ~/Pictures/Shots").empty("Screenshots, in your pictures").when("shots_save=on"),
+            s("shots_name", "File name", Ideas(&["%Y-%m-%d_%H-%M-%S", "Screenshot %d-%m-%Y %H.%M.%S", "shot-%s"]), "Letters after a % stand for the date and the time").when("shots_save=on")
+                .note("as for the program date"),
+            s("shots_copy", "Copy them", ON, "So you can paste them right away"),
+            s("shots_pointer", "With the pointer", ON, "The arrow of the mouse is in the picture, too"),
+            s("shots_delay", "Wait before", n(0.0, 30.0, 1.0, "s|no"), "Time to open a menu that should be in the picture"),
+            s("shots_note", "Say when it is done", ON, "A notification with the name of the file"),
+            s("shots_then", "Open with", Ideas(&["", "satty -f", "swappy -f", "gimp"]), "A program to draw on it, right after it was taken").empty("nothing"),
+        ]),
     ]},
     Page { name: "Sound", icon: '\u{f057e}', groups: &[
         g("Speakers", &[
             s("speakers", "Speakers", Pick(List::Speakers), "Where the sound comes out").live(),
             s("speakers_volume", "Volume", n(0.0, 100.0, 5.0, "%|silent"), "The volume keys change it too").live(),
+            s("volume_most", "Loudest", n(20.0, 150.0, 5.0, "%"), "The keys and the wheel stop here; over 100 can sound bad"),
         ]),
         g("Microphone", &[
             s("microphone", "Microphone", Pick(List::Microphones), "What programs listen to").live(),
@@ -677,6 +689,16 @@ pub const PAGES: &[Page] = &[
             s("notes_warn_time", "Warnings stay for", n(0.0, 600.0, 10.0, "s|until you click"), "Things that can't wait, such as an empty battery"),
             s("notes_wait", "Wait while you read", ON, "They stay as long as the pointer is on one"),
             s("notes_countdown", "Time that is left", Names(Countdown::NAMES), "A line that gets shorter, or letters that run out"),
+        ]),
+        g("Quick display", &[
+            s("quick", "Show it", Names(QuickShow::NAMES), "After a key for the volume or the light, for a moment"),
+            s("quick_for", "What it shows", Text, "Volume, mic, brightness, language, caps and workspace").when("quick!=off")
+                .note("some of the words volume, mic, brightness, language, caps and workspace"),
+            s("quick_at", "Place", Names(QuickAt::NAMES), "It stands upright at the left and at the right").when("quick!=off"),
+            s("quick_style", "Style", Names(QuickStyle::NAMES), "Runes light up one after the other").when("quick!=off"),
+            s("quick_letters", "Its letters", Ideas(&["█░", "▮▯", "●○", "■□", "◆◇", "=-", "#."]), "A full one, and an empty one").when("quick!=off&quick_style=blocks"),
+            s("quick_length", "Length", n(6.0, 60.0, 2.0, ""), "In letters").when("quick!=off&quick_style!=number"),
+            s("quick_time", "Time on screen", n(0.5, 10.0, 0.5, "s"), "It starts again with every key").when("quick!=off"),
         ]),
         g("Do not disturb", &[
             s("quiet", "Do not disturb", ON, "Only warnings come through"),

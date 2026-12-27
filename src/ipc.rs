@@ -211,6 +211,9 @@ impl Rune {
         if let Some(tip) = self.ui.tip.as_ref().filter(|t| !t.says.is_empty()) {
             let _ = writeln!(out, "tip {} {}", rect(tip.rect), tip.says);
         }
+        if let Some(gauge) = &self.ui.gauge {
+            let _ = writeln!(out, "quick {} {}", rect(gauge.rect), gauge.words);
+        }
         for line in self.desk.says(&self.config, self.menu_room()) {
             let _ = writeln!(out, "{line}");
         }

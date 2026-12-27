@@ -704,6 +704,7 @@ impl Rune {
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
         let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
+        *moving |= ui.draw_quick(config, size, wm.ws, fonts, now);
         let tip = ui.draw_tip(wm, look, bar, screen, fonts, now);
         let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
         crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config), config, hot_note, fonts, now);
@@ -782,6 +783,15 @@ impl Rune {
             if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_)) {
                 shade = shade.max(if menu.demo.is_some() { 1.0 } else { t });
             }
+        }
+        if let Some(gauge) = &ui.gauge {
+            let edge = crate::quick::edge(config.quick.at, size);
+            let (effect, t, run) = match gauge.going {
+                Some(run) => (look.cards().1, 1.0 - run.at(now), run),
+                None => (look.cards().0, gauge.came.at(now), gauge.came),
+            };
+            let course = pen.course(look.notes_from, gauge.rect, Some(edge), Some(run));
+            pen.appear(effect, course, &gauge.picture.buffer, gauge.rect, t, &mut out);
         }
         if let Some(tip) = ui.tip.as_ref().filter(|_| tip) {
             picture(pen.renderer, &tip.picture.buffer, tip.rect.loc, None, 1.0, &mut out);

@@ -87,7 +87,11 @@ pub fn start(handle: &LoopHandle<'static, Rune>) -> Poke {
             && state.ui.stats != stats
         {
             state.warn_of_battery(state.ui.stats.battery, stats.battery);
-            state.ui.stats = stats;
+            let old = std::mem::replace(&mut state.ui.stats, stats);
+            // what a key just did is shown already, and this may be from before it
+            if crate::input::ASKED.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                state.ui.stats.sound = old.sound;
+            }
             state.queue_redraw();
         }
     });

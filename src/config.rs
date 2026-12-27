@@ -145,6 +145,10 @@ named!(/// Where notifications show up.
     Corner { TopRight = "topright", Top = "top", TopLeft = "topleft", BottomRight = "bottomright", Bottom = "bottom", BottomLeft = "bottomleft" });
 named!(NoteStyle { Card = "card", Small = "small", Line = "line" });
 named!(NotePicture { Off = "off", Picture = "picture", Letters = "letters" });
+named!(/// When the quick display comes after a key.
+    QuickShow { Auto = "auto", On = "on", Off = "off" });
+named!(QuickStyle { Blocks = "blocks", Line = "line", Runes = "runes", Number = "number" });
+named!(QuickAt { Bottom = "bottom", Top = "top", Middle = "middle", Left = "left", Right = "right" });
 named!(Countdown { Off = "off", Line = "line", Letters = "letters" });
 
 impl Frame {
@@ -198,6 +202,51 @@ impl Default for Cards {
             style: NoteStyle::Card, width: 400, lines: 5, most: 20, picture: NotePicture::Off, countdown: Countdown::Off, wait: true, own_time: true, warn_time: 0,
             group: false, gap: 0, margin: 0, quiet_full: false, quiet_hours: Night::Off, quiet_apps: String::new(),
         }
+    }
+}
+
+/// The display that comes for a moment after a key for the volume or the light.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Quick {
+    pub show: QuickShow,
+    /// for which things, by their names
+    pub of: String,
+    pub style: QuickStyle,
+    /// a full one and an empty one
+    pub letters: String,
+    pub at: QuickAt,
+    /// letters
+    pub length: i32,
+    /// seconds
+    pub time: f32,
+}
+
+impl Default for Quick {
+    fn default() -> Self {
+        Self { show: QuickShow::Auto, of: "volume mic brightness language".into(), style: QuickStyle::Blocks, letters: "█░".into(), at: QuickAt::Bottom, length: 20, time: 1.5 }
+    }
+}
+
+/// Pictures of the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shots {
+    /// empty is Screenshots in the folder for pictures
+    pub folder: String,
+    /// as for `date`
+    pub name: String,
+    pub save: bool,
+    pub copy: bool,
+    pub pointer: bool,
+    /// seconds
+    pub delay: i32,
+    pub note: bool,
+    /// a program that gets the file
+    pub then: String,
+}
+
+impl Default for Shots {
+    fn default() -> Self {
+        Self { folder: String::new(), name: "%Y-%m-%d_%H-%M-%S".into(), save: true, copy: true, pointer: false, delay: 0, note: true, then: String::new() }
     }
 }
 
@@ -780,6 +829,10 @@ pub struct Config {
     pub night_theme: String,
     pub night_wallpaper: String,
     pub night_hours: Night,
+    pub quick: Quick,
+    pub shots: Shots,
+    /// percent the speakers may reach
+    pub volume_most: i32,
     /// the theme and the wallpaper of the day, while the others are on
     day: Option<(theme::Theme, String)>,
     pub runesmith: bool,
@@ -1066,7 +1119,7 @@ impl Default for Config {
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
-            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
@@ -1269,6 +1322,10 @@ fields! {
     "wallpaper_time" => look.wallpaper_time,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
+    "quick" => quick.show, "quick_for" => quick.of, "quick_style" => quick.style, "quick_letters" => quick.letters, "quick_at" => quick.at,
+    "quick_length" => quick.length, "quick_time" => quick.time, "volume_most" => volume_most,
+    "shots_folder" => shots.folder, "shots_name" => shots.name, "shots_save" => shots.save, "shots_copy" => shots.copy, "shots_pointer" => shots.pointer,
+    "shots_delay" => shots.delay, "shots_note" => shots.note, "shots_then" => shots.then,
     "night_theme" => night_theme, "night_wallpaper" => night_wallpaper, "night_hours" => night_hours,
     "descriptions" => descriptions, "runesmith" => runesmith,
 }
@@ -1327,6 +1384,9 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
         "apps_web" if !value.is_empty() && !["https://", "http://"].iter().any(|s| value.starts_with(s)) => Some("needs an address that ends where the words go, such as https://duckduckgo.com/?q="),
         "power_items" if value.split_whitespace().next().is_none() || value.split_whitespace().any(|w| crate::menu::Power::named(w).is_none()) =>
             Some("needs some of the words lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
+        "quick_for" if words.iter().any(|w| crate::quick::Level::named(w).is_none()) => Some("needs some of the words volume, mic, brightness, language, caps and workspace"),
+        "quick_letters" if !narrow || value.chars().count() != 2 => Some("needs two narrow letters: a full one and an empty one"),
+        "shots_name" if value.is_empty() || value.contains('/') => Some("needs a name without a /, such as %Y-%m-%d_%H-%M-%S"),
         "frame_text" if !narrow || value.chars().count() != 8 => Some("needs eight narrow letters, from the top left corner around"),
         "button_text" if words.len() != 3 || words.iter().any(|w| !(1..=5).contains(&text_cols(w))) => {
             Some("needs three short words: minimize, maximize and close")

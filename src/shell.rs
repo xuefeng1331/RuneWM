@@ -1133,6 +1133,7 @@ impl Rune {
         self.arrange();
         self.refocus();
         self.pointer_moved();
+        self.quick(crate::quick::Level::Workspace);
     }
 
     /// The fingers that held the workspaces are gone.

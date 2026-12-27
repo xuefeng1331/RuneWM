@@ -1,6 +1,6 @@
 //! Keyboard and mouse: shortcuts, dragging windows, and handing the rest to apps.
 
-use std::time::Duration;
+use std::{sync::atomic::{AtomicUsize, Ordering::SeqCst}, time::Duration};
 
 use smithay::{
     backend::input::{
@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::{BarWheel, Config, Effect},
+    config::{BarWheel, Config, Effect, Shots},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -38,6 +38,7 @@ use crate::{
     looks,
     menu::{Choice, Key, Kind, Menu, Power},
     panel::{Around, Panel},
+    quick::Level,
     motion::Run,
     notes::{Gone, NotePart},
     settings::{self, What},
@@ -46,6 +47,9 @@ use crate::{
     text::{CH, CW},
     ui::{BarPart, bar_strip, cell_at},
 };
+
+/// How many changes of the sound are still being made. Until then an answer about it is an old one.
+pub static ASKED: AtomicUsize = AtomicUsize::new(0);
 
 pub const LEFT: u32 = 0x110;
 pub const MIDDLE: u32 = 0x112;
@@ -182,6 +186,41 @@ enum Held {
     Map(Keysym),
 }
 
+/// What the shell has to do for a picture of the screen; `region` says which part.
+fn picture_script(region: &str, set: &Shots) -> String {
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
+    // one of them it has to be, or the picture is lost
+    let copy = set.copy || !set.save && set.then.is_empty();
+    let folder = match set.folder.strip_prefix("~/") {
+        _ if set.folder.is_empty() => "\"$(xdg-user-dir PICTURES)/Screenshots\"".into(),
+        Some(rest) => format!("\"$HOME\"/{}", quoted(rest)),
+        None => quoted(&set.folder),
+    };
+    let folder = if set.save { folder } else { "\"$XDG_RUNTIME_DIR/runewm-shots\"".into() };
+    let name = if set.save { set.name.as_str() } else { "%s" };
+    let done = match (set.save, copy) { (true, true) => "Saved and copied", (true, false) => "Saved", (false, true) => "Copied", _ => "Taken" };
+    let mut script = format!("set --; {region}\ndir={folder}; name={}; mkdir -p \"$dir\"\n", quoted(name));
+    // two within a second are two pictures
+    script += "base=\"$dir/$(date +\"$name\")\"; file=\"$base.png\"; n=1; while [ -e \"$file\" ]; do n=$((n + 1)); file=\"${base}_$n.png\"; done\n";
+    if set.delay > 0 {
+        script += &format!("sleep {}\n", set.delay);
+    }
+    script += &format!("if grim {}\"$@\" \"$file\"; then\n", if set.pointer { "-c " } else { "" });
+    if set.note {
+        script += &format!("notify-send -a Screenshot '{done}' {} &\n", if set.save { "\"$file\"" } else { "''" });
+    }
+    if copy {
+        script += "wl-copy -t image/png < \"$file\"\n";
+    }
+    if !set.then.is_empty() {
+        script += &format!("{} \"$file\"\n", set.then);
+    }
+    if !set.save {
+        script += "rm -f \"$file\"; rmdir \"$dir\"\n";
+    }
+    script + "else\nnotify-send -a Screenshot -u critical 'The screenshot failed'\nfi"
+}
+
 fn vt_key(sym: Keysym) -> Option<Action> {
     let first = keysyms::KEY_XF86Switch_VT_1;
     (first..=keysyms::KEY_XF86Switch_VT_12).contains(&sym.raw()).then(|| Action::Vt((sym.raw() - first + 1) as i32))
@@ -235,7 +274,13 @@ impl Rune {
             (Action::Power, _) => self.open_menu(Kind::Power),
             (Action::Settings, _) => self.open_menu(Kind::Settings),
             (Action::Run(command), _) => self.spawn(&command),
-            (Action::Set(key, value), _) => self.change(&key, &value),
+            (Action::Set(key, value), _) => {
+                self.change(&key, &value);
+                if key == "brightness" {
+                    self.ui.stats.light = self.ui.stats.light.map(|_| self.config.screen.brightness);
+                    self.quick(Level::Brightness);
+                }
+            }
             (Action::Many(all), _) => all.into_iter().for_each(|one| self.run(one)),
             (Action::Mode(mode), _) => self.set_mode(mode),
             (Action::Drag, _) => if let Some(id) = self.under_mouse() { self.start_move(id) },
@@ -246,12 +291,27 @@ impl Rune {
             (Action::Screenshot(area), _) => self.take_picture(area),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
+                let most = self.config.volume_most;
                 let change = format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' });
-                self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", &change]);
+                self.audio(&["set-volume", "-l", &format!("{}", most as f32 / 100.0), "@DEFAULT_AUDIO_SINK@", &change]);
+                // what will come of it can be seen before it is done
+                self.hear_first(false, |volume, _| *volume = (*volume as i32 + by).clamp(0, most.max(*volume as i32)) as u32);
+                self.quick(Level::Volume);
             }
-            (Action::Mute, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]),
-            (Action::MuteMic, _) => self.audio(&["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]),
-            (Action::Language(by), _) => self.next_language(by),
+            (Action::Mute, _) => {
+                self.audio(&["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
+                self.hear_first(false, |_, muted| *muted = !*muted);
+                self.quick(Level::Volume);
+            }
+            (Action::MuteMic, _) => {
+                self.audio(&["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"]);
+                self.hear_first(true, |_, muted| *muted = !*muted);
+                self.quick(Level::Mic);
+            }
+            (Action::Language(by), _) => {
+                self.next_language(by);
+                self.quick(Level::Language);
+            }
             (Action::Player(what), _) => self.spawn(&format!("playerctl {what}")),
             (_, None) => {}
             (Action::Close, Some(id)) => self.close(id),
@@ -281,7 +341,7 @@ impl Rune {
     /// Saves a picture of the screen and puts it on the clipboard, with grim and slurp.
     fn take_picture(&self, area: Area) {
         let region = match area {
-            Area::Pick => "at=$(slurp -d) || exit; set -- -g \"$at\"".into(),
+            Area::Pick => String::from("at=$(slurp -d) || exit; set -- -g \"$at\""),
             Area::Screen => String::new(),
             Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
                 Some(win) => {
@@ -293,17 +353,16 @@ impl Rune {
                 None => String::new(),
             },
         };
-        self.spawn(&format!(
-            "set --; {region}
-            dir=\"$(xdg-user-dir PICTURES)/Screenshots\"; mkdir -p \"$dir\"
-            file=\"$dir/$(date +%Y-%m-%d_%H-%M-%S).png\"
-            if grim \"$@\" \"$file\"; then
-                notify-send -a Screenshot 'Saved and copied' \"$file\" &
-                wl-copy -t image/png < \"$file\"
-            else
-                notify-send -a Screenshot -u critical 'The screenshot failed'
-            fi"
-        ));
+        self.spawn(&picture_script(&region, &self.config.shots));
+    }
+
+    /// Changes what the bar says about the speakers, or the microphone, until the real answer comes.
+    fn hear_first(&mut self, mic: bool, change: impl FnOnce(&mut u32, &mut bool)) {
+        let sound = &mut self.ui.stats.sound;
+        if let Some(id) = if mic { &sound.microphones } else { &sound.speakers }.iter().find(|d| d.on).map(|d| d.id) {
+            sound.show(id, change);
+        }
+        self.queue_redraw();
     }
 
     /// Runs wpctl, then has the bar show what came of it.
@@ -311,10 +370,12 @@ impl Rune {
         let mut command = std::process::Command::new("wpctl");
         command.args(args).stdin(std::process::Stdio::null());
         let poke = self.poke_stats.clone();
+        ASKED.fetch_add(1, SeqCst);
         std::thread::spawn(move || {
             if let Err(err) = command.status() {
                 tracing::warn!("wpctl: {err}");
             }
+            ASKED.fetch_sub(1, SeqCst);
             poke.map(|p| p.send(()))
         });
     }
@@ -741,6 +802,10 @@ impl Rune {
                 None => FilterResult::Forward,
             }
         });
+        let caps = self.keyboard.modifier_state().caps_lock;
+        if std::mem::replace(&mut self.ui.caps, caps) != caps {
+            self.quick(Level::Caps);
+        }
         match did.flatten() {
             Some(Held::Menu(key)) => {
                 if state == KeyState::Pressed && key.repeats() {
@@ -1456,5 +1521,21 @@ mod tests {
     fn screens_of_the_system() {
         assert_eq!(vt_key(Keysym::XF86_Switch_VT_3), Some(Action::Vt(3)));
         assert_eq!(vt_key(Keysym::F3), None);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn scripts_are_shell() {
+        let evil = Shots { folder: "~/a'b $(touch x)".into(), name: "it's %Y $(touch y)".into(), then: "satty -f".into(), delay: 3, pointer: true, ..Default::default() };
+        for set in [Shots::default(), evil.clone(), Shots { save: false, copy: false, then: String::new(), ..evil }] {
+            let script = picture_script("set -- -g '0,0 5x5'", &set);
+            let ok = std::process::Command::new("sh").args(["-n", "-c", &script]).status().unwrap().success();
+            assert!(ok, "{script}");
+            assert!(!script.contains("\"$(touch") && (set.save || script.contains("wl-copy")), "{script}");
+        }
     }
 }

@@ -47,6 +47,9 @@ pub struct Ui {
     pub intro: Option<Intro>,
     /// how everything looked before, on its way out
     pub shed: Option<(Shot, Run)>,
+    pub gauge: Option<crate::quick::Gauge>,
+    /// whether Caps Lock is on
+    pub caps: bool,
     /// a whole look is being put on
     pub dressing: bool,
     /// how many parts of a picture are menus and the like
@@ -90,7 +93,7 @@ impl Default for Ui {
     fn default() -> Self {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
-            paper_key: None, intro: None, shed: None, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
+            paper_key: None, intro: None, shed: None, gauge: None, caps: false, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
         }

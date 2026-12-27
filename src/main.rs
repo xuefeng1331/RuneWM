@@ -33,6 +33,7 @@ mod notes;
 mod overview;
 mod panel;
 mod players;
+mod quick;
 mod render;
 mod rules;
 mod screencopy;
