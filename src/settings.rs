@@ -33,6 +33,7 @@ pub enum What {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum List {
     Fonts,
+    Themes,
     Cursors,
     Layouts,
     KeyOptions,
@@ -166,7 +167,9 @@ const OF_LETTERS: &str = "wallpaper=mountains|aurora|ocean|city|yggdrasil|stars|
 const OF_LETTERSCAPES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain&wallpaper_as=letters";
 
 pub const PAGES: &[Page] = &[
-    Page { name: "Look", icon: '\u{f03d8}', groups: &[
+    // it has no settings of its own: a gallery of whole desktops, see `looks`
+    Page { name: "Looks", icon: '\u{f0068}', groups: &[] },
+    Page { name: "Theme", icon: '\u{f03d8}', groups: &[
         g("Theme", &[
             s("theme", "Theme", Theme, "All colors of the desktop at once")
                 .note("a theme of yours is a file in the folder themes beside this one, with colors like the ones below"),
@@ -174,6 +177,11 @@ pub const PAGES: &[Page] = &[
                 .note("a font where all letters are equally wide"),
             s("letters", "Runeset", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦", "♠♥♦♣", "アイウエオカキ"]),
                 "The letters that windows and menus are made of as they appear").empty("ᚠᚢᚦᚨᚱᚲ, the runes"),
+        ]),
+        g("Day and night", &[
+            s("night_theme", "Theme at night", Pick(List::Themes), "Takes turns with the theme above, by the clock").empty("the same"),
+            s("night_wallpaper", "Wallpaper at night", Pick(List::Pictures), "Takes turns with the wallpaper of the day").empty("the same"),
+            s("night_hours", "Night is", Ideas(&["19:00-07:00", "18:00-06:00", "22:00-08:00"]), "When the night begins and ends").when("night_theme!=|night_wallpaper!="),
         ]),
         g("Colors", &[
             s("accent", "Accent", Colour, "The active window, buttons and everything that is marked").note("your own colors, on top of the theme"),

@@ -88,6 +88,7 @@ def test_settings_menu(n):
     surface = lambda: n.pixel(24, 8)  # the first pill of the bar
     assert surface() == (0x13, 0x1a, 0x27)
     n.click(*n.bar("settings"))
+    n.keys("tab")
     assert n.menu()[0][2] == "Settings" and n.menu()[2][2] == "* Theme yuki", n.menu()
     n.keys("right")
     n.until(lambda: n.menu()[2][2] == "* Theme mocha", "the next theme")

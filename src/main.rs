@@ -22,6 +22,7 @@ mod keys;
 mod launch;
 mod layout;
 mod lists;
+mod looks;
 mod lock;
 mod menu;
 mod modules;
@@ -233,6 +234,9 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         let now = (since().as_secs() / 60, stats::clock(&format));
         if now != shown {
             shown = now;
+            if state.config.is_late() {
+                state.reload();
+            }
             state.queue_redraw();
         }
         TimeoutAction::ToDuration(to_next())

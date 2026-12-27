@@ -1,0 +1,17 @@
+theme = amber
+wallpaper = runes
+snow = off
+frame = retro
+frame_text = ╔═╗║╝═╚║
+gaps = 0
+shadow = 0
+title = center
+title_text = ╡ {title} ╞
+buttons = text
+button_text = ▁ ▢ ✕
+bar = bottom
+bar_style = slim
+menu_mark = invert
+open = slide
+close = fade
+curve = 0 0 1 1

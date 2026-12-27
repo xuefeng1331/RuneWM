@@ -776,6 +776,12 @@ pub struct Config {
     pub look: Look,
     /// what the settings window shows of itself
     pub descriptions: bool,
+    /// other colours and another wallpaper after sunset
+    pub night_theme: String,
+    pub night_wallpaper: String,
+    pub night_hours: Night,
+    /// the theme and the wallpaper of the day, while the others are on
+    day: Option<(theme::Theme, String)>,
     pub runesmith: bool,
     /// what the file says about settings that can be there many times, word for word; and whether an included file says it
     lines: Vec<(&'static str, String, bool)>,
@@ -1060,7 +1066,7 @@ impl Default for Config {
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
-            descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
@@ -1263,6 +1269,7 @@ fields! {
     "wallpaper_time" => look.wallpaper_time,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
+    "night_theme" => night_theme, "night_wallpaper" => night_wallpaper, "night_hours" => night_hours,
     "descriptions" => descriptions, "runesmith" => runesmith,
 }
 
@@ -1418,7 +1425,7 @@ impl Config {
         Ok(())
     }
 
-    fn parse(text: &str) -> (Self, Vec<String>) {
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
         let source::Source { mut lines, words, files, mut wrong, .. } = source::read(text, &Self::dir());
         let mut config = Self { words, included: files, ..Self::default() };
         // the first `start` takes the place of the usual ones
@@ -1432,6 +1439,7 @@ impl Config {
                 wrong.push((line.n, format!("{}: {why}", line.at)));
             }
         }
+        config.nightfall();
         wrong.sort_by_key(|(n, _)| *n);
         (config, wrong.into_iter().map(|(_, why)| why).collect())
     }
@@ -1459,6 +1467,7 @@ impl Config {
                 }
                 return Ok(());
             }
+            What::Pick(settings::List::Themes) if !value.is_empty() => { theme::load(value)?; }
             What::Names(names) if !names.contains(&value) => return one_of(names),
             What::Number(from, to, ..) if !value.parse::<f32>().is_ok_and(|n| (from..=to).contains(&n)) => {
                 return Err(format!("{key} must be {from} to {to}, got {value:?}"));
@@ -1681,6 +1690,9 @@ impl Config {
         if key == "theme" {
             return self.look.theme_name.clone();
         }
+        if self.day.is_some() && (key == "wallpaper" || self.is_colour(key)) {
+            return self.daylight().value(key);
+        }
         if let Some(side) = SIDES.iter().position(|s| *s == key) {
             return self.look.modules[side].iter().map(|m| self.look.part_name(*m)).collect::<Vec<_>>().join(" ");
         }
@@ -1724,10 +1736,58 @@ impl Config {
         self.checked(key, &new)
     }
 
+    pub fn is_colour(&self, key: &str) -> bool {
+        key == "theme" || COLOURS.contains(&key)
+    }
+
+    /// As it says in the file, whatever the time is.
+    fn daylight(&self) -> Self {
+        let mut then = self.clone();
+        if let Some((theme, wallpaper)) = then.day.take() {
+            (then.look.theme, then.look.wallpaper) = (theme, wallpaper);
+        }
+        then
+    }
+
+    /// Whether the other theme should be on now.
+    pub fn is_night(&self) -> bool {
+        !(self.night_theme.is_empty() && self.night_wallpaper.is_empty()) && self.night_hours.now(crate::stats::minute_of_day())
+    }
+
+    /// Whether what is on is for another time of the day.
+    pub fn is_late(&self) -> bool {
+        self.is_night() != self.day.is_some()
+    }
+
+    /// When the night ends, while it is one.
+    pub fn dawn(&self) -> Option<String> {
+        self.day.as_ref()?;
+        Some(self.night_hours.text().split_once('-').map_or("morning".into(), |(_, end)| end.to_string()))
+    }
+
+    fn nightfall(&mut self) {
+        if !self.is_night() {
+            return;
+        }
+        self.day = Some((self.look.theme, self.look.wallpaper.clone()));
+        if let Some(theme) = Some(&self.night_theme).filter(|t| !t.is_empty()).and_then(|name| theme::load(name).ok()) {
+            self.look.theme = theme;
+        }
+        if !self.night_wallpaper.is_empty() {
+            self.look.wallpaper.clone_from(&self.night_wallpaper);
+        }
+    }
+
+    /// The same settings, but for one.
+    pub fn with(&self, key: &str, value: &str) -> Result<Self, String> {
+        let mut then = self.daylight();
+        then.set(key, value, true).map(|()| then)
+    }
+
     /// A value as it would stand in the file, if the setting can have it.
     pub fn checked(&self, key: &str, value: &str) -> Result<String, String> {
         let value = value.replace(['\n', '\r'], " ").trim().to_string();
-        let mut then = self.clone();
+        let mut then = self.daylight();
         then.set(key, &value, true)?;
         // a colour goes back to the theme's with nothing
         Ok(if value.is_empty() { value } else { then.value(key) })
@@ -1821,7 +1881,7 @@ impl Config {
         saved.map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    fn rewrite(change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
+    pub fn rewrite(change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
         // through a link, for people who keep their settings somewhere else
         let path = Self::path();
         let path = std::fs::canonicalize(&path).unwrap_or(path);
@@ -1850,7 +1910,7 @@ fn mentions(line: &str, key: &str) -> bool {
 }
 
 /// `text` with one setting changed: where it is set, else where it is mentioned in a comment, else at the end.
-fn with(text: &str, key: &str, value: &str) -> String {
+pub fn with(text: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<&str> = text.lines().collect();
     let line = format!("{key} = {value}");
     let line = line.trim_end();
@@ -1864,7 +1924,7 @@ fn with(text: &str, key: &str, value: &str) -> String {
 }
 
 /// `text` with these lines for `key` and no others: where the first one was, else below where it is mentioned, else at the end.
-fn with_all(text: &str, key: &str, values: &[String]) -> String {
+pub fn with_all(text: &str, key: &str, values: &[String]) -> String {
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     let at = lines.iter().position(|l| sets(l, key)).or_else(|| lines.iter().rposition(|l| mentions(l, key)).map(|i| i + 1)).unwrap_or(lines.len());
     lines.retain(|l| !sets(l, key));
@@ -1878,7 +1938,7 @@ fn with_all(text: &str, key: &str, values: &[String]) -> String {
 }
 
 /// Every setting with its default, commented out.
-fn template() -> String {
+pub fn template() -> String {
     let usual = Config::default();
     settings::template(|key| match key {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
@@ -1917,6 +1977,20 @@ mod tests {
     fn colours_count_on_top_of_the_theme() {
         let t = read("accent = #010203\ntheme = nord").look.theme;
         assert_eq!((t.accent, t.text), (0x010203, theme::named("nord").unwrap().text));
+    }
+
+    /// The night changes what is seen, not what is in the file.
+    #[test]
+    fn nights() {
+        let hour = |from: i32| { let m = (crate::stats::minute_of_day() + from * 60).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) };
+        let night = read(&format!("theme = paper\naccent = #010203\nwallpaper = city\nnight_theme = nord\nnight_wallpaper = stars\nnight_hours = {}-{}\n", hour(-1), hour(1)));
+        assert_eq!((night.look.theme, night.look.wallpaper.as_str()), (theme::named("nord").unwrap(), "stars"));
+        assert_eq!(["theme", "accent", "wallpaper", "text"].map(|k| night.value(k)), ["paper", "#010203", "city", "#2f2a24"].map(String::from));
+        assert_eq!((night.checked("accent", "#040506").unwrap(), night.changed("theme", "rose").unwrap()), ("#040506".into(), "rose".into()));
+        assert!(!night.is_late() && night.dawn() == Some(hour(1)));
+        let day = read(&format!("theme = paper\nnight_theme = nord\nnight_hours = {}-{}\n", hour(1), hour(2)));
+        assert!(day.look.theme == theme::named("paper").unwrap() && !day.is_late() && day.dawn().is_none());
+        assert_eq!(Config::parse("night_theme = blue").1.len(), 1);
     }
 
     /// Without the # signs the file must mean exactly what the defaults are.

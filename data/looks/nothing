@@ -1,0 +1,16 @@
+theme = nord
+wallpaper = plain
+snow = off
+signature =
+frame = square
+border = 1
+gaps = 0
+shadow = 0
+title = off
+buttons = off
+bar_style = slim
+menu_mark = invert
+open = off
+close = off
+switch = off
+move_time = 90

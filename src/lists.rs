@@ -54,7 +54,7 @@ pub fn find(list: List) -> Choices {
             let found = files(&[Config::dir()], &["frag", "glsl"], 3);
             std::iter::once((String::new(), "none".into())).chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
-        List::Fonts | List::Speakers | List::Microphones => Vec::new(),
+        List::Fonts | List::Themes | List::Speakers | List::Microphones => Vec::new(),
     }
 }
 

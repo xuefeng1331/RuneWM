@@ -156,6 +156,8 @@ const WORDS: &[(&str, &str)] = &[
     ("language next", "Next keyboard layout"),
     ("language previous", "Previous keyboard layout"),
     ("mode off", "Back to the usual shortcuts"),
+    ("look next", "The next whole look"),
+    ("look back", "The look before this one"),
     ("wallpaper", "Next wallpaper of the folder"),
     ("wallpaper previous", "The wallpaper before this one"),
     ("wallpaper random", "Any other wallpaper of the folder"),
@@ -546,6 +548,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "lock" => A::Lock,
         "mute" => A::Mute,
         "mic" => A::MuteMic,
+        "look" if rest.is_empty() => return Err("look needs the name of one, or next, back or save and a name".into()),
+        "look" => return Ok(A::Look(rest.into())),
         "wallpaper" => return ["", "next", "previous", "random"].into_iter().find(|w| *w == rest).map(A::Wallpaper)
             .ok_or(format!("wallpaper takes next, previous or random, or nothing, got {rest:?}")),
         "notes" => return ["dismiss", "clear", "click", "list"].into_iter().find(|w| *w == rest).map(A::Notes)

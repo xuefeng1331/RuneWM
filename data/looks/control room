@@ -1,0 +1,12 @@
+theme = mocha
+wallpaper = stars
+snow = off
+frame = round
+radius = 6
+gaps = 6
+frame_colors = #a6e3a1 #94e2d5 90deg
+shadow = 12
+title_text = {ws} ᛫ {app}
+bar_style = solid
+bar_height = 34
+graph_length = 16

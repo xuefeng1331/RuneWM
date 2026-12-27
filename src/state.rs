@@ -423,6 +423,9 @@ impl Rune {
             return;
         }
         info!("new settings");
+        if self.ui.dressing || (&config.look.theme_name, config.dawn()) != (&self.config.look.theme_name, self.config.dawn()) {
+            self.shed();
+        }
         self.news.settings += 1;
         if let Some(Err(err)) = self.watch.as_ref().map(|watch| config.watch_files(watch)) {
             warn!("changes to some of the settings need a restart: {err}");

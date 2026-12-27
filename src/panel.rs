@@ -5,12 +5,13 @@ use std::{cell::RefCell, collections::HashMap, time::Duration};
 use crate::{
     apps,
     art::noise,
-    canvas::{Canvas, Px, px},
+    canvas::{self, Canvas, Px, px},
     config::{Config, Look},
     display::{self, Mode, Screen},
     frame,
     keys,
     lists::{self, Choices},
+    looks,
     menu::{Choice, Key},
     motion::{Run, lerp},
     notes::wrap,
@@ -61,6 +62,11 @@ enum Row {
     Open(&'static str, String),
     /// only to be read
     Fact(&'static str, String),
+    /// some of the looks beside each other, from this one on
+    Looks(usize),
+    SaveLook,
+    /// the look before this one
+    LookBack,
     /// this many more were found, but only runesmiths see them
     Hidden(usize),
     /// there is nothing here, and why
@@ -92,6 +98,8 @@ enum Spot {
     Pick(usize),
     /// a switch at the top, by the key of its setting
     Top(&'static str),
+    /// one of the looks
+    Look(usize),
 }
 
 /// Text that is being typed, for the marked line.
@@ -163,6 +171,12 @@ pub struct Panel {
     fonts: Vec<String>,
     facts: Vec<(&'static str, String)>,
     sound: Sound,
+    /// all whole looks, ours first; which of them is on, and which is marked
+    looks: Vec<String>,
+    worn: Option<usize>,
+    look: usize,
+    /// small pictures of them, painted when they are seen
+    small: RefCell<HashMap<(String, i32), Option<Canvas>>>,
     /// what was looked up already
     lists: RefCell<HashMap<List, Choices>>,
     /// the app that was in front, for a rule about it
@@ -213,10 +227,13 @@ impl Panel {
         let Around { modes, fonts, facts, app } = around;
         let mut panel = Self {
             config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), lists: Default::default(), app,
+            looks: Vec::new(), worn: None, look: 0, small: Default::default(),
             page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
             edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(room), spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
+        panel.looked();
+        panel.look = panel.worn.unwrap_or(0);
         panel.fill();
         panel.stay();
         panel
@@ -244,6 +261,30 @@ impl Panel {
             self.mark(place, 1);
             self.stay();
         }
+    }
+
+    /// Looks up which looks there are, and which one is on.
+    pub fn looked(&mut self) {
+        self.looks = looks::OURS.iter().map(|(n, _)| n.to_string()).chain(looks::own()).collect();
+        self.worn = self.looks.iter().position(|name| looks::on(&self.config, name));
+        // one of the user's own may be another one now
+        self.small.borrow_mut().retain(|(name, _), _| looks::OURS.iter().any(|(n, _)| n == name));
+        if self.on_looks() {
+            self.fill();
+        }
+    }
+
+    /// A look was put on; at night not all of it can be seen.
+    pub fn dressed(&mut self) {
+        self.looked();
+        if let Some(until) = self.config.dawn() {
+            self.says = Some((format!("The theme of the night stays until {until}"), false));
+            self.stamp += 1;
+        }
+    }
+
+    fn on_looks(&self) -> bool {
+        PAGES[self.page].name == "Looks" && self.query.is_empty() && self.mixing.is_none()
     }
 
     /// The speakers and microphones there are.
@@ -277,6 +318,16 @@ impl Panel {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
             rows.push(Row::AsTheme);
+        } else if self.on_looks() {
+            let (ours, many) = (looks::OURS.len(), self.beside() as usize);
+            rows.push(Row::Head("Ready-made", "Changes colors, frames, wallpaper and more, but not your programs"));
+            rows.extend((0..ours).step_by(many).map(Row::Looks));
+            rows.push(Row::Head("Your own", "Files in the folder looks beside the settings, easy to share"));
+            rows.extend((ours..self.looks.len()).step_by(many).map(Row::Looks));
+            rows.push(Row::SaveLook);
+            if looks::text(looks::BACK).is_ok() {
+                rows.push(Row::LookBack);
+            }
         } else if query.is_empty() {
             let page = &PAGES[self.page];
             for group in page.groups {
@@ -371,9 +422,28 @@ impl Panel {
             // more room above it than below, so it belongs to what follows
             Row::Head(..) => ROW + about + if i == 0 { 0 } else { 14 },
             Row::Nothing(_) => 3 * ROW,
+            Row::Looks(_) => self.card(0).size.h + 10,
             _ if about > 0 => ROW + about + 2,
             _ => ROW,
         }
+    }
+
+    /// How many looks stand beside each other.
+    fn beside(&self) -> i32 {
+        ((self.size.0 - self.side() - 2 * PAD) / 190).clamp(1, 4)
+    }
+
+    /// Where one of them is in its line.
+    fn card(&self, n: usize) -> Px {
+        let many = self.beside();
+        let wide = ((self.size.0 - self.side() - 2 * PAD - 8 - (many - 1) * 10) / many).max(40);
+        px(4 + n as i32 % many * (wide + 10), 4, wide, wide * 9 / 16 + CH + 14)
+    }
+
+    /// The looks in a line.
+    fn in_line(&self, from: usize) -> std::ops::Range<usize> {
+        let end = if from < looks::OURS.len() { looks::OURS.len() } else { self.looks.len() };
+        from..(from + self.beside() as usize).min(end)
     }
 
     /// From the first line to this one.
@@ -410,6 +480,15 @@ impl Panel {
             return self.lay();
         };
         self.at = at;
+        if let Row::Looks(from) = self.rows[at] {
+            // the same place in the line as in the one before
+            let (line, many) = (self.in_line(from), self.beside() as usize);
+            if !line.contains(&self.look) {
+                let ours = looks::OURS.len();
+                let column = if self.look < ours { self.look % many } else { (self.look - ours) % many };
+                self.look = (from + column).min(line.end - 1);
+            }
+        }
         // the head comes into view with its first line
         let first = self.at.checked_sub(1).filter(|i| !self.rows[*i].can_be_marked()).unwrap_or(self.at);
         self.top = self.top.min(first);
@@ -578,7 +657,8 @@ impl Panel {
                     spots.extend([(what, Spot::What(i)), (keys, Spot::Field(i)), (Self::remove(r), Spot::Remove(i))]);
                 }
                 Row::Mix(_) => spots.push((Self::mix_track(r), Spot::Track(i))),
-                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File | Row::Open(..) | Row::Hidden(_) => spots.push((r, Spot::Press(i))),
+                Row::Looks(from) => spots.extend(self.in_line(*from).map(|n| (at(self.card(n - from), r), Spot::Look(n)))),
+                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) => spots.push((r, Spot::Press(i))),
             }
         }
         if let (Some((r, _)), Some(pick)) = (self.pick_at(), &self.pick) {
@@ -674,6 +754,10 @@ impl Panel {
                 self.top = self.last_top();
                 self.lay();
             }
+            Key::Side(by) if matches!(self.rows.get(self.at), Some(Row::Looks(_))) => {
+                let to = (self.look as i32 + by).rem_euclid(self.looks.len() as i32) as usize;
+                self.mark_look(to);
+            }
             Key::Side(by) => return self.turn(self.at, by),
             Key::Type(' ') if self.query.is_empty() => return self.press(self.at),
             Key::Choose => return self.press(self.at),
@@ -691,6 +775,14 @@ impl Panel {
             _ => {}
         }
         None
+    }
+
+    /// Marks one of the looks, and its line.
+    fn mark_look(&mut self, n: usize) {
+        self.look = n;
+        if let Some(line) = self.rows.iter().position(|r| matches!(r, Row::Looks(from) if self.in_line(*from).contains(&n))) {
+            self.mark(line, 1);
+        }
     }
 
     fn typed(&mut self, key: Key) -> Option<Choice> {
@@ -792,6 +884,11 @@ impl Panel {
         if self.sound.knows(key) {
             return Some(Choice::Sound(key, value.into()));
         }
+        if let Some(until) = self.config.dawn().filter(|_| key == "wallpaper" && !self.config.night_wallpaper.is_empty()
+            || !self.config.night_theme.is_empty() && self.config.is_colour(key))
+        {
+            self.says = Some((format!("It is night now. This one is for the day, from {until} on."), false));
+        }
         match self.config.checked(key, value) {
             Ok(value) => Some(Choice::Set(key, value)),
             Err(why) => {
@@ -845,6 +942,7 @@ impl Panel {
                 own(std::iter::once("best".into()).chain(all.into_iter().map(|(_, v)| v).filter(|v| Some(v) != best.as_ref())).collect())
             }
             What::Pick(List::Fonts) => std::iter::once((String::new(), s.empty.into())).chain(self.fonts.iter().map(|f| (f.clone(), f.clone()))).collect(),
+            What::Pick(List::Themes) => std::iter::once((String::new(), s.empty.into())).chain(self.themes.iter().map(|t| (t.clone(), t.clone()))).collect(),
             What::Pick(list @ (List::Speakers | List::Microphones)) => self.sound.choices(list),
             What::Pick(list) => self.lists.borrow_mut().entry(list).or_insert_with(|| lists::find(list)).clone(),
             _ => Vec::new(),
@@ -1032,7 +1130,9 @@ impl Panel {
                 self.back();
                 return Some(Choice::Set(key, String::new()));
             }
-            Row::SaveTheme => self.edit = Some(Edit::new("", false)),
+            Row::SaveTheme | Row::SaveLook => self.edit = Some(Edit::new("", false)),
+            Row::Looks(_) => return self.looks.get(self.look).cloned().map(Choice::Look),
+            Row::LookBack => return Some(Choice::Look(looks::BACK.into())),
             Row::File => return Some(Choice::EditConfig),
             Row::Open(_, command) => return Some(Choice::Run(command)),
             Row::Hidden(_) => return self.set("runesmith", "on"),
@@ -1093,11 +1193,12 @@ impl Panel {
                 lines.push(text);
                 self.set_lines(s.key, lines)
             }
-            Row::SaveTheme if text.is_empty() => {
+            Row::SaveTheme | Row::SaveLook if text.is_empty() => {
                 self.edit = None;
                 return None;
             }
             Row::SaveTheme => Some(Choice::SaveTheme(text)),
+            Row::SaveLook => Some(Choice::Look(format!("save {text}"))),
             _ => None,
         };
         // a mistake stays where it can be corrected
@@ -1162,6 +1263,7 @@ impl Panel {
                     // a mistake stays where it can be corrected
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
+                    Spot::Look(n) => self.mark_look(n),
                     Spot::Pick(_) | Spot::Top(_) => {}
                     Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) | Spot::Reset(i) => self.mark(i, 1),
                 }
@@ -1183,6 +1285,10 @@ impl Panel {
                 return self.pull(x);
             }
             Spot::Field(i) | Spot::Press(i) => return self.press(i),
+            Spot::Look(n) => {
+                self.mark_look(n);
+                return self.press(self.at);
+            }
             Spot::What(i) => {
                 self.mark(i, 1);
                 return self.turn(i, 1);
@@ -1256,7 +1362,8 @@ impl Panel {
         self.paint_pages(&mut pen);
         self.paint_head(&mut pen);
         let shown = self.shown_from(self.top);
-        if self.rows.get(self.at).is_some_and(Row::can_be_marked) && (self.top..self.top + shown).contains(&self.at) {
+        // one of the looks has its own mark
+        if self.rows.get(self.at).is_some_and(|r| r.can_be_marked() && !matches!(r, Row::Looks(_))) && (self.top..self.top + shown).contains(&self.at) {
             let line = self.line(self.at);
             let y = (HEAD + self.mark_at(now) as i32 - self.above(self.top)).clamp(HEAD, (HEAD + self.room() - line.size.h).max(HEAD));
             pen.c.round(px(line.loc.x, y, line.size.w, line.size.h), 8, mix(t.surface, t.accent, 0.14));
@@ -1444,7 +1551,7 @@ impl Panel {
                 }
                 pen.count(&format!("{:.0}{}", hsl[*part], if *part == 0 { "°" } else { "%" }), c.loc.x + c.size.w, y, if on { t.text } else { quiet(&t) }, on);
             }
-            Row::Add(_) | Row::SaveTheme if let Some(edit) = edit => pen.field(self.typing_at(), "", "", Some(edit), true),
+            Row::Add(_) | Row::SaveTheme | Row::SaveLook if let Some(edit) = edit => pen.field(self.typing_at(), "", "", Some(edit), true),
             Row::Add(s) if on && self.listen.is_some() && s.key == "bind" => {
                 let what = self.listen.as_ref().map_or(String::new(), |l| keys::words(&l.1));
                 pen.say(left, y, &fit(&what, room), t.text, on);
@@ -1455,10 +1562,13 @@ impl Panel {
                 pen.say(left + 18 * CW, y, &fit(what, (r.size.w - 24) / CW - 18), t.text, false);
             }
             Row::Nothing(why) => { pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (r.size.h - CH) / 2, why, quiet(&t), false); }
-            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::File | Row::Open(..) | Row::Hidden(_) => {
+            Row::Looks(from) => self.in_line(*from).for_each(|n| self.paint_look(pen, n, at(self.card(n - from), r), on)),
+            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) => {
                 let (sign, text) = match &self.rows[i] {
                     Row::AsTheme => ("↺", "As in the theme".to_string()),
                     Row::SaveTheme => ("+", "Save the colors as a theme".into()),
+                    Row::SaveLook => ("+", "Save how it looks now".into()),
+                    Row::LookBack => ("↺", "Back to the look before".into()),
                     Row::File => ("≡", "Open the file with all settings".into()),
                     Row::Open(name, _) => ("›", name.to_string()),
                     Row::Hidden(many) => ("ᚱ", format!("Show {many} more for runesmiths")),
@@ -1469,6 +1579,32 @@ impl Panel {
                 pen.say(left, y, sign, t.accent, true);
                 pen.say(left + 2 * CW, y, &text, if lit { t.text } else { quiet(&t) }, on);
             }
+        }
+    }
+
+    /// A small desktop, its name below, and a line around the marked one.
+    fn paint_look(&self, pen: &mut Pen, n: usize, r: Px, on: bool) {
+        let (t, name) = (pen.look.theme, &self.looks[n]);
+        let size = (r.size.w - 8, (r.size.w - 8) * 9 / 16);
+        let (on, hot, zoom) = (on && n == self.look, self.hot == Some(Spot::Look(n)), (canvas::zoom() * 100.0) as i32);
+        let mut small = self.small.borrow_mut();
+        let picture = small.entry((name.clone(), size.0 * zoom)).or_insert_with(|| looks::picture(name, size, pen.fonts));
+        if on || hot {
+            pen.c.round(r, 8, mix(t.surface, t.accent, if on { 0.3 } else { 0.16 }));
+        }
+        match picture {
+            Some(picture) => pen.c.paste(picture, r.loc.x + 4, r.loc.y + 4),
+            None => {
+                pen.c.rect(px(r.loc.x + 4, r.loc.y + 4, size.0, size.1), t.raised);
+                let why = "it has a mistake";
+                pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (size.1 - CH) / 2, why, t.alert, false);
+            }
+        }
+        let y = r.loc.y + size.1 + 4 + (r.size.h - size.1 - 4 - CH) / 2;
+        let worn = self.worn == Some(n);
+        pen.say(r.loc.x + 10, y, &fit(name, (r.size.w - 20) / CW - 2), if on || hot || worn { t.text } else { quiet(&t) }, on);
+        if worn {
+            pen.say(r.loc.x + r.size.w - 10 - CW, y, "●", t.accent, true);
         }
     }
 
@@ -1553,6 +1689,9 @@ impl Panel {
                 Row::Mix(part) => format!("{} {:.0}", MIXES[*part].0, self.mixing.as_ref().map_or(0.0, |(_, hsl)| hsl[*part])),
                 Row::AsTheme => "As in the theme".into(),
                 Row::SaveTheme => "Save the colors as a theme".into(),
+                Row::Looks(from) => self.in_line(*from).map(|n| format!("{}{}{}", if n == self.look { ">" } else { "" }, self.looks[n], if self.worn == Some(n) { "!" } else { "" })).collect::<Vec<_>>().join(", "),
+                Row::SaveLook => "Save the look".into(),
+                Row::LookBack => "Look before".into(),
                 Row::File => "Open the file".into(),
                 Row::Open(name, _) => format!("Open {name}"),
                 Row::Fact(name, what) => format!("{name}: {what}"),
@@ -1583,6 +1722,7 @@ impl Panel {
             let name = match spot {
                 Spot::Page(i) => format!("page {}", PAGES[*i].name),
                 Spot::Top(key) => format!("top {key}"),
+                Spot::Look(n) => format!("look {}", self.looks[*n]),
                 Spot::Pick(n) => format!("pick {}", self.pick.as_ref().and_then(|p| Some(p.all[*p.shown.get(*n)?].1.clone()))?),
                 Spot::Less(i) if mark(*i) => "less".into(),
                 Spot::More(i) if mark(*i) => "more".into(),
@@ -1608,6 +1748,10 @@ fn usual(config: &Config) -> Config {
 
 fn hertz(mode: &Mode) -> i32 {
     (mode.refresh + 500) / 1000
+}
+
+fn at(r: Px, inside: Px) -> Px {
+    px(inside.loc.x + r.loc.x, inside.loc.y + r.loc.y, r.size.w, r.size.h)
 }
 
 /// For what is less important, but still has to be read.
@@ -1777,6 +1921,7 @@ mod tests {
     #[test]
     fn turning_and_typing() {
         let mut p = panel("");
+        p.go_to("Theme");
         assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("theme", "mocha"), set("theme", "paper")));
         // what is typed looks for a setting, wherever it is
         let mut p = panel("gap between");

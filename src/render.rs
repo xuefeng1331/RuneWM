@@ -789,6 +789,20 @@ impl Rune {
         if shade > 0.0 {
             out.push(solid(&ui.shade, Rectangle::from_size(screen), 0x000000, look.lists.dim as f32 / 100.0 * shade, (shade * 1000.0) as usize));
         }
+        ui.over = out.len();
+        ui.shed.take_if(|(_, run)| run.over(now));
+        if let Some((shot, run)) = &ui.shed {
+            *moving = true;
+            let (whole, left, effect) = (Rectangle::from_size(screen), 1.0 - run.at(now), look.changes());
+            let course = pen.course(look.wallpaper_from, whole, None, Some(*run));
+            out.push(if effect.magic() {
+                pen.fx.magic(effect, course, true, shot, whole, left, 1.0, look, now)
+            } else {
+                let far = Look { slide_by: if course.slides().0 == 0.0 { screen.h } else { screen.w }, ..look.clone() };
+                let (at, alpha) = pose(effect, course.back(), whole, look.curve.at(left), &far);
+                pen.fx.plain(shot, at, if effect == Effect::Fade { alpha } else { 1.0 }, None)
+            });
+        }
         layers(pen.renderer, Layer::Overlay, &mut out);
         let snow_at = out.len();
         // menus go over every window, whichever they belong to
@@ -939,6 +953,8 @@ impl Rune {
             };
             let new = ui.paper_key.is_none_or(|(old, _)| old != key) && if grid.w == 0 { photo.is_some() } else { grid != *ui.wallpaper.grid() };
             let mut old = None;
+            // the old wallpaper goes with everything else
+            let new = new && ui.shed.is_none();
             if new && look.changes() != Effect::Off && ui.paper_key.is_some() {
                 let mut before = Vec::new();
                 picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut before);
@@ -1022,6 +1038,24 @@ impl Rune {
         {
             self.remember_window(id);
         }
+    }
+
+    /// Keeps a picture of the desktop as it is, which turns into what it will be.
+    pub fn shed(&mut self) {
+        let (now, screen, look) = (self.time(), self.output_size(), &self.config.look);
+        if look.changes() == Effect::Off || self.lock.on || self.wm.has_fullscreen() {
+            return;
+        }
+        let run = Run::new(now, look.wallpaper_time as u32, look);
+        let back = Some(color(look.theme.background));
+        let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
+        if let Some(renderer) = backend.renderer() {
+            let mut all = self.elements(renderer, false);
+            // menus stay on top, the settings above all
+            let desktop = all.split_off(self.ui.over.min(all.len()));
+            self.ui.shed = self.fx.as_ref().and_then(|fx| fx.shoot(renderer, screen, desktop, back, None)).map(|shot| (shot, run));
+        }
+        self.backend = backend;
     }
 
     fn remember_window(&mut self, id: u64) {

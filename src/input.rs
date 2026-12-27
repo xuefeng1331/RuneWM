@@ -35,6 +35,7 @@ use crate::{
     drops::Act,
     frame::{Part, part_at},
     layout::{Dir, MIN_H, MIN_W, Rect},
+    looks,
     menu::{Choice, Key, Kind, Menu, Power},
     panel::{Around, Panel},
     motion::Run,
@@ -144,6 +145,8 @@ pub enum Action {
     /// the next picture of the folder
     /// next, previous, random, or empty for the order of the settings
     Wallpaper(&'static str),
+    /// a whole look by its name, `next`, `back`, or `save` and a name
+    Look(String),
     /// what to do with notifications
     Notes(&'static str),
     Quit,
@@ -224,6 +227,7 @@ impl Rune {
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Wallpaper(way), _) => self.next_wallpaper(way),
+            (Action::Look(name), _) => self.wear(&name),
             (Action::Notes(what), _) => self.do_notes(what),
             (Action::Quit, _) => self.running = false,
             (Action::Apps, _) => self.open_menu(Kind::Apps),
@@ -435,6 +439,21 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// Puts a whole look on, or saves the one there is.
+    fn wear(&mut self, name: &str) {
+        let done = match name.split_once(' ') {
+            Some(("save", name)) => looks::save(&self.config, name),
+            _ if name == "next" => looks::wear(&self.config, &looks::next(&self.config)),
+            _ => looks::wear(&self.config, name),
+        };
+        self.ui.dressing = done.is_ok();
+        self.settle(done);
+        self.ui.dressing = false;
+        if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+            panel.dressed();
+        }
+    }
+
     fn choose(&mut self, choice: Choice) {
         let place = |err| format!("{}: {err}", Config::path().display());
         match &choice {
@@ -453,13 +472,14 @@ impl Rune {
             }
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
+            Choice::Look(name) => return self.wear(&name.clone()),
             Choice::Act(act) => return self.act(act.clone()),
             _ => {}
         }
         let ask = self.take_ask();
         self.close_menu();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Act(_) => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Act(_) => {}
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open '{}'", Config::path().display().to_string().replace('\'', r"'\''"))),
             Choice::Run(command) => self.spawn(&command),

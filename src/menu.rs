@@ -105,6 +105,8 @@ pub enum Choice {
     /// all lines of a setting that can be there many times
     Lines(&'static str, Vec<String>),
     SaveTheme(String),
+    /// a look to put on, or `save` and a name
+    Look(String),
     EditConfig,
     /// or nothing at all
     Share(Option<What>),
