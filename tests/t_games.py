@@ -135,7 +135,9 @@ def test_xwayland_cut_off(n):
     time.sleep(.3)
     # the server goes on without us, and so do the apps in it
     ours = subprocess.run(["xprop", "-root", "_NET_SUPPORTING_WM_CHECK"], env=n.env, capture_output=True, text=True).stdout.split()[-1]
-    subprocess.run(["/usr/bin/python3", "-c", CUT_OFF, ours], env=n.env, check=True)
+    # the old server may be gone before this one could say goodbye to it
+    subprocess.run(["/usr/bin/python3", "-c", CUT_OFF, ours], env=n.env)
+    n.until(lambda: "Xwayland is gone" in n.log.read_text(errors="replace"), "it to notice")
     time.sleep(.3)
     os.kill(source, signal.SIGCONT)
     n.until(lambda: list(by(n.state())) == ["w"], "only the X11 windows to go")

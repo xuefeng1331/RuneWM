@@ -161,7 +161,7 @@ def test_grow(n):
 
 
 def test_pocket(n):
-    setup(n, f"bind = super+s = pocket term kitty --config NONE -o confirm_os_window_close=0 --title pocket\nbind = super+a = pocket other sh -c 'sleep 30'\nrule = title:second size 30% 30% at 0 100")
+    setup(n, f"bind = super+s = pocket term /usr/bin/kitty --config NONE -o confirm_os_window_close=0 --title pocket\nbind = super+a = pocket other sh -c 'sleep 30'\nrule = title:second size 30% 30% at 0 100")
     n.app("a")
     n.settle()
     n.keys("super", "s"), n.keys("super", "s"), n.keys("super", "s")

@@ -88,12 +88,12 @@ def test_settings_menu(n):
     surface = lambda: n.pixel(24, 8)  # the first pill of the bar
     assert surface() == (0x13, 0x1a, 0x27)
     n.click(*n.bar("settings"))
-    assert n.menu()[0][2] == "Settings" and n.menu()[1][2] == "* Theme yuki", n.menu()
+    assert n.menu()[0][2] == "Settings" and n.menu()[2][2] == "* Theme yuki", n.menu()
     n.keys("right")
-    n.until(lambda: n.menu()[1][2] == "* Theme mocha", "the next theme")
+    n.until(lambda: n.menu()[2][2] == "* Theme mocha", "the next theme")
     assert surface() != (0x13, 0x1a, 0x27) and "\ntheme = mocha\n" in config(n).read_text()
     n.keys("left"), n.keys("left")
-    assert n.menu()[1][2] == "* Theme paper", n.menu()
+    assert n.menu()[2][2] == "* Theme paper", n.menu()
     n.keys("esc")
     assert not n.menu()
     n.settle(), n.still()
@@ -101,7 +101,7 @@ def test_settings_menu(n):
     assert text.count("theme") == 1 and "theme = paper\n" in text and text.startswith(NEW), text
     clicks_land(n, "a")
     # one that opens a file
-    n.keys("super", "comma"), n.keys("shift", "tab"), n.keys("up"), n.keys("enter")
+    n.keys("super", "comma"), n.keys("shift", "tab"), n.keys("down"), n.keys("down"), n.keys("enter")
     n.until(lambda: (n.dir / "stubs").exists() and "xdg-open" in (n.dir / "stubs").read_text(), "the file to open")
     assert not n.menu()
 

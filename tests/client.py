@@ -54,6 +54,7 @@ def on_activate(app):
         win.set_child(box)
     else:
         win.set_default_size(*size(args.size))
+        Gtk.Settings.get_default().props.gtk_cursor_blink = False  # it fades, so no two pictures are the same
         box = Gtk.Entry(valign=Gtk.Align.END if args.corner else Gtk.Align.START, halign=Gtk.Align.END if args.corner else Gtk.Align.FILL) if args.entry else Gtk.DrawingArea(hexpand=True, vexpand=True)
         win.set_child(box)
         if args.entry:

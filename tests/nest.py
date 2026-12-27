@@ -1,6 +1,7 @@
 """A RuneWM nobody sees, with its own home, session bus and runtime folder, driven through `runewm msg`.
 
-The system tools that could reach the real session are replaced by stubs that do nothing.
+The system tools that could reach the real session are replaced by stubs that do nothing. There are only a few harmless
+apps to start, and no system bus: tests press keys at random, and must never start or change anything real.
 """
 
 import os
@@ -12,9 +13,11 @@ import tempfile
 import time
 from pathlib import Path
 
+import cage  # noqa: F401
+
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("RUNEWM", ROOT / "target/debug/runewm"))
-STUBS = "pkexec sudo playerctl hyprlock systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5".split()
+STUBS = "pkexec sudo playerctl hyprlock systemctl loginctl nmcli wpctl pactl notify-send xdg-open hyprctl reboot poweroff shutdown fcitx5 kitty chromium dolphin btop pavucontrol nm-connection-editor blueman-manager".split()
 
 KEYS = {name: code for code, name in enumerate("esc 1 2 3 4 5 6 7 8 9 0 minus equal backspace tab q w e r t y u i o p "
         "leftbrace rightbrace enter ctrl a s d f g h j k l semicolon apostrophe grave shift backslash z x c v b n m "
@@ -62,17 +65,27 @@ class Nest:
             path = self.dir / "bin" / stub
             path.write_text(f'#!/bin/sh\necho "{stub} $*" >> {self.dir}/stubs\n')
             path.chmod(0o755)
+        # what apps need from the system, but none of the apps
+        (self.dir / "share/applications").mkdir(parents=True)
+        for path in Path("/usr/share").iterdir():
+            if path.name != "applications":
+                (self.dir / "share" / path.name).symlink_to(path)
+        for name in ("Harmless One", "Harmless Two", "Harmless Three"):
+            (self.dir / f"share/applications/{name.split()[1]}.desktop").write_text(
+                f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/python3 {ROOT}/tests/client.py {name.split()[1]}\n")
         (self.dir / "bus.conf").write_text(
             f'<busconfig><type>session</type><listen>unix:path={self.dir}/run/bus</listen>'
             '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow receive_sender="*" eavesdrop="true"/>'
             '<allow own="*"/></policy></busconfig>')
-        real = Path.home()
         self.env = {
             "PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": f"{self.dir}/home", "XDG_RUNTIME_DIR": f"{self.dir}/run",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/run/bus", "LANG": "C.UTF-8", "USER": "test", "SHELL": "/bin/sh",
-            "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
-            "XCURSOR_PATH": f"{real}/.local/share/icons:/usr/share/icons", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
-            "RUST_BACKTRACE": "1", "NO_COLOR": "1", **env,
+            "XDG_DATA_DIRS": f"{self.dir}/share",
+            "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent/system-bus",
+            "XCURSOR_PATH": "/usr/share/icons", "GTK_A11Y": "none", "NO_AT_BRIDGE": "1",
+            "RUST_BACKTRACE": "1", "NO_COLOR": "1",
+            # Mesa without a card, for the whole session: RUNEWM_SOFTWARE=1 tests/run.py
+            **{k: v for k, v in os.environ.items() if k == "RUNEWM_SOFTWARE"}, **env,
         }
         # rows the bar takes
         self.top = 1 if "slim" in config else 2
@@ -121,10 +134,10 @@ class Nest:
         self.kids.append(kid)
         return kid
 
-    def msg(self, *words):
+    def msg(self, *words, check=True):
         out = subprocess.run([str(BINARY), "msg", *map(str, words)], env=self.env, capture_output=True, text=True, timeout=10)
-        assert out.returncode == 0, f"msg {words}: {out.stderr}"
-        return out.stdout
+        assert out.returncode == 0 or not check, f"msg {words}: {out.stderr}"
+        return out.stdout if check else out.stderr
 
     def until(self, check, what, seconds=8):
         end = time.time() + seconds
@@ -186,7 +199,7 @@ class Nest:
 
     # ---- doing
     def kitty(self, title, *command):
-        self.spawn(["kitty", "--config", "NONE", "-o", "background=#203040", "-o", "remember_window_size=no", "-T", title,
+        self.spawn(["/usr/bin/kitty", "--config", "NONE", "-o", "background=#203040", "-o", "remember_window_size=no", "-T", title,
                     *(command or ("sh",))])
         return self.wait_win(title)
 

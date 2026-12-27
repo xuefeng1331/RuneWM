@@ -5,9 +5,11 @@ import random
 import signal
 import socket
 import subprocess
+import sys
 import time
+from pathlib import Path
 
-from nest import LEFT, RIGHT
+from nest import LEFT, RIGHT, Nest
 
 MANY = """
 import gi, sys; gi.require_version("Gtk", "4.0"); from gi.repository import Gtk, GLib
@@ -34,6 +36,29 @@ def quick(n):
     n.msg("state")
     took = time.time() - start
     assert took < .5, f"took {took:.2f} s to answer"
+
+
+X11_WINDOWS = """
+import time
+from Xlib import X, display
+d = display.Display()
+for i in range(30):
+    w = d.screen().root.create_window(0, 0, 400, 300, 0, X.CopyFromParent, background_pixel=i * 999, override_redirect=i % 3 == 0)
+    w.map(), d.sync(), time.sleep(.03), w.destroy(), d.sync()
+"""
+
+
+def test_x11_windows_leave(_):
+    """The picture of every X11 window there ever was stayed in memory: 200 MB after these 90."""
+    os.environ["RUNEWM_SOFTWARE"] = "1"  # there the pictures are in memory that can be counted
+    with Nest(config="start =\nanimations = off\nsnow = off\n") as n:
+        n.expected += ["X11Error"]
+        n.use_x11()
+        many = lambda: subprocess.run([sys.executable, "-c", X11_WINDOWS], env=n.env | {"HOME": str(Path.home())}, check=True, timeout=30)
+        many(), n.settle()
+        before = memory(n)
+        many(), many(), n.settle()
+        assert memory(n) < before + 40, f"{before:.0f} MB, then {memory(n):.0f}"
 
 
 def test_a_hundred_windows(n):

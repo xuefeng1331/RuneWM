@@ -1,0 +1,15 @@
+"""Puts whoever imports this, and all it starts, into a cage with this much memory and no swap. Without it a test that
+goes wrong takes the memory of the whole PC, and then the kernel ends the desktop you are looking at. It has happened."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+CAGE = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0"]
+
+if not os.environ.get("RUNEWM_CAGED"):
+    os.environ["RUNEWM_CAGED"] = "1"
+    if not shutil.which(CAGE[0]) or subprocess.run([*CAGE, "true"], capture_output=True).returncode:
+        sys.exit("the tests need systemd-run to limit their memory; RUNEWM_CAGED=1 runs them without a limit, at your own risk")
+    os.execvp(CAGE[0], [*CAGE, *sys.orig_argv])

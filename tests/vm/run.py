@@ -124,6 +124,54 @@ def test_leaving(v):
         assert "Unicode" in mode or "ASCII" in mode, mode
 
 
+def test_start_while_switching(v):
+    """The consoles go back and forth while it starts, as they do on some login screens."""
+    for ms in (0, 20, 40):
+        for first in ("chvt 2; ", ""):
+            # gently: seatd 0.9.3 falls over itself when somebody is killed in the middle of this
+            v.run("pkill -x runewm")
+            until("the one before to end", lambda: not v.run("pgrep -x runewm"))
+            v.run("chvt 3; sleep .3")
+            v.run(f"{first}(sleep {ms / 1000}; chvt 2; sleep .4; chvt 3) >/dev/null 2>&1 &")
+            try:
+                up(v)
+            except AssertionError:
+                # it does that at other times too ("tty >= 0" in its log), which is nothing we could do about
+                assert not v.run("pgrep -x seatd"), "seatd lives, so it is our fault\n" + v.run("tail -5 /run/seatd.log")
+                print("note: seatd fell over")
+                v.run("rm -f /run/seatd.sock; setsid seatd >/run/seatd.log 2>&1 & sleep .5")
+                continue
+            time.sleep(.6)
+            if not ours(v):
+                # seatd gave it the console that was in front at that moment
+                v.run("chvt 2")
+                until("it to show", lambda: ours(v), 3)
+                v.run("chvt 3")
+
+
+# what the kernel says to those who aren't in front
+test_start_while_switching.expected = ["Permission denied", "can't use the monitor"]
+
+
+def test_fuzz_x11(v):
+    """X11 apps that make no sense, in here because their windows may take all memory there is."""
+    up(v)
+    fuzz = Path(__file__).resolve().parents[1] / "fuzz_x11.py"
+    until("Xwayland", lambda: re.search(r"^x11 :\d+$", v.msg("state"), re.M))
+    for seed in (1, 2):
+        display = until("Xwayland", lambda: re.search(r"^x11 (:\d+)$", v.msg("state"), re.M))[1]
+        said = v.run(f"RUNEWM_IN_VM=1 DISPLAY={display} python3 {fuzz} {seed + int(os.environ.get('SEED', 0))} 15 2>&1 | tail -5", 60)
+        print(said, "| it uses", v.run("ps -o rss= -p $(pgrep -x runewm)").strip(), "kB | Xwayland gone", v.log().count("Xwayland is gone"), "times |", v.run("dmesg | grep -c 'Out of memory'"), "times out of memory")
+        assert "X11 apps did" in said, said
+        assert v.run("pgrep -x runewm") and "screen" in v.msg("state"), "RuneWM died"
+    until("the others to go", lambda: "\nwindow " not in v.msg("state"), 10)
+    assert ours(v), "nothing on the screen"
+
+
+# Xwayland may go down with them, not RuneWM
+test_fuzz_x11.expected = ["[GL]", "xwm", "X11", "xwayland", "Xwayland"]
+
+
 def test_two_desktops(v):
     """Another desktop is running: its programs must keep finding it. A name left behind by a dead one doesn't count."""
     v.run("echo WAYLAND_DISPLAY=wayland-1 > /run/user-env")
@@ -242,7 +290,8 @@ def one(test):
     with VM() as v:
         try:
             test(v)
-            bad = [l for l in v.log().splitlines() if ("ERROR" in l or "panicked" in l) and "drop drm master" not in l]
+            bad = [l for l in v.log().splitlines() if ("ERROR" in l or "panicked" in l) and "drop drm master" not in l
+                   and not any(e in l for e in getattr(test, "expected", []))]
             assert not bad, "\n".join(bad)
         except Exception:
             text = traceback.format_exc() + v.log()[-3000:] + v.console()[-500:]

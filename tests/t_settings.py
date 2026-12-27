@@ -31,6 +31,10 @@ def spot(n, name):
     return x, y, found
 
 
+def buttons(n):
+    return [l.split(" ", 3)[3] for l in n.msg("state").splitlines() if l.startswith("button")]
+
+
 def press(n, name):
     n.click(*spot(n, name)[:2])
 
@@ -42,6 +46,7 @@ def mark(n, text):
     row = look()
     while not row:
         before = rows(n)
+        n.go(*n.menu()[1][:2])  # over the pages the wheel goes through them
         n.msg("axis", 1)
         assert rows(n) != before, f"no {text} in {before}"
         row = look()
@@ -62,23 +67,23 @@ def test_panel_by_mouse(n):
     n.app("a")
     n.click(*n.bar("settings"))
     press(n, "page Windows")
-    assert value(n, "Frame ") == "round", rows(n)
-    mark(n, "Gaps")
+    assert value(n, "Frame style") == "round", rows(n)
+    mark(n, "Gap between windows")
     before = by(n.state())["a"].content
     press(n, "more")
-    assert value(n, "Gaps") == "10" and "gaps = 10" in saved(n)
+    assert value(n, "Gap between windows") == "10" and "gaps = 10" in saved(n)
     n.until(lambda: by(n.state())["a"].content[0] == before[0] + 1, "the window to move with it")
     # pulling the track, as far as it goes and further
     x, y, text = spot(n, "track")
     left = x - int(text.split()[1]) // 2
     n.go(left + 1, y), n.msg("button", LEFT, 1)
-    assert value(n, "Gaps") == "0", rows(n)
-    n.go(left + 100, y)
-    assert value(n, "Gaps") == "20", rows(n)
+    assert value(n, "Gap between windows") == "0", rows(n)
+    n.go(x, y)
+    assert value(n, "Gap between windows") == "20", rows(n)
     n.go(1900, 1000)
-    assert value(n, "Gaps") == "40", rows(n)
+    assert value(n, "Gap between windows") == "40", rows(n)
     n.msg("button", LEFT, 0), n.go(left, y)
-    assert value(n, "Gaps") == "40", "it was let go"
+    assert value(n, "Gap between windows") == "40", "it was let go"
     # the switch, and a click beside the window
     mark(n, "Mouse picks")
     press(n, "press")
@@ -92,12 +97,12 @@ def test_panel_by_keyboard(n):
     n.app("a")
     n.keys("super", "comma")
     n.keys("tab"), n.keys("tab")
-    assert value(n, "Frame ") == "round", rows(n)
+    assert value(n, "Frame style") == "round", rows(n)
     n.keys("shift", "tab"), n.keys("shift", "tab"), n.keys("shift", "tab")
-    assert "- Open the file" in rows(n), rows(n)
+    assert "- Open the file" in rows(n) and any(r.startswith("- RuneWM: ") for r in rows(n)), rows(n)
     # what is typed looks for it on every page
-    write(n, "gaps")
-    assert rows(n)[1] == "* Gaps 8", rows(n)
+    write(n, "gap between")
+    assert rows(n)[1] == "* Gap between windows 8", rows(n)
     n.keys("enter"), n.keys("ctrl", "u"), write(n, "17"), n.keys("enter")
     assert "gaps = 17" in saved(n)
     n.keys("enter"), n.keys("ctrl", "u"), write(n, "99"), n.keys("enter")
@@ -111,7 +116,7 @@ def test_panel_by_keyboard(n):
     n.keys("esc")
     assert not n.menu()
     n.keys("super", "comma")
-    write(n, "signature"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "my own = desk"), n.keys("enter")
+    write(n, "sigil"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "my own = desk"), n.keys("enter")
     assert "signature = my own = desk" in saved(n)
     n.keys("delete")
     assert "signature = 雪風" in saved(n)
@@ -153,11 +158,12 @@ def test_own_colours_become_a_theme(n):
     assert rows(n)[1].startswith("* Hue"), rows(n)
     n.keys("end"), n.keys("up"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "ff0000"), n.keys("enter")
     assert "accent = #ff0000" in saved(n)
-    n.keys("esc"), n.keys("esc"), n.keys("home"), n.keys("up")
+    n.keys("esc"), n.keys("esc"), n.keys("end")
     write_name = lambda name: (n.keys("enter"), write(n, name), n.keys("enter"))
     assert "* Save the colors" in str(rows(n)), rows(n)
     write_name("berry")
     assert "theme = berry" in saved(n) and not any(l.startswith("accent") for l in saved(n)), saved(n)
+    n.keys("home")
     assert value(n, "Theme") == "berry" and value(n, "Accent") == "#ff0000", rows(n)
     # whoever writes the file by hand sees it at once
     file = n.dir / "home/.config/runewm/themes/berry"
@@ -174,8 +180,8 @@ def test_shortcut_recorder(n):
     n.app("a")
     n.keys("super", "comma")
     press(n, "page Shortcuts")
-    n.keys("end"), n.keys("enter")
-    write(n, "echo g >> ran"), n.keys("enter")
+    n.keys("enter")
+    write(n, "run echo g >> ran"), n.keys("enter")
     assert "listening for run echo g >> ran" in rows(n), rows(n)
     # keys that do something elsewhere don't do it now
     n.keys("super", "w")
@@ -200,23 +206,25 @@ def test_lists(n):
     n.app("a", "--fixed", "300x200")
     n.keys("super", "comma")
     press(n, "page Rules")
-    # it starts with the app that was in front
+    # the list has rules for the app that was in front
     n.keys("enter")
-    typing = next(r for r in rows(n) if r.startswith("typing"))
-    assert typing.startswith("typing app:") and typing.endswith(" float|"), rows(n)
-    n.keys("ctrl", "u"), write(n, "title:b float at 0 0"), n.keys("enter")
+    assert any(text.startswith("pick ") and text.endswith(" always floats") for text in buttons(n)), buttons(n)
+    write(n, "title:b float at 0 0"), n.keys("enter")
     assert "rule = title:b float at 0 0" in saved(n), saved(n)
     n.keys("esc")
     b = n.app("b")
     assert "floating" in b.flags and (b.x, b.y) == (0, 2), b
     n.keys("super", "comma")
     press(n, "page Bar")
+    assert not any("Add module" in r for r in rows(n)), "only runesmiths see this"
+    press(n, "top runesmith")
+    assert "runesmith = on" in saved(n)
     n.keys("end"), n.keys("up"), n.keys("enter")
-    n.keys("ctrl", "u"), write(n, "hey 60 echo hello"), n.keys("enter")
+    write(n, "hey 60 echo hello"), n.keys("enter")
     assert "module = hey 60 echo hello" in saved(n), saved(n)
     # a new one goes into the bar by itself, and out again with its line
     assert any(l.startswith("bar_right = hey ") for l in saved(n)), saved(n)
-    n.keys("end"), n.keys("enter"), write(n, "touch poked"), n.keys("enter")
+    n.keys("end"), n.keys("enter"), n.keys("end"), write(n, "touch poked"), n.keys("enter")
     assert "module_click = hey touch poked" in saved(n), saved(n)
     n.until(lambda: n.state() is not None and "bar-own0" in n.raw, "it to show")
     n.keys("esc")
@@ -230,13 +238,126 @@ def test_lists(n):
     n.until(lambda: n.state() is not None and "bar-own0" not in n.raw, "it to leave the bar")
 
 
+def test_pick_from_a_list(n):
+    n.keys("super", "comma")
+    press(n, "page Animations")
+    n.msg("do", "set", "animations", "on")
+    mark(n, "Windows appear")
+    press(n, "field")
+    assert [b for b in buttons(n) if b.startswith("pick")] == ["pick Runecast", "pick pop", "pick slide", "pick fade", "pick own shader", "pick off"], buttons(n)
+    n.still()
+    press(n, "pick fade")
+    assert "open = fade" in saved(n) and not any(r.startswith("list") for r in rows(n)), rows(n)
+    # typing looks through it, a click beside it changes nothing
+    n.keys("enter"), write(n, "po")
+    assert "list of 1: pop" in rows(n), rows(n)
+    press(n, "page Bar")
+    assert "open = fade" in saved(n) and value(n, "Place") == "top", rows(n)
+    # one that isn't as it was at first goes back with a click
+    n.msg("do", "set", "bar_workspaces", "7")
+    mark(n, "Workspaces shown")
+    press(n, "reset")
+    assert "bar_workspaces = 5" in saved(n) and "reset" not in buttons(n), buttons(n)
+    # the switch for the lines under the settings, which makes room for more
+    tall = lambda: n.menu()[4][1] - n.menu()[3][1]
+    before = tall()
+    press(n, "top descriptions")
+    assert "descriptions = off" in saved(n) and (before, tall()) == (56, 34), (before, tall())
+
+
+def test_sound_page(n):
+    (n.dir / "bin/wpctl").write_text(f"""#!/bin/sh
+echo "wpctl $*" >> {n.dir}/stubs
+[ "$1" = status ] && cat {n.dir}/sound
+""")
+    (n.dir / "sound").write_text("""Audio
+ ├─ Sinks:
+ │  *   53. Good Speakers        [vol: 0.40]
+ │      60. Bad Speakers         [vol: 0.90]
+ │  
+ ├─ Sources:
+ │  *   54. Mic                  [vol: 0.70]
+ │  
+""")
+    asked = lambda: (n.dir / "stubs").read_text().splitlines()
+    n.keys("super", "comma")
+    press(n, "page Sound")
+    n.until(lambda: any("Good Speakers" in r for r in rows(n)), "the speakers")
+    assert value(n, "Volume") == "40" and value(n, "Microphone volume") == "70", rows(n)
+    mark(n, "Volume"), press(n, "more")
+    assert value(n, "Volume") == "45"
+    mark(n, "Speakers"), press(n, "field"), press(n, "pick Bad")
+    assert value(n, "Speakers") == "Bad Speakers" and value(n, "Volume") == "90", rows(n)
+    n.until(lambda: {"wpctl set-volume 53 45%", "wpctl set-default 60"} <= set(asked()), f"wpctl to be asked, got {asked()}")
+    assert not any(l.startswith(("speakers", "microphone")) for l in saved(n)), "it isn't a setting of ours"
+
+
+def test_new_tiles(n):
+    for way, beside in {"right": True, "below": False}.items():
+        n.msg("do", "set", "new_tiles", way)
+        for name in "abc":
+            n.app(name)
+        n.settle()
+        w = by(n.state())
+        assert (w["a"].x < w["b"].x < w["c"].x if beside else w["a"].y < w["b"].y < w["c"].y), (way, w)
+        for left in (2, 1, 0):
+            n.msg("do", "close")
+            n.until(lambda: len(n.state()) == left, "it to close")
+
+
+def test_numbers_and_languages(n):
+    n.app("a", "--entry")
+    n.msg("key", 79, 1), n.msg("key", 79, 0)
+    n.hears("a", "down KP_End")
+    n.msg("do", "set", "numlock", "on")
+    n.msg("key", 79, 1), n.msg("key", 79, 0)
+    n.hears("a", "down KP_1")
+    assert "bar-language" not in (n.state() is not None and n.raw)
+    n.msg("do", "set", "keyboard", "us,de")
+    n.until(lambda: n.state() is not None and "bar-language" in n.raw, "the sign in the bar")
+    n.keys("y")
+    n.hears("a", "down y")
+    n.click(*n.bar("language"))
+    w = by(n.state())["a"]
+    n.go(*w.middle)
+    n.keys("y")
+    n.hears("a", "down z")
+    # the numbers are still on
+    n.msg("key", 80, 1), n.msg("key", 80, 0)
+    n.hears("a", "down KP_2")
+    n.msg("do", "language", "next"), n.keys("y")
+    n.until(lambda: n.heard("a").count("down y") == 2, "the first language again")
+
+
+def test_a_photo(n):
+    photo = n.dir / "home/photo.png"
+    subprocess.run(["magick", "-size", "960x540", "gradient:#ff0000-#0000ff", str(photo)], check=True)
+    n.msg("do", "set", "wallpaper", str(photo)), n.msg("do", "set", "wallpaper_as", "picture")
+    near = lambda at, want: all(abs(a - b) < 12 for a, b in zip(n.pixel(*at), want))
+    n.until(lambda: near((900, 60), (242, 0, 13)) and near((900, 1070), (3, 0, 252)), "the photo")
+    # letters made of it are something else, and a drawing of ours takes its place
+    n.msg("do", "set", "wallpaper_as", "letters")
+    n.until(lambda: not near((905, 1062), (3, 0, 252)), "the letters")
+    n.msg("do", "set", "wallpaper", "plain")
+    n.until(lambda: n.pixel(900, 540) == (0x0b, 0x0e, 0x14), "no picture")
+
+
+def test_good_night(n):
+    slept = lambda: (n.dir / "stubs").exists() and (n.dir / "stubs").read_text().count("systemctl suspend")
+    n.msg("do", "set", "suspend_after", "0.03")
+    n.until(slept, "it to go to sleep", 6)
+    time.sleep(2.5)
+    assert slept() == 1, "once is enough"
+    n.go(100, 100)
+    n.until(lambda: slept() == 2, "it to go to sleep again", 6)
+
+
 def test_screen_trial(n):
     screen = lambda: (n.state(), n.raw["screen"])[1]
     note = lambda: next((l for l in n.msg("state").splitlines() if "Keep the screen like this?" in l), None)
     n.keys("super", "comma")
-    write(n, "resolution"), n.keys("right")
     first = screen()
-    n.keys("right")
+    write(n, "resolution"), n.keys("right")
     n.until(lambda: screen() != first, "another size")
     assert note(), "it has to ask"
     x, y, w, h = map(int, n.raw["menu"][1:])

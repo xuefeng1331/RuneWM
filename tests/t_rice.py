@@ -114,7 +114,7 @@ def test_own_shaders(n):
     (folder / "red.frag").write_text("vec4 own(vec2 at, vec2 size, float t) { return vec4(pic(at).bgr, 1.0); }\n")
     n.until(lambda: near(pixels(n, "shown")(900, 600), (0x80, 0x60, 0x40)), "the new shader")
     # one that is wrong says so, and everything else goes on
-    n.expected = ["shader", "Shader", "compile"]
+    n.expected = ["shader", "Shader", "compile", "[GL]"]  # every driver has its own words
     (folder / "red.frag").write_text("vec4 own(vec2 at, vec2 size, float t) { return nonsense; }\n")
     n.until(lambda: "note" in n.msg("state"), "a word about it")
     n.until(lambda: near(pixels(n, "shown")(900, 600), (0x40, 0x60, 0x80)), "a normal picture")

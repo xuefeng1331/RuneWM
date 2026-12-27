@@ -3,6 +3,9 @@ Needs QEMU: installed (qemu-system-x86, qemu-hw-display-virtio-vga), or its pack
 import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+import cage  # noqa: E402, F401
+
 HERE = Path(__file__).resolve().parent
 Q = Path(os.environ.get("RUNEWM_QEMU", "/")) / "usr"
 BIN = os.environ.get("RUNEWM", str(HERE.parents[1] / "target/debug/runewm"))
