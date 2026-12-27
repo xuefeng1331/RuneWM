@@ -20,6 +20,7 @@ use smithay::reexports::calloop::{
 use crate::{
     display::{Night, Screen},
     keys::{Binds, DEFAULT_BINDS},
+    layout::{NewPlace, Plan, Tiling},
     motion::Curve,
     news::EVENTS,
     rules::Rule,
@@ -41,6 +42,10 @@ macro_rules! named {
         pub enum $name { $($(#[$note])* $var),* }
         impl $name {
             pub const NAMES: &[&str] = &[$($text),*];
+            #[allow(dead_code)]
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$var => $text),* }
+            }
         }
         impl $crate::config::Field for $name {
             fn read(text: &str) -> Option<Self> {
@@ -84,6 +89,10 @@ named!(/// What becomes of a window that has no wish of its own.
     WindowMode { Tiles = "tiles", Free = "free" });
 named!(/// Which side of a tile the next one takes.
     NewTiles { Auto = "auto", Right = "right", Below = "below" });
+named!(/// What a window looks like that has the whole screen to itself.
+    Alone { Same = "same", Close = "close", Bare = "bare" });
+named!(/// What is behind the last window when a key goes on.
+    Beyond { Stop = "stop", Around = "around", Workspace = "workspace" });
 named!(/// What becomes of a picture on the wallpaper.
     Paper { Letters = "letters", Picture = "picture" });
 named!(/// How a picture gets as big as the screen.
@@ -262,6 +271,8 @@ pub enum Module {
     Notifications,
     /// tiles or free windows
     WindowMode,
+    /// how tiles share the screen
+    Tiling,
     /// free room on the disk
     Disk,
     /// what goes through the network
@@ -282,13 +293,13 @@ pub enum Module {
     Own(usize),
 }
 
-pub const MODULES: [(&str, Module); 27] = [
+pub const MODULES: [(&str, Module); 28] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
     ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
     ("battery", Module::Battery), ("language", Module::Language), ("windows", Module::Windows), ("tray", Module::Tray), ("ime", Module::Ime),
     ("mic", Module::Mic), ("network", Module::Network), ("bluetooth", Module::Bluetooth), ("notifications", Module::Notifications), ("media", Module::Media),
     ("temp", Module::Temp), ("disk", Module::Disk), ("traffic", Module::Traffic), ("brightness", Module::Brightness), ("window_mode", Module::WindowMode),
-    ("line", Module::Line),
+    ("line", Module::Line), ("tiling", Module::Tiling),
 ];
 
 /// Where a part of the bar can be, in the order of `SIDES`; and nowhere.
@@ -320,6 +331,8 @@ pub struct Look {
     pub gaps: i32,
     /// to the edge of the screen, on top of that
     pub gaps_out: i32,
+    /// letters; 0 is as wide as there is room
+    pub tab_width: i32,
     pub border: i32,
     pub radius: i32,
     /// nothing is the theme's
@@ -624,6 +637,15 @@ pub struct Config {
     pub cursor_hide: f32,
     pub window_mode: WindowMode,
     pub new_tiles: NewTiles,
+    pub new_place: NewPlace,
+    pub plan: Plan,
+    /// workspaces that have another one, and which
+    pub plans: Vec<(usize, Tiling)>,
+    pub alone: Alone,
+    pub edge: Beyond,
+    /// the pointer goes along when a key picks a window
+    pub mouse_along: bool,
+    pub new_focus: bool,
     pub follow_mouse: bool,
     pub rules: Vec<Rule>,
     pub notes: Corner,
@@ -749,6 +771,7 @@ impl Default for Look {
             frame_text: "╔═╗║╝═╚║".into(),
             gaps: 8,
             gaps_out: 0,
+            tab_width: 26,
             border: 2,
             radius: 10,
             frame_colors: Blend::default(),
@@ -902,6 +925,13 @@ impl Default for Config {
             cursor_hide: 0.0,
             window_mode: WindowMode::Tiles,
             new_tiles: NewTiles::Auto,
+            new_place: NewPlace::After,
+            plan: Plan::default(),
+            plans: Vec::new(),
+            alone: Alone::Same,
+            edge: Beyond::Stop,
+            mouse_along: false,
+            new_focus: true,
             follow_mouse: true,
             rules: Vec::new(),
             notes: Corner::TopRight,
@@ -1052,14 +1082,15 @@ fields! {
     "font" => look.font, "letters" => look.letters,
     "wallpaper" => look.wallpaper, "wallpaper_as" => look.wallpaper_as, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
     "snow" => look.snow, "snow_letters" => look.snow_letters, "snow_amount" => look.snow_amount, "snow_speed" => look.snow_speed,
-    "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "radius" => look.radius,
+    "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "tab_width" => look.tab_width, "radius" => look.radius,
     "frame_colors" => look.frame_colors, "frame_colors_inactive" => look.frame_colors_inactive, "frame_spin" => look.frame_spin,
     "shadow" => look.shadow, "shadow_strength" => look.shadow_strength, "shadow_color" => look.shadow_color,
     "behind" => look.behind,
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
-    "window_mode" => window_mode, "new_tiles" => new_tiles, "follow_mouse" => follow_mouse,
+    "window_mode" => window_mode, "new_tiles" => new_tiles, "tiling" => plan.kind, "main_side" => plan.side, "main_size" => plan.main, "main_count" => plan.count,
+    "new_place" => new_place, "alone" => alone, "focus_edge" => edge, "mouse_along" => mouse_along, "new_focus" => new_focus, "follow_mouse" => follow_mouse,
     "snap" => snap.on, "snap_distance" => snap.reach,
     "animations" => look.animations, "speed" => look.speed, "open" => look.open, "close" => look.close, "switch" => look.switch,
     "open_time" => look.open_time, "close_time" => look.close_time, "move_time" => look.move_time, "switch_time" => look.switch_time,
@@ -1431,6 +1462,13 @@ impl Config {
                     .ok_or(format!("part_color needs the name of a part and one to three colors: its icon, its text, and what is behind it; got {value:?}"))?;
                 self.part_look(name)?.colours = colours;
             }
+            "workspace_tiling" => {
+                let (number, kind) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                let ws = number.parse().ok().filter(|n| (1..=crate::shell::WORKSPACES).contains(n));
+                let (ws, kind) = ws.zip(Tiling::read(kind.trim()))
+                    .ok_or(format!("workspace_tiling needs the number of a workspace and one of {}; got {value:?}", Tiling::NAMES.join(", ")))?;
+                self.plans.push((ws - 1, kind));
+            }
             "part_icon" => {
                 let (name, icon) = value.split_once(char::is_whitespace).map(|(n, i)| (n, i.trim())).filter(|(_, i)| (1..=12).contains(&text_cols(i)))
                     .ok_or(format!("part_icon needs the name of a part and one to twelve letters, or none; got {value:?}"))?;
@@ -1485,9 +1523,21 @@ impl Config {
     }
 
     /// The same, or nothing if nothing is different.
-    pub fn window_look(&self, changes: &[(String, String)]) -> Option<Rc<Look>> {
+    /// What a window looks like whose rule has something to say about that, or that has the screen to itself.
+    pub fn window_look(&self, changes: &[(String, String)], alone: Alone) -> Option<Rc<Look>> {
         // the settings have been through this already, so it works
-        (!changes.is_empty()).then(|| self.look_with(changes).ok().map(Rc::new)).flatten()
+        let own = (!changes.is_empty()).then(|| self.look_with(changes).ok()).flatten();
+        if alone == Alone::Same {
+            return own.map(Rc::new);
+        }
+        let mut look = own.unwrap_or_else(|| self.look.clone());
+        (look.gaps, look.radius, look.shadow) = (0, 0, 0);
+        if alone == Alone::Bare {
+            (look.frame, look.border, look.title, look.buttons) = (Frame::Square, 0, Title::Off, Buttons::Off);
+        }
+        // another picture than the usual one
+        look.stamp = look.stamp.wrapping_mul(4) ^ (1 << 40) ^ alone as u64;
+        Some(Rc::new(look))
     }
 
     pub fn xkb(&self) -> XkbConfig<'_> {
@@ -1570,6 +1620,7 @@ impl Config {
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
             "part_icon" => then.look.bars.parts.iter_mut().for_each(|p| p.icon = None),
             "part_click" => then.look.bars.parts.iter_mut().for_each(|p| p.clicks.clear()),
+            "workspace_tiling" => then.plans.clear(),
             _ => {}
         }
         lines.iter().try_for_each(|line| then.add_line(key, line, true))
@@ -1707,7 +1758,7 @@ fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "widget" | "widget_click" | "on" => Vec::new(),
+        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "widget" | "widget_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

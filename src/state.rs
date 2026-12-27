@@ -448,6 +448,9 @@ impl Rune {
             self.paint_tray();
         }
         self.size_notes();
+        if (self.config.plan.kind, &self.config.plans) != (old.plan.kind, &old.plans) {
+            self.wm.tilings = Default::default();
+        }
         if self.config.mouse != old.mouse {
             self.backend.set_mouse(&self.config.mouse);
         }

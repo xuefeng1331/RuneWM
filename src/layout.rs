@@ -1,6 +1,44 @@
 //! Tiling, in whole cells. A workspace is a tree of splits; the leaves are window ids.
 
-use crate::text::{CH, CW};
+use crate::{config::named, text::{CH, CW}};
+
+named!(/// How the tiles of a workspace share the screen.
+    Tiling { Halves = "halves", Main = "main", Columns = "columns", Rows = "rows", Grid = "grid", Tabs = "tabs" });
+named!(/// Where the big window is.
+    MainSide { Left = "left", Right = "right", Top = "top", Bottom = "bottom", Middle = "middle" });
+named!(/// Which place a new tile takes in a row of them.
+    NewPlace { After = "after", First = "first", Last = "last" });
+
+impl Tiling {
+    /// It in three letters, for the bar.
+    pub fn sign(self) -> &'static str {
+        match self {
+            Self::Halves => "[\\]",
+            Self::Main => "[]=",
+            Self::Columns => "|||",
+            Self::Rows => "===",
+            Self::Grid => "[#]",
+            Self::Tabs => "[_]",
+        }
+    }
+}
+
+/// Everything about how tiles share the screen.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Plan {
+    pub kind: Tiling,
+    pub side: MainSide,
+    /// percent of the screen for the big window
+    pub main: i32,
+    /// how many big ones there are
+    pub count: i32,
+}
+
+impl Default for Plan {
+    fn default() -> Self {
+        Self { kind: Tiling::Halves, side: MainSide::Left, main: 55, count: 1 }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
@@ -56,6 +94,41 @@ enum Node {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
     root: Option<Node>,
+    /// in the order they were put there, which is not always the one on the screen
+    order: Vec<u64>,
+    plan: Plan,
+    /// the big window's share of the screen, once somebody dragged its edge
+    main: Option<f32>,
+    /// windows came or went, so it has to be built again. Until then the edges stay where the user put them.
+    stale: bool,
+}
+
+fn split(across: bool, ratio: f32, a: Node, b: Node) -> Node {
+    Node::Split { across, ratio, a: a.into(), b: b.into() }
+}
+
+/// Side by side or below each other, all of the same size. There has to be at least one.
+fn line(across: bool, mut nodes: Vec<Node>) -> Node {
+    let mut whole = nodes.pop().unwrap();
+    for (behind, node) in nodes.into_iter().rev().enumerate() {
+        whole = split(across, 1.0 / (behind + 2) as f32, node, whole);
+    }
+    whole
+}
+
+fn leaves(ids: &[u64]) -> Vec<Node> {
+    ids.iter().map(|id| Node::Leaf(*id)).collect()
+}
+
+/// Rows of about as many columns; the last ones are wider if there are fewer of them.
+fn grid(ids: &[u64], area: Rect) -> Node {
+    let n = ids.len();
+    let mut cols = (n as f32).sqrt().ceil() as usize;
+    // a tall screen has more rows than columns
+    if area.w * CW < area.h * CH {
+        cols = n.div_ceil(cols);
+    }
+    line(false, ids.chunks(cols.max(1)).map(|row| line(true, leaves(row))).collect())
 }
 
 /// `across`: the halves sit side by side.
@@ -161,7 +234,85 @@ impl Tree {
         if let Some(root) = &self.root {
             root.arrange(area, &mut out);
         }
+        if self.plan.kind == Tiling::Tabs {
+            out.iter_mut().for_each(|(_, r)| *r = area);
+        }
         out
+    }
+
+    /// The windows, in order.
+    pub fn ids(&self) -> Vec<u64> {
+        match self.plan.kind {
+            Tiling::Halves => self.arrange(Rect::new(0, 0, 1, 1)).into_iter().map(|(id, _)| id).collect(),
+            _ => self.order.clone(),
+        }
+    }
+
+    /// Gives a new one another place in the row.
+    pub fn put(&mut self, id: u64, place: NewPlace) {
+        if place != NewPlace::After && self.has(id) {
+            self.order.retain(|o| *o != id);
+            self.order.insert(if place == NewPlace::First { 0 } else { self.order.len() }, id);
+            self.stale = true;
+        }
+    }
+
+    pub fn kind(&self) -> Tiling {
+        self.plan.kind
+    }
+
+    /// Builds it after a plan. What the user did to the edges stays as long as the windows are the same.
+    pub fn shape(&mut self, plan: Plan, area: Rect) {
+        let same = self.plan == plan;
+        if same && (plan.kind == Tiling::Halves || !self.stale) {
+            return;
+        }
+        let ids = self.ids();
+        if !same {
+            self.main = None;
+        }
+        let main = self.main.unwrap_or(plan.main as f32 / 100.0);
+        (self.plan, self.order, self.stale) = (plan, ids.clone(), false);
+        if ids.len() < 2 {
+            return;
+        }
+        let fits = |across: bool| if across { area.w >= ids.len() as i32 * MIN_W } else { area.h >= ids.len() as i32 * MIN_H };
+        let big = plan.count.clamp(1, ids.len() as i32) as usize;
+        self.root = Some(match plan.kind {
+            Tiling::Halves => {
+                let mut new = Self::default();
+                for (i, id) in ids.iter().enumerate() {
+                    if !new.insert(*id, i.checked_sub(1).map(|before| ids[before]), None, area) {
+                        return;
+                    }
+                }
+                self.root = new.root;
+                return;
+            }
+            Tiling::Columns if fits(true) => line(true, leaves(&ids)),
+            Tiling::Rows if fits(false) => line(false, leaves(&ids)),
+            Tiling::Main if ids.len() > big => {
+                let (first, rest) = ids.split_at(big);
+                let across = matches!(plan.side, MainSide::Left | MainSide::Right | MainSide::Middle);
+                let room = if across { area.h / MIN_H } else { area.w / MIN_W } as usize;
+                // in a row, as long as they fit there
+                let others = |ids: &[u64]| if ids.len() > room { grid(ids, area) } else { line(!across, leaves(ids)) };
+                let one = others(first);
+                match plan.side {
+                    MainSide::Middle if rest.len() > 1 => {
+                        // the first of the others is on the right, the next on the left
+                        let (left, right): (Vec<_>, Vec<_>) = rest.iter().enumerate().partition(|(i, _)| i % 2 == 1);
+                        let side = |all: Vec<(usize, &u64)>| others(&all.into_iter().map(|(_, id)| *id).collect::<Vec<_>>());
+                        let beside = (1.0 - main) / 2.0;
+                        split(true, beside, side(left), split(true, main / (1.0 - beside), one, side(right)))
+                    }
+                    MainSide::Left | MainSide::Top | MainSide::Middle => split(across, main, one, others(rest)),
+                    MainSide::Right | MainSide::Bottom => split(across, 1.0 - main, others(rest), one),
+                }
+            }
+            Tiling::Main => line(matches!(plan.side, MainSide::Top | MainSide::Bottom), leaves(&ids)),
+            _ => grid(&ids, area),
+        });
     }
 
     pub fn has(&self, id: u64) -> bool {
@@ -173,6 +324,7 @@ impl Tree {
     pub fn insert(&mut self, id: u64, target: Option<u64>, side: Option<Dir>, area: Rect) -> bool {
         let Some(root) = &mut self.root else {
             self.root = Some(Node::Leaf(id));
+            (self.order, self.stale) = (vec![id], true);
             return true;
         };
         let mut tiles = Vec::new();
@@ -187,7 +339,11 @@ impl Tree {
             let node = root.leaf_mut(leaf).unwrap();
             let (new, old) = (Box::new(Node::Leaf(id)), Box::new(Node::Leaf(leaf)));
             let (a, b) = if matches!(wanted, Some(Dir::Left | Dir::Up)) { (new, old) } else { (old, new) };
+            let before = matches!(side, Some(Dir::Left | Dir::Up)) as usize;
             *node = Node::Split { across, ratio: 0.5, a, b };
+            let at = self.order.iter().position(|o| Some(*o) == target).or_else(|| self.order.iter().position(|o| *o == leaf)).unwrap_or(0);
+            self.order.insert((at + 1 - before).min(self.order.len()), id);
+            self.stale = true;
             return true;
         }
         false
@@ -200,6 +356,8 @@ impl Tree {
             return false;
         }
         let new = Node::Leaf(id);
+        self.order.insert(if matches!(side, Dir::Left | Dir::Up) { 0 } else { self.order.len() }, id);
+        self.stale = true;
         self.root = Some(match self.root.take() {
             None => new,
             Some(old) => {
@@ -215,20 +373,35 @@ impl Tree {
     }
 
     pub fn remove(&mut self, id: u64) {
-        self.root = self.root.take().and_then(|r| r.without(id));
+        if self.has(id) {
+            self.root = self.root.take().and_then(|r| r.without(id));
+            self.order.retain(|o| *o != id);
+            self.stale = self.root.is_some();
+        }
     }
 
     pub fn swap(&mut self, one: u64, other: u64) {
         if self.has(one) && self.has(other)
             && let Some(root) = &mut self.root
         {
-            root.rename(&|id| if id == one { other } else if id == other { one } else { id });
+            let swap = |id| if id == one { other } else if id == other { one } else { id };
+            root.rename(&swap);
+            self.order.iter_mut().for_each(|id| *id = swap(*id));
         }
     }
 
     /// Returns whether there is anything on that side to share the room with.
     pub fn set_edge(&mut self, id: u64, side: Dir, at: i32, area: Rect) -> bool {
-        self.has(id) && self.root.as_mut().is_some_and(|root| root.set_edge(id, side, at, area))
+        if self.plan.kind == Tiling::Tabs || !self.has(id) || !self.root.as_mut().is_some_and(|root| root.set_edge(id, side, at, area)) {
+            return false;
+        }
+        // the big window keeps its size when others come and go
+        if self.plan.kind == Tiling::Main && self.plan.side != MainSide::Middle && !self.stale && self.order.len() > self.plan.count as usize
+            && let Some(Node::Split { ratio, .. }) = &self.root
+        {
+            self.main = Some(if matches!(self.plan.side, MainSide::Left | MainSide::Top) { *ratio } else { 1.0 - ratio });
+        }
+        true
     }
 
     pub fn flip(&mut self, id: u64) {
@@ -394,6 +567,79 @@ mod tests {
         t.flip(1);
         assert_eq!(at(&t, 1).h, 53);
         check(&t, AREA, 3);
+    }
+
+    #[test]
+    fn plans() {
+        let at = |t: &Tree, id| t.place(id, AREA).unwrap();
+        for kind in [Tiling::Halves, Tiling::Main, Tiling::Columns, Tiling::Rows, Tiling::Grid] {
+            for side in [MainSide::Left, MainSide::Right, MainSide::Top, MainSide::Bottom, MainSide::Middle] {
+                for count in 1..=3 {
+                    for n in 1..=30 {
+                        let mut t = filled(n);
+                        t.shape(Plan { kind, side, count, ..Plan::default() }, AREA);
+                        check(&t, AREA, n as usize);
+                        let mut ids = t.ids();
+                        ids.sort();
+                        assert_eq!(ids, (1..=n).collect::<Vec<_>>());
+                    }
+                }
+            }
+        }
+        // all columns are as wide, give or take one
+        let mut t = filled(5);
+        let columns = Plan { kind: Tiling::Columns, ..Plan::default() };
+        t.shape(columns, AREA);
+        assert!(t.arrange(AREA).iter().all(|(_, r)| r.h == 53 && (38..=39).contains(&r.w)), "{:?}", t.arrange(AREA));
+        // an edge stays until windows come or go
+        t.set_edge(1, Dir::Right, 20, AREA);
+        t.shape(columns, AREA);
+        assert_eq!(at(&t, 1).w, 20);
+        t.swap(1, 5);
+        t.shape(columns, AREA);
+        assert_eq!((at(&t, 5).w, t.ids()), (20, vec![5, 2, 3, 4, 1]));
+        t.remove(2);
+        t.shape(columns, AREA);
+        assert_eq!((at(&t, 5).w, t.ids()), (48, vec![5, 3, 4, 1]));
+        // tabs all have the whole room
+        t.shape(Plan { kind: Tiling::Tabs, ..columns }, AREA);
+        assert!(t.arrange(AREA).iter().all(|(_, r)| *r == AREA) && t.ids() == [5, 3, 4, 1]);
+        assert!(!t.set_edge(5, Dir::Right, 20, AREA));
+    }
+
+    #[test]
+    fn the_big_window() {
+        let at = |t: &Tree, id| t.place(id, AREA).unwrap();
+        let plan = |side, count| Plan { kind: Tiling::Main, side, main: 60, count };
+        let mut t = filled(4);
+        t.shape(plan(MainSide::Left, 1), AREA);
+        assert_eq!((at(&t, 1), at(&t, 2).x, at(&t, 4).w), (Rect::new(0, 1, 115, 53), 115, 77));
+        // it keeps its place on any side, and the size somebody gave it
+        t.shape(plan(MainSide::Right, 1), AREA);
+        assert_eq!((at(&t, 1).x, at(&t, 2).x), (77, 0));
+        t.set_edge(1, Dir::Left, 100, AREA);
+        t.remove(3);
+        t.shape(plan(MainSide::Right, 1), AREA);
+        assert_eq!((at(&t, 1).x, t.ids()), (100, vec![1, 2, 4]));
+        t.remove(4);
+        t.remove(2);
+        t.shape(plan(MainSide::Right, 1), AREA);
+        assert_eq!(at(&t, 1), AREA);
+        assert!(t.insert(9, Some(1), None, AREA));
+        t.shape(plan(MainSide::Right, 1), AREA);
+        assert_eq!((at(&t, 1).x, t.ids()), (100, vec![1, 9]));
+        // a new one may take its place, or the end of the row
+        assert!(t.insert(7, Some(1), None, AREA) && t.insert(8, Some(1), None, AREA));
+        t.put(7, NewPlace::First);
+        t.put(8, NewPlace::Last);
+        t.shape(plan(MainSide::Middle, 1), AREA);
+        assert_eq!(t.ids(), [7, 1, 9, 8]);
+        let middle = at(&t, 7);
+        assert!((middle.x - (AREA.w - middle.x - middle.w)).abs() <= 1 && (middle.w - 115).abs() <= 1, "{middle:?}");
+        assert!(at(&t, 1).x > middle.x && at(&t, 9).x < middle.x && at(&t, 8).x > middle.x);
+        // two big ones, above the others
+        t.shape(plan(MainSide::Top, 2), AREA);
+        assert!(at(&t, 7).h == 32 && at(&t, 1).h == 32 && at(&t, 9).y == 33, "{:?}", t.arrange(AREA));
     }
 
     #[test]

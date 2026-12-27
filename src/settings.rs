@@ -1,7 +1,8 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond},
+    layout::{MainSide, NewPlace, Tiling},
     ways::{Pattern, Travel, Way},
 };
 
@@ -338,6 +339,18 @@ pub const PAGES: &[Page] = &[
         g("Window mode", &[
             s("window_mode", "Window mode", Names(WindowMode::NAMES), "Tiles share the screen, free windows lie on top of each other"),
         ]),
+        g("Tiles", &[
+            s("tiling", "Layout", Names(Tiling::NAMES), "How windows share the screen").when("window_mode=tiles"),
+            s("main_side", "Big window", Names(MainSide::NAMES), "The others share the rest of the screen").when("window_mode=tiles&tiling=main"),
+            s("main_size", "Size of the big window", n(10.0, 90.0, 5.0, "%"), "Dragging its edge changes it, too").when("window_mode=tiles&tiling=main"),
+            s("main_count", "How many big windows", n(1.0, 5.0, 1.0, ""), "They share the big part of the screen").when("window_mode=tiles&tiling=main"),
+            s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("window_mode=tiles&tiling=halves"),
+            s("new_place", "New tiles go", Names(NewPlace::NAMES), "Their place in the row of windows").when("window_mode=tiles&tiling!=halves"),
+            s("tab_width", "Width of a tab", n(0.0, 80.0, 2.0, " letters|all the room"), "Tabs get narrower when there are many").when("window_mode=tiles&tiling=tabs"),
+            s("alone", "A window on its own", Names(Alone::NAMES), "Only one tile, or a maximized window"),
+            s("workspace_tiling", "Workspaces with their own layout", Lines, "The number of a workspace and a layout").expert()
+                .note("workspace_tiling = 3 columns"),
+        ]),
         g("Frame", &[
             s("frame", "Frame style", Names(Frame::NAMES), "The line around every window").note("own is drawn with the letters in frame_text"),
             s("frame_text", "Runeframe", Ideas(&["╔═╗║╝═╚║", "╭─╮│╯─╰│", "┏━┓┃┛━┗┃", "+-+|+-+|", "/~\\|/~\\|", "████████", "*·*·*·*·", "ᚠ᛫ᚱ᛬ᛟ᛫ᛏ᛬"]),
@@ -377,8 +390,10 @@ pub const PAGES: &[Page] = &[
             s("behind", "Behind see-through windows", Names(Behind::NAMES), "Clear shows what is there, color is only the background color"),
         ]),
         g("Behavior", &[
-            s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("window_mode=tiles"),
             s("follow_mouse", "Mouse picks the window", ON, "The window under the mouse is active, without a click"),
+            s("mouse_along", "Mouse goes along", ON, "It jumps to the window you pick with the keyboard"),
+            s("new_focus", "New windows are active", ON, "Off lets you go on typing where you are"),
+            s("focus_edge", "After the last window", Names(Beyond::NAMES), "Where the keys for the next window go from there"),
         ]),
     ]},
     Page { name: "Snapping", icon: '\u{f056f}', groups: &[
@@ -523,6 +538,7 @@ pub const PAGES: &[Page] = &[
             part("part_bluetooth", "Bluetooth", "Only shown if your computer has it"),
             part("part_brightness", "Brightness", "Of a laptop's screen, change it with the wheel"),
             part("part_battery", "Battery", "Only shown if there is one"),
+            part("part_tiling", "Layout", "How the tiles of this workspace share the screen"),
             part("part_notifications", "Notifications", "Everything you may have missed"),
             part("part_window_mode", "Window mode", "Switches between tiles and free windows"),
             part("part_settings", "Settings", "Opens this window"),
@@ -738,6 +754,22 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("icons_arrive", "wave") => "one after the other",
         ("icons_arrive", "drop") => "falling into place",
         ("window_mode", "tiles") => "tiles, like Hyprland",
+        ("tiling", "halves") => "each new one takes half",
+        ("tiling", "main") => "one big, the others beside it",
+        ("tiling", "tabs") => "one at a time, with tabs",
+        ("main_side", "left") => "on the left",
+        ("main_side", "right") => "on the right",
+        ("main_side", "top") => "at the top",
+        ("main_side", "bottom") => "at the bottom",
+        ("main_side", "middle") => "in the middle",
+        ("new_place", "after") => "after the active one",
+        ("new_place", "first") => "to the front",
+        ("new_place", "last") => "to the end",
+        ("alone", "same") => "like all others",
+        ("alone", "close") => "no gaps around it",
+        ("alone", "bare") => "no gaps and no frame",
+        ("focus_edge", "around") => "to the first one",
+        ("focus_edge", "workspace") => "to the next workspace",
         ("window_mode", "free") => "free, like Windows",
         ("new_tiles", "auto") => "where there is more room",
         ("behind", "color") => "background color",

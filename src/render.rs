@@ -209,7 +209,8 @@ impl Pen<'_> {
             let r = squeeze(*piece, from, to);
             picture(self.renderer, buffer, r.loc, (from.size != to.size).then_some(r.size), own, out);
         }
-        if look.frame.written() {
+        // without a frame there is no line, either
+        if look.frame.written() || frame::width(look) == 0 {
             return None;
         }
         let area = squeeze(frame::line(look, from.size.w, from.size.h), from, to);
@@ -294,7 +295,7 @@ impl Pen<'_> {
 
         let lit = win.lit.map_or(1.0, |run| run.at(now));
         let info = frame::Info {
-            size: (area.size.w, area.size.h), title: &win.headline(look), focused: win.had_focus, maximized: win.maximized, lit, hot,
+            size: (area.size.w, area.size.h), title: &win.headline(look), tabs: (&win.tabs, win.tabs.iter().position(|(id, _)| *id == win.id).unwrap_or(0)), focused: win.had_focus, maximized: win.maximized, lit, hot,
         };
         win.places = frame::draw(&mut win.frame, &info, look, self.fonts);
         // a shader does its part afterwards
@@ -667,6 +668,7 @@ impl Rune {
         let carrying = carried.is_some();
         let landing = self.landing_place();
         let quiet = self.quiet_now();
+        let tiling = self.plan(self.wm.ws).kind;
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen, self.config.look.downwards()), self.wm.changing(now));
         let pointer = self.pointer.current_location().to_i32_floor();
@@ -674,7 +676,8 @@ impl Rune {
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
-        ui.signs.quiet = quiet;
+        (ui.signs.quiet, ui.signs.free) = (quiet, config.window_mode == crate::config::WindowMode::Free);
+        ui.signs.tiling = (tiling.sign(), crate::settings::word("tiling", tiling.name()).unwrap_or(tiling.name()));
         ui.mode.clone_from(mode);
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
@@ -786,8 +789,10 @@ impl Rune {
                 here.append(&mut pane);
             }
             let ids: Vec<u64> = wm.stack(*ws, !covered).iter().map(|w| w.id).collect();
+            let tabs = wm.tabs(*ws);
             for id in ids {
                 let Some(win) = wm.get_mut(id) else { continue };
+                win.tabs = if tabs.iter().any(|(tab, _)| *tab == id) { tabs.clone() } else { Default::default() };
                 let focus = focused == Some(id);
                 if win.had_focus != focus {
                     (win.had_focus, win.lit) = (focus, Some(Run::new(now, if focus { 450 } else { 220 }, look)));

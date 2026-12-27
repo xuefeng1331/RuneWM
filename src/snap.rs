@@ -155,6 +155,7 @@ impl Rune {
         if let Some(side) = edge.and_then(|e| [Dir::Left, Dir::Right, Dir::Up, Dir::Down].get(e).copied()) {
             let mut new = tree.clone();
             if new.insert_beside(id, side, area) {
+                new.shape(self.plan(self.wm.ws), area);
                 let rect = new.place(id, area)?;
                 return Some(Landing::Tiles(new, rect));
             }
@@ -170,6 +171,7 @@ impl Rune {
         });
         let mut new = tree.clone();
         new.insert(id, target.map(|t| t.0), side, area).then_some(())?;
+        new.shape(self.plan(self.wm.ws), area);
         let rect = new.place(id, area)?;
         Some(Landing::Tiles(new, rect))
     }

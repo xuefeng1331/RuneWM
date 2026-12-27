@@ -16,6 +16,8 @@ pub enum Part {
     Minimize,
     Maximize,
     Close,
+    /// the title of another window that shares this place, by its number
+    Tab(usize),
     /// left, right, bottom
     Edge { left: bool, right: bool, bottom: bool },
 }
@@ -146,8 +148,36 @@ fn buttons(look: &Look, w: i32) -> Vec<(Part, Px)> {
     }).collect()
 }
 
+/// From where to where the title can be, inside an area this wide.
+fn title_room(look: &Look, w: i32) -> (i32, i32) {
+    let line = line(look, w, 0);
+    let all = buttons(look, w);
+    let (first, last) = (all.iter().map(|(_, r)| r.loc.x).min(), all.iter().map(|(_, r)| r.loc.x + r.size.w).max());
+    let (edge, space) = if look.frame.written() { (2 * CW, CW) } else { (indent(look), 10) };
+    let (mut from, mut to) = (line.loc.x + edge, line.loc.x + line.size.w - edge);
+    if let (Some(first), Some(last)) = (first, last) {
+        match look.buttons_side {
+            Side::Right => to = first - space,
+            Side::Left => from = last + space,
+        }
+    }
+    (from, to)
+}
+
+/// Where the titles of windows go that share one place. All are as wide, so none moves when another gets a new name.
+fn tabs(look: &Look, w: i32, count: usize) -> Vec<Px> {
+    let (from, to) = title_room(look, w);
+    if count < 2 || !has_row(look) || to - from < count as i32 * CW {
+        return Vec::new();
+    }
+    let most = if look.tab_width == 0 { i32::MAX } else { look.tab_width };
+    let wide = ((to - from) / CW / count as i32).min(most) * CW;
+    let y = if look.frame.written() { gap(look) } else { lift(look) };
+    (0..count as i32).map(|i| px(from + i * wide, y, wide, CH)).collect()
+}
+
 /// Which part of the frame is at (x, y) in an area of this size; none is the app.
-pub fn part_at(look: &Look, (w, h): (i32, i32), (x, y): (i32, i32)) -> Option<Part> {
+pub fn part_at(look: &Look, (w, h): (i32, i32), (x, y): (i32, i32), tabs: usize) -> Option<Part> {
     let geo = Geo::of(look);
     let inside = |r: Px| r.contains((x, y));
     if !inside(px(0, 0, w, h)) {
@@ -155,6 +185,9 @@ pub fn part_at(look: &Look, (w, h): (i32, i32), (x, y): (i32, i32)) -> Option<Pa
     }
     if let Some((part, _)) = buttons(look, w).into_iter().find(|(_, r)| inside(*r)) {
         return Some(part);
+    }
+    if let Some(i) = self::tabs(look, w, tabs).into_iter().position(inside) {
+        return Some(Part::Tab(i));
     }
     if y < geo.top.max(GRIP) {
         return Some(Part::Title);
@@ -174,6 +207,8 @@ pub struct Info<'a> {
     /// the area, in pixels
     pub size: (i32, i32),
     pub title: &'a str,
+    /// the windows that share its place, and which one it is; empty if it is alone there
+    pub tabs: (&'a [(u64, String)], usize),
     pub focused: bool,
     pub maximized: bool,
     /// how far the light has come since the focus changed
@@ -192,9 +227,9 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
     if !look.frame.written() {
         pieces[1..].iter_mut().for_each(|p| *p = Picture::default());
         if has_row(look) {
-            pieces[0].show((&all, info.title, info.maximized, info.hot), || {
+            pieces[0].show((&all, info.title, info.tabs, info.maximized, info.hot), || {
                 let mut c = Canvas::new(w, geo.top);
-                chips(&mut c, info, look, line, fonts);
+                chips(&mut c, info, look, fonts);
                 c
             });
         } else {
@@ -205,7 +240,7 @@ pub fn draw(pieces: &mut [Picture; 4], info: &Info, look: &Look, fonts: &mut Fon
     let hue = |x: i32, y: i32| colour(look, info.focused, info.lit, line, x + line.loc.x, y + line.loc.y);
     let (gap, w, h) = (line.loc.x, line.size.w, line.size.h);
     let tall = (h - 2 * CH).max(1);
-    pieces[0].show((&all, h, info.title, info.maximized, info.hot), || {
+    pieces[0].show((&all, h, info.title, info.tabs, info.maximized, info.hot), || {
         let mut c = Canvas::new(w, CH);
         written_top(&mut c, info, look, &hue, fonts);
         c
@@ -348,19 +383,15 @@ pub fn framed(mut inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, 
 }
 
 /// The title and the buttons that sit on the line on top.
-fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, fonts: &mut Fonts) {
+fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
     let t = &look.theme;
     let w = c.w;
     let y = lift(look);
     let lit = if info.focused { info.lit } else { 1.0 - info.lit };
     let all = buttons(look, w);
     let (first, last) = (all.iter().map(|(_, r)| r.loc.x).min(), all.iter().map(|(_, r)| r.loc.x + r.size.w).max());
-    let (mut from, mut to) = (line.loc.x + indent(look), line.loc.x + line.size.w - indent(look));
+    let (from, to) = title_room(look, w);
     if let (Some(first), Some(last)) = (first, last) {
-        match look.buttons_side {
-            Side::Right => to = first - 10,
-            Side::Left => from = last + 10,
-        }
         c.round(px(first, y, last - first, CH), 6, t.surface);
     }
     for (part, r) in all {
@@ -406,8 +437,17 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, line: Px, fonts: &mut Fonts) 
         }
     }
 
+    let slots = tabs(look, w, info.tabs.0.len());
+    for (i, (r, (_, title))) in slots.iter().zip(info.tabs.0).enumerate() {
+        let (own, hot) = (i == info.tabs.1, info.hot == Some(Part::Tab(i)));
+        let back = if own { mix(t.raised, t.accent, lit) } else if hot { t.raised } else { t.surface };
+        let front = if own { mix(t.text, ink(t.accent), lit) } else if hot { t.text } else { t.dim };
+        c.round(px(r.loc.x, y, r.size.w - 4, CH), 6, back);
+        let title = fit(title, (r.size.w - 4) / CW - 1);
+        c.text(fonts, r.loc.x + (r.size.w - 4 - text_cols(&title) * CW) / 2, y, &title, front, own && info.focused);
+    }
     let cols = (to - from) / CW - 2;
-    if look.title == Title::Off || cols < 2 {
+    if look.title == Title::Off || cols < 2 || !slots.is_empty() {
         return;
     }
     let title = fit(info.title, cols);
@@ -455,8 +495,17 @@ fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) 
         word(c, r.loc.x + (r.size.w - text_cols(text) * CW) / CW / 2 * CW, text, front, back, false);
     }
     let taken = all.iter().map(|(_, r)| r.size.w / CW).sum::<i32>();
+    let slots = tabs(look, w + 2 * gap, info.tabs.0.len());
+    for (i, (r, (_, title))) in slots.iter().zip(info.tabs.0).enumerate() {
+        let (own, hot) = (i == info.tabs.1, info.hot == Some(Part::Tab(i)));
+        let (x, cols) = (r.loc.x - gap, r.size.w / CW);
+        let title = fit(title, cols - if own { 5 } else { 3 });
+        let text = if own { format!("[ {title} ]") } else { format!(" {title} ") };
+        let front = if own && info.focused || hot { t.text } else { t.dim };
+        word(c, x + (cols - text_cols(&text)) / 2 * CW, &text, front, if hot { t.raised } else { t.background }, own && info.focused);
+    }
     let (mut x, room) = (2 * CW + if look.buttons_side == Side::Left { taken * CW } else { 0 }, w / CW - 7 - taken);
-    if look.title == Title::Off || room <= 2 {
+    if look.title == Title::Off || room <= 2 || !slots.is_empty() {
         return;
     }
     let title = fit(info.title, room);
@@ -482,7 +531,7 @@ mod tests {
     fn parts_of_a_frame() {
         let l = Look::default();
         let size = (960, 520);
-        let at = |x, y| part_at(&l, size, (x, y));
+        let at = |x, y| part_at(&l, size, (x, y), 0);
         for (part, r) in buttons(&l, size.0) {
             assert_eq!(at(r.loc.x, r.loc.y), Some(part));
             assert_eq!(at(r.loc.x + r.size.w - 1, r.loc.y + CH - 1), Some(part));
@@ -498,13 +547,13 @@ mod tests {
         assert_eq!(at(500, 517), Some(Part::Edge { left: false, right: false, bottom: true }));
         // the thinnest edge there is can still be grabbed
         let thin = look(|l| (l.gaps, l.border) = (0, 1));
-        assert_eq!(part_at(&thin, size, (3, 300)), Some(Part::Edge { left: true, right: false, bottom: false }));
+        assert_eq!(part_at(&thin, size, (3, 300), 0), Some(Part::Edge { left: true, right: false, bottom: false }));
     }
 
     #[test]
     fn retro_is_where_it_was() {
         let l = look(|l| l.frame = Frame::Retro);
-        let at = |x, y| part_at(&l, (400, 200), (x, y));
+        let at = |x, y| part_at(&l, (400, 200), (x, y), 0);
         // ...[_][+][x]╗
         for (x, part) in [(300, Part::Minimize), (329, Part::Minimize), (330, Part::Maximize), (389, Part::Close)] {
             assert_eq!(at(x, 10), Some(part), "{x}");
@@ -512,13 +561,14 @@ mod tests {
         assert_eq!((at(299, 10), at(395, 10), at(10, 20)), (Some(Part::Title), Some(Part::Title), None));
         // words of your own are as wide as the widest one
         let l = look(|l| (l.gaps, l.frame, l.buttons, l.button_text) = (0, Frame::Own, Buttons::Text, "ᛚ ᛟᛟ x".into()));
-        let at = |x| part_at(&l, (400, 200), (x, 10));
+        let at = |x| part_at(&l, (400, 200), (x, 10), 0);
         assert_eq!((at(330), at(350), at(389), at(329)), (Some(Part::Minimize), Some(Part::Maximize), Some(Part::Close), Some(Part::Title)));
     }
 
     /// Any mix of settings and sizes has to give a frame that leaves room for the app.
     #[test]
     fn every_look_can_be_drawn() {
+        let some: Vec<_> = (0..8).map(|i| (i, format!("窗口 number {i}"))).collect();
         let mut fonts = Fonts::load("").unwrap();
         for i in 0..5 * 3 * 4 * 2 * 3 {
             let l = look(|l| {
@@ -531,7 +581,7 @@ mod tests {
             for size in [(120, 80), (953, 517)] {
                 let mut pieces = Default::default();
                 for (focused, lit) in [(true, 0.0), (true, 0.4), (false, 1.0)] {
-                    let info = Info { size, title: "雪風 — a rather long title of a window", focused, maximized: i % 2 == 0, lit, hot: Some(Part::Close) };
+                    let info = Info { size, title: "雪風 — a rather long title of a window", tabs: (&some[..i % 3 * 4], i % 3), focused, maximized: i % 2 == 0, lit, hot: Some(Part::Close) };
                     draw(&mut pieces, &info, &l, &mut fonts);
                 }
                 let geo = Geo::of(&l);

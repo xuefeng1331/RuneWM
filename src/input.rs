@@ -84,6 +84,12 @@ pub enum Action {
     Maximize,
     Float,
     Flip,
+    /// how tiles share the screen: one of them, or so many further in the list
+    Tiling(Result<crate::layout::Tiling, i32>),
+    /// to the first place
+    Promote,
+    /// the next window, or the one before
+    FocusStep(i32),
     Centre,
     /// to a part of the screen, as a place in `EDGES`
     Snap(usize),
@@ -192,6 +198,9 @@ impl Rune {
             (Action::Focus(dir), _) => self.focus_towards(dir),
             (Action::Push(dir), _) => self.push_towards(dir),
             (Action::Flip, _) => self.flip_split(),
+            (Action::Tiling(to), _) => self.change_tiling(to),
+            (Action::Promote, _) => self.promote(),
+            (Action::FocusStep(by), _) => self.focus_step(by),
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
             (Action::RestoreAll, _) => self.restore_all(),
@@ -831,7 +840,7 @@ impl Rune {
             }
             let area = win.area(screen);
             if area.contains((x, y)) {
-                let part = part_at(&self.config.look, (area.size.w, area.size.h), (x - area.loc.x, y - area.loc.y));
+                let part = part_at(win.look(&self.config.look), (area.size.w, area.size.h), (x - area.loc.x, y - area.loc.y), win.tabs.len());
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
             }
@@ -965,7 +974,7 @@ impl Rune {
             (None, Hit::Frame(_, Some(Part::Edge { left, right, bottom }))) => {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
-            (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize))) => return CursorIcon::Pointer,
+            (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize | Part::Tab(_)))) => return CursorIcon::Pointer,
             (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
@@ -1054,6 +1063,7 @@ impl Rune {
                 BarPart::Notifications => self.change("quiet", "toggle"),
                 BarPart::Ime => if let Some(line) = &self.lines.ime { line.ask(crate::ime::Wish::Toggle) },
                 BarPart::Language => self.next_language(-1),
+                BarPart::Tiling => self.change_tiling(Err(-1)),
                 BarPart::Window(id) => if button == MIDDLE { self.close(*id) } else { self.minimize(*id) },
                 _ => {}
             },
@@ -1067,6 +1077,7 @@ impl Rune {
                     let free = self.config.window_mode == crate::config::WindowMode::Free;
                     self.change("window_mode", if free { "tiles" } else { "free" });
                 }
+                BarPart::Tiling => self.change_tiling(Err(1)),
                 BarPart::Apps => self.open_menu(Kind::Apps),
                 BarPart::Power => self.open_menu(Kind::Power),
                 BarPart::Settings => self.open_menu(Kind::Settings),
@@ -1126,7 +1137,14 @@ impl Rune {
                     }
                 }
             }
+            (Hit::Frame(id, Some(Part::Tab(i))), _) if button == LEFT || button == MIDDLE => {
+                let tab = self.wm.get(*id).and_then(|w| w.tabs.get(*i)).map(|t| t.0);
+                if let Some(tab) = tab.filter(|tab| self.wm.get(*tab).is_some()) {
+                    if button == MIDDLE { self.close(tab) } else { self.start_move(tab) }
+                }
+            }
             (Hit::Frame(id, Some(part)), _) if button == LEFT => match part {
+                Part::Tab(_) => {}
                 Part::Close => self.close(*id),
                 Part::Minimize => self.minimize(*id),
                 Part::Maximize => self.set_maximized(*id, !self.wm.get(*id).unwrap().maximized),
@@ -1162,6 +1180,10 @@ impl Rune {
             self.queue_redraw();
             return;
         }
+        if let Hit::Frame(id, Some(Part::Tab(_))) = hit && notches != 0.0 && !self.lock.on {
+            self.focus(id);
+            return self.focus_step(notches.signum() as i32);
+        }
         if matches!(hit, Hit::Bar(_)) && notches != 0.0 && !self.lock.on && self.own_click(if notches > 0.0 { "down" } else { "up" }) {
             return;
         }
@@ -1171,6 +1193,7 @@ impl Rune {
                 BarPart::Volume => return self.run(Action::Volume(by)),
                 BarPart::Mic => return self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' })]),
                 BarPart::Brightness => return self.act(Act::Light((self.ui.stats.light.unwrap_or(100) + by).clamp(10, 100))),
+                BarPart::Tiling => return self.change_tiling(Err(-by.signum())),
                 BarPart::Media => return self.act(Act::Play(if by > 0 { "Previous" } else { "Next" })),
                 BarPart::Tray(id) => return self.scroll_tray(*id, -by.signum()),
                 _ => {}

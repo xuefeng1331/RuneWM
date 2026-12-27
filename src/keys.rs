@@ -4,7 +4,8 @@ use smithay::input::keyboard::{Keysym, ModifiersState, keysyms, xkb};
 
 use crate::{
     input::{Action, Area},
-    layout::Dir,
+    config::Field,
+    layout::{Dir, Tiling},
     shell::WORKSPACES,
     snap::EDGES,
 };
@@ -26,6 +27,9 @@ super+f = fullscreen
 super+shift+f = maximize
 super+alt+space = float
 super+j = flip
+super+g = tiling next
+super+shift+g = tiling previous
+super+shift+enter = promote
 super+t = top
 super+c = center
 super+ctrl+alt+left = snap left
@@ -119,6 +123,11 @@ const WORDS: &[(&str, &str)] = &[
     ("desktop", "Show the desktop"),
     ("float", "Float the window, or tile it again"),
     ("flip", "Tiles beside or below each other"),
+    ("tiling next", "Next layout for the tiles"),
+    ("tiling previous", "The layout before this one"),
+    ("promote", "Make this the first tile"),
+    ("focus next", "Go to the next window"),
+    ("focus previous", "Go to the window before"),
     ("top", "Keep the window on top"),
     ("center", "Put the window in the middle"),
     ("drag", "Move the window under the mouse"),
@@ -166,6 +175,7 @@ pub fn words(action: &str) -> String {
     let (first, rest) = action.split_once(' ').unwrap_or((action, ""));
     match first {
         "run" => format!("Start {rest}"),
+        "tiling" => format!("Tiles: {}", crate::settings::word("tiling", rest).unwrap_or(rest)),
         "focus" => format!("Go to the window {}", side(rest)),
         "push" => format!("Move the window {}", side(rest)),
         "snap" => format!("Snap the window to the {}", rest.replace("top", "top ").replace("bottom", "bottom ").trim()),
@@ -463,6 +473,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         // nothing after it is a value, too: the theme's own colour, or no shader
         "set" if !rest.is_empty() => return Ok(rest.split_once(' ').map_or(A::Set(rest.into(), String::new()), |(key, value)| A::Set(key.into(), value.trim().into()))),
         "run" if !rest.is_empty() => return Ok(A::Run(rest.into())),
+        "focus" if rest == "next" => return Ok(A::FocusStep(1)),
+        "focus" if rest == "previous" => return Ok(A::FocusStep(-1)),
         "focus" => return dir().map(A::Focus),
         "push" => return dir().map(A::Push),
         "snap" => return EDGES.iter().position(|e| *e == rest).map(A::Snap)
@@ -507,6 +519,12 @@ pub fn action(text: &str) -> Result<Action, String> {
         "maximize" => A::Maximize,
         "float" => A::Float,
         "flip" => A::Flip,
+        "promote" => A::Promote,
+        "tiling" => return match rest {
+            "next" => Ok(A::Tiling(Err(1))),
+            "previous" => Ok(A::Tiling(Err(-1))),
+            _ => <Tiling as Field>::read(rest).map(|k| A::Tiling(Ok(k))).ok_or(format!("tiling needs next, previous or one of {}, got {rest:?}", Tiling::NAMES.join(", "))),
+        },
         "center" => A::Centre,
         "minimize" => A::Minimize,
         "restore" => A::RestoreAll,
@@ -584,7 +602,7 @@ mod tests {
         assert_eq!((then(&moved).what("super+q"), then(&moved).what("super+x")), (None, Some("close")));
         assert_eq!(edited(moved, Some("super+x"), Some(("super+q", "close"))), ["super+g = run steam"]);
         // one of your own goes without a trace, a usual one doesn't
-        assert_eq!(edited(vec!["Super + G = run steam".into()], Some("super+g"), None), Vec::<String>::new());
+        assert_eq!(edited(vec!["Super + B = run steam".into()], Some("super+b"), None), Vec::<String>::new());
         assert_eq!(edited(vec![], Some("super+q"), None), ["super+q ="]);
         // the same keys, something else to do
         assert_eq!(edited(vec![], Some("super+q"), Some(("super+q", "kill"))), ["super+q = kill"]);

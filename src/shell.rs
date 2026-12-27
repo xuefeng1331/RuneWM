@@ -24,10 +24,10 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Effect, Look, NewTiles, WindowMode, Switch},
+    config::{Alone, Beyond, Effect, Look, NewTiles, WindowMode, Switch},
     frame::Geo,
     handlers::KeyFocus,
-    layout::{Dir, MIN_H, MIN_W, Rect, Tree, neighbour},
+    layout::{Dir, MIN_H, MIN_W, Plan, Rect, Tiling, Tree, neighbour},
     ways::Course,
     motion::{Moves, Run, Shot, lerp},
     rules::{self, Rule},
@@ -73,8 +73,11 @@ pub struct Win {
     pub trim: Trim,
     /// it only comes when this name is called
     pub pocket: Option<String>,
-    /// its own look, if a rule gave it one
+    /// its own look, if a rule gave it one, or it has the screen to itself
     pub look: Option<Rc<Look>>,
+    pub alone: Alone,
+    /// the windows that share its place, with their titles
+    pub tabs: Rc<[(u64, String)]>,
     pub moves: Moves,
     /// it changes size on the way, and is pulled along until the app has caught up
     pub stretch: bool,
@@ -197,6 +200,8 @@ pub struct Wm {
     pub wins: Vec<Win>,
     pub waiting: Vec<Waiting>,
     pub trees: [Tree; WORKSPACES],
+    /// how their tiles share the screen, if somebody changed it there
+    pub tilings: [Option<Tiling>; WORKSPACES],
     pub ws: usize,
     pub before: usize,
     /// the windows are out of the way, to see the desktop
@@ -241,7 +246,9 @@ impl Wm {
 
     /// The windows of a workspace, front to back; `all` also has what a fullscreen one hides.
     pub fn stack(&self, ws: usize, all: bool) -> Vec<&Win> {
-        let here = |w: &&Win| w.ws == ws && !w.minimized;
+        let front = self.front_tab(ws);
+        let tab = |w: &Win| front.is_some_and(|front| front != w.id && !w.floating && !w.fullscreen && !w.maximized && self.trees[ws].has(w.id));
+        let here = |w: &&Win| w.ws == ws && !w.minimized && !tab(w);
         let full = self.wins.iter().position(|w| here(&w) && w.fullscreen).filter(|_| !all);
         let over = |i: usize, w: &Win, f: usize| {
             i == f || w.top || (i > f && (w.floating || w.maximized)) || (w.above && self.root(w.id) == self.root(self.wins[f].id))
@@ -252,6 +259,21 @@ impl Wm {
         out.sort_by_key(|w| if w.fullscreen { 1 } else if w.above || w.top { 3 } else if w.floating || w.maximized { 2 } else { 0 });
         out.reverse();
         out
+    }
+
+    /// The tile that is seen where they all share one place.
+    fn front_tab(&self, ws: usize) -> Option<u64> {
+        let tree = &self.trees[ws];
+        (tree.kind() == Tiling::Tabs).then(|| self.recent.iter().rev().copied().find(|id| tree.has(*id))).flatten()
+    }
+
+    /// Their titles, if there is more than one.
+    pub fn tabs(&self, ws: usize) -> Rc<[(u64, String)]> {
+        if self.trees[ws].kind() != Tiling::Tabs {
+            return Default::default();
+        }
+        let ids = self.trees[ws].ids();
+        ids.iter().filter(|_| ids.len() > 1).filter_map(|id| self.get(*id).map(|w| (w.id, w.title()))).collect()
     }
 
     pub fn parent_of(&self, window: &Window) -> Option<u64> {
@@ -433,14 +455,75 @@ fn spot(cells: Rect, area: Rect, room: Px) -> Px {
 impl Rune {
     /// The pixels windows may use: beside the bar, clear of panels that reserve room, and away from the edge.
     pub fn room(&self) -> Px {
+        let (all, screen) = (self.whole_room(), self.output_size());
+        crate::shapes::inset(all, self.config.look.gaps_out.clamp(0, screen.w.min(screen.h) / 5))
+    }
+
+    /// The same, up to the edge.
+    fn whole_room(&self) -> Px {
         let zone = match &self.output {
             Some(output) => layer_map_for_output(output).non_exclusive_zone(),
             None => Rectangle::from_size(self.output_size()),
         };
         let screen = self.output_size();
         let free = crate::ui::beside_bar(&self.config.look, (screen.w, screen.h));
-        let out = self.config.look.gaps_out.clamp(0, screen.w.min(screen.h) / 5);
-        crate::shapes::inset(zone.intersection(free).unwrap_or(free), out)
+        zone.intersection(free).unwrap_or(free)
+    }
+
+    /// How the tiles of a workspace share the screen.
+    pub fn plan(&self, ws: usize) -> Plan {
+        let kind = self.wm.tilings[ws].or_else(|| self.config.plans.iter().rev().find(|(at, _)| *at == ws).map(|p| p.1)).unwrap_or(self.config.plan.kind);
+        Plan { kind, ..self.config.plan }
+    }
+
+    /// Finds a place for a new tile. Returns false, changing nothing, when there is no room.
+    fn add_tile(&self, tree: &mut Tree, id: u64, ws: usize, target: Option<u64>, area: Rect) -> bool {
+        let plan = self.plan(ws);
+        tree.shape(plan, area);
+        let side = self.new_side().filter(|_| plan.kind == Tiling::Halves);
+        if !tree.insert(id, target, side, area) {
+            return false;
+        }
+        tree.put(id, self.config.new_place);
+        tree.shape(plan, area);
+        true
+    }
+
+    /// How a window looks that may have the screen to itself.
+    fn alone(&self, tiles: usize, tabs: bool, maximized: bool) -> Alone {
+        match self.config.alone {
+            // the tabs are on the frame
+            Alone::Bare if tabs && tiles > 1 && !maximized => Alone::Close,
+            set if maximized || tiles == 1 || tabs => set,
+            _ => Alone::Same,
+        }
+    }
+
+    /// Another way to share the screen, for this workspace: its name, or how many further in the list.
+    pub fn change_tiling(&mut self, to: Result<Tiling, i32>) {
+        const ALL: [Tiling; 6] = [Tiling::Halves, Tiling::Main, Tiling::Columns, Tiling::Rows, Tiling::Grid, Tiling::Tabs];
+        let ws = self.wm.ws;
+        let to = to.unwrap_or_else(|by| {
+            let now = ALL.iter().position(|k| *k == self.plan(ws).kind).unwrap_or(0) as i32;
+            ALL[(now + by).rem_euclid(ALL.len() as i32) as usize]
+        });
+        self.wm.tilings[ws] = Some(to);
+        // a maximized window would hide the change
+        self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.floating).for_each(|w| w.maximized = false);
+        self.arrange();
+        self.refocus();
+        self.pointer_moved();
+    }
+
+    /// Makes a tile the first of its workspace; the first one changes places with the next.
+    pub fn promote(&mut self) {
+        let ws = self.wm.ws;
+        let Some(id) = self.wm.focused().filter(|id| self.wm.trees[ws].has(*id)) else { return };
+        let ids = self.wm.trees[ws].ids();
+        if let Some(other) = if ids[0] == id { ids.get(1) } else { ids.first() } {
+            self.wm.trees[ws].swap(id, *other);
+            self.arrange();
+        }
     }
 
     /// The cells in there.
@@ -484,24 +567,29 @@ impl Rune {
         let rule = self.rule_for(&window);
         let (fullscreen, maximized) = (*fullscreen || rule.fullscreen, *maximized || rule.maximize);
         let (area, room) = (self.usable(), self.room());
-        let geo = Geo::of(self.config.window_look(&rule.look).as_deref().unwrap_or(&self.config.look));
         let ws = rule.workspace.unwrap_or(self.wm.ws);
+        let mut alone = Alone::Same;
         let size = if fullscreen {
             Some(self.output_size())
         } else {
             let mut tree = self.wm.trees[ws].clone();
             let floats = self.floats(&window, &rule);
-            let tiled = !floats && tree.insert(0, self.split_target(ws), None, area);
+            let tiled = !floats && self.add_tile(&mut tree, 0, ws, self.split_target(ws), area);
+            if tiled || maximized {
+                alone = self.alone(tree.ids().len(), tree.kind() == Tiling::Tabs, maximized);
+            }
             let asked = rule.size.filter(|_| !tiled && fixed_size(&window).is_none()).map(|_| rule.place(area, area, (CW, CH)));
             let tile = || tree.arrange(area).into_iter().find(|(id, _)| *id == 0).map(|(_, r)| spot(r, area, room));
             let place = match asked {
+                _ if alone != Alone::Same => Some(self.whole_room()),
                 _ if maximized => Some(room),
                 Some(r) => Some(px(0, 0, r.w * CW, r.h * CH)),
                 None if tiled => tile(),
                 None => None,
             };
-            place.map(|r| geo.content(r).size)
+            place.map(|r| Geo::of(self.config.window_look(&rule.look, alone).as_deref().unwrap_or(&self.config.look)).content(r).size)
         };
+        let geo = Geo::of(self.config.window_look(&rule.look, Alone::Same).as_deref().unwrap_or(&self.config.look));
         let toplevel = window.toplevel().unwrap();
         toplevel.with_pending_state(|s| {
             s.size = size;
@@ -565,13 +653,16 @@ impl Rune {
         if !floating {
             let target = self.split_target(ws);
             // no room for another tile
-            floating = !self.wm.trees[ws].insert(id, target, self.new_side(), area);
+            let mut tree = self.wm.trees[ws].clone();
+            floating = !self.add_tile(&mut tree, id, ws, target, area);
+            self.wm.trees[ws] = tree;
         }
         let drawn = window.geometry().size;
         let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
         // a game keeps the keyboard when something unrelated opens behind it
-        let hidden = ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
-        let (now, own) = (self.time(), self.config.window_look(&rule.look));
+        let shy = !self.config.new_focus && parent.is_none() && pocket.is_none() && self.wm.focused().is_some();
+        let hidden = shy || ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
+        let (now, own) = (self.time(), self.config.window_look(&rule.look, Alone::Same));
         let look = own.as_deref().unwrap_or(&self.config.look);
         let geo = Geo::of(look);
         let mut win = Win {
@@ -579,7 +670,7 @@ impl Rune {
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
             open: (look.opens() != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
-            had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, pocket: None,
+            had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, alone: Alone::Same, tabs: Default::default(), pocket: None,
         };
         if floating {
             let (w, h) = cells(geo, drawn).0;
@@ -676,7 +767,7 @@ impl Rune {
         for win in &mut self.wm.wins {
             // the rule may be another one now, or gone
             let changes = rules::about(&self.config.rules, &app_id(&win.window), &title(&win.window)).look;
-            win.look = self.config.window_look(&changes);
+            win.look = self.config.window_look(&changes, win.alone);
             win.geo = Geo::of(win.look(&self.config.look));
             if win.floating && let Some(at) = win.float_rect {
                 win.fit(win.window.geometry().size, (at.x, at.y), area);
@@ -690,8 +781,11 @@ impl Rune {
     /// Works out every rectangle on the current workspace and tells the apps.
     pub fn arrange(&mut self) {
         let (area, screen, ws) = (self.usable(), self.output_size(), self.wm.ws);
+        let plan = self.plan(ws);
+        self.wm.trees[ws].shape(plan, area);
         let focused = self.wm.focused();
-        let (tiles, room) = (self.wm.trees[ws].arrange(area), self.room());
+        let (tiles, room, whole) = (self.wm.trees[ws].arrange(area), self.room(), self.whole_room());
+        let lone = [false, true].map(|maximized| self.alone(tiles.len(), plan.kind == Tiling::Tabs, maximized));
         let (now, look, jump) = (self.time(), &self.config.look, std::mem::take(&mut self.wm.jump));
         let resizing = self.drag.as_ref().filter(|d| matches!(d, crate::input::Drag::Resize { .. })).is_some();
         for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized) {
@@ -702,6 +796,15 @@ impl Rune {
                 (win.rect, win.place) = (*tile, Some(spot(*tile, area, room)));
             } else if let Some(rect) = win.float_rect {
                 win.rect = rect;
+            }
+            let alone = if win.place.is_none() { Alone::Same } else { lone[win.maximized as usize] };
+            if alone != Alone::Same {
+                win.place = Some(whole);
+            }
+            if win.alone != alone {
+                win.alone = alone;
+                let changes = rules::about(&self.config.rules, &app_id(&win.window), &title(&win.window)).look;
+                win.look = self.config.window_look(&changes, alone);
             }
             win.geo = Geo::of(win.look(look));
             let (place, content) = (win.area(screen), win.content(screen));
@@ -951,7 +1054,10 @@ impl Rune {
         let area = self.usable();
         let Some(ws) = self.wm.get(id).map(|w| w.ws) else { return };
         let target = self.wm.recent.iter().rev().copied().find(|r| *r != id && self.wm.trees[ws].has(*r));
-        if !self.wm.trees[ws].insert(id, target, self.new_side(), area) {
+        let mut tree = self.wm.trees[ws].clone();
+        let found = self.add_tile(&mut tree, id, ws, target, area);
+        self.wm.trees[ws] = tree;
+        if !found {
             let win = self.wm.get_mut(id).unwrap();
             win.floating = true;
             win.float_rect.get_or_insert(Rect::centred_in(area.w / 2, area.h / 2, area));
@@ -1239,6 +1345,15 @@ impl Rune {
     }
 
     fn neighbour_of(&self, id: u64, dir: Dir) -> Option<u64> {
+        // tabs lie beside each other
+        let tree = &self.wm.trees[self.wm.ws];
+        if tree.kind() == Tiling::Tabs && tree.has(id) && matches!(dir, Dir::Left | Dir::Right) {
+            let ids = tree.ids();
+            let at = ids.iter().position(|i| *i == id)?;
+            if let Some(next) = if dir == Dir::Left { at.checked_sub(1) } else { Some(at + 1) }.and_then(|i| ids.get(i)) {
+                return Some(*next);
+            }
+        }
         let all: Vec<_> = self.wm.visible().iter().map(|w| (w.id, w.rect)).collect();
         let from = *all.iter().find(|(other, _)| *other == id)?;
         neighbour(from, &all, dir)
@@ -1246,11 +1361,57 @@ impl Rune {
 
     pub fn focus_towards(&mut self, dir: Dir) {
         let next = match self.wm.focused() {
-            Some(id) => self.neighbour_of(id, dir),
+            Some(id) => self.neighbour_of(id, dir).or_else(|| match self.config.edge {
+                Beyond::Around => self.other_end(id, dir),
+                _ => None,
+            }),
             None => self.wm.visible().first().map(|w| w.id),
         };
         if let Some(next) = next {
-            self.focus(next);
+            self.pick(next);
+        } else if self.config.edge == Beyond::Workspace {
+            let by = match dir { Dir::Left | Dir::Up => -1, Dir::Right | Dir::Down => 1 };
+            self.go_to((self.wm.ws as i32 + by).clamp(0, WORKSPACES as i32 - 1) as usize);
+        }
+    }
+
+    /// The window at the far end, looking the other way.
+    fn other_end(&self, id: u64, dir: Dir) -> Option<u64> {
+        let back = match dir { Dir::Left => Dir::Right, Dir::Right => Dir::Left, Dir::Up => Dir::Down, Dir::Down => Dir::Up };
+        // each one is further away than the one before it
+        let last = (0..self.wm.wins.len()).try_fold(id, |id, _| self.neighbour_of(id, back).ok_or(id)).unwrap_or_else(|last| last);
+        (last != id).then_some(last)
+    }
+
+    /// Goes to a window because a key said so; the pointer may come along.
+    fn pick(&mut self, id: u64) {
+        self.focus(id);
+        self.bring_mouse();
+    }
+
+    /// Puts the pointer on the active window, if the user wants that and it isn't there yet.
+    pub fn bring_mouse(&mut self) {
+        let Some(win) = self.wm.focused().filter(|_| self.config.mouse_along).and_then(|id| self.wm.get(id)) else { return };
+        let area = win.content(self.output_size());
+        if !area.to_f64().contains(self.pointer.current_location()) {
+            let middle = area.loc + Point::from((area.size.w / 2, area.size.h / 2));
+            self.pointer.set_location(self.clamp_to_output(middle.to_f64()));
+            self.pointer_moved();
+            self.queue_redraw();
+        }
+    }
+
+    /// The next window of this workspace, or the one before, around and around.
+    pub fn focus_step(&mut self, by: i32) {
+        let ws = self.wm.ws;
+        let mut ids = self.wm.trees[ws].ids();
+        // the others by age, so that they keep their places
+        let mut rest: Vec<u64> = self.wm.visible().iter().map(|w| w.id).filter(|id| !ids.contains(id)).collect();
+        rest.sort();
+        ids.extend(rest);
+        let at = self.wm.focused().and_then(|id| ids.iter().position(|i| *i == id));
+        if let Some(next) = (!ids.is_empty()).then(|| at.map_or(0, |at| (at as i32 + by).rem_euclid(ids.len() as i32) as usize)) {
+            self.pick(ids[next]);
         }
     }
 
@@ -1270,10 +1431,17 @@ impl Rune {
     }
 
     pub fn flip_split(&mut self) {
-        if let Some(id) = self.wm.focused() {
-            let ws = self.wm.ws;
-            self.wm.trees[ws].flip(id);
-            self.arrange();
+        let ws = self.wm.ws;
+        match self.plan(ws).kind {
+            Tiling::Halves => {
+                if let Some(id) = self.wm.focused() {
+                    self.wm.trees[ws].flip(id);
+                    self.arrange();
+                }
+            }
+            Tiling::Columns => self.change_tiling(Ok(Tiling::Rows)),
+            Tiling::Rows => self.change_tiling(Ok(Tiling::Columns)),
+            _ => {}
         }
     }
 

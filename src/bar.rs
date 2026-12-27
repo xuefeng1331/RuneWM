@@ -33,6 +33,7 @@ pub enum BarPart {
     Brightness,
     Notifications,
     WindowMode,
+    Tiling,
     Ime,
     Settings,
     Power,
@@ -66,6 +67,8 @@ pub struct Signs {
     pub quiet: bool,
     /// free windows, and not tiles
     pub free: bool,
+    /// how tiles share the screen, in letters and in words
+    pub tiling: (&'static str, &'static str),
 }
 
 pub fn on_side(look: &Look) -> bool {
@@ -387,6 +390,7 @@ impl Ui {
                 let icon = match n { _ if quiet => '\u{f009b}', 0 => '\u{f009a}', _ => '\u{f009e}' };
                 (sign(icon, if n > 0 { n.min(99).to_string() } else { String::new() }, !quiet && n > 0), Some(BarPart::Notifications))
             }
+            Module::Tiling => (vec![Text(self.signs.tiling.0.into(), t.text, true)], Some(BarPart::Tiling)),
             Module::WindowMode => (vec![Icon(if self.signs.free { '\u{f05b2}' } else { '\u{f0574}' }, t.text)], Some(BarPart::WindowMode)),
             Module::Ime if self.signs.ime.is_empty() => return None,
             Module::Ime => (vec![Text(self.signs.ime.clone(), t.accent, true)], Some(BarPart::Ime)),
