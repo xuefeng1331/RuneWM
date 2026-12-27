@@ -283,24 +283,24 @@ def test_in_a_window(n):
     inner = object.__new__(Nest)
     inner.__dict__.update(n.__dict__, env=n.env | {"WAYLAND_DISPLAY": "wayland-2"}, apps={})
     size = lambda: tuple(map(int, inner.state() and inner.raw["screen"] or inner.raw["screen"]))
-    n.until(lambda: size() == (1900, 1020), "the inner screen to fit")
+    n.until(lambda: size() == n.win("^RuneWM$").content[2:], "the inner screen to fit")
     inner.app("in")
     n.hears("in", "active 1")
     # typing and clicking go through both
     n.go(960, 540)
     n.keys("q")
     n.hears("in", "down q")
-    x, y = (outer.x + 1) * 10, (outer.y + 1) * 20
+    (x, y), (left, top) = outer.content[:2], inner.win("^in$").content[:2]
     n.click(x + 100, y + 200)
-    n.hears("in", "pressed 1 90 160")
+    n.hears("in", f"pressed 1 {100 - left} {200 - top}")
     # Alt stands in for Super
     n.keys("alt", "3")
     n.until(lambda: inner.state() and inner.ws == 3, "the inner workspace to change")
     n.keys("alt", "1")
     # it follows its window's size
     n.app("beside")
-    n.until(lambda: size() == (940, 1020), "the inner screen to shrink")
-    inner.until(lambda: inner.win("^in$").drawn == (920, 960), "the inner app to follow", 5)
+    n.until(lambda: size() == n.win("^RuneWM$").content[2:] and size()[0] < 1000, "the inner screen to shrink")
+    inner.until(lambda: inner.win("^in$").drawn == inner.win("^in$").content[2:] and inner.win("^in$").drawn[0] < 1000, "the inner app to follow", 5)
     n.keys("super", "left")
     n.keys("super", "q")
     n.until(lambda: not n.win("^RuneWM$"), "the window to close")

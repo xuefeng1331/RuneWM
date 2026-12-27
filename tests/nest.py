@@ -47,6 +47,8 @@ class Window:
 
 # where everything was when most tests were written; they click on fixed places
 PLAIN = "start =\nframe = retro\nbar_style = slim\nanimations = off\n"
+if os.environ.get("NEW_LOOK"):  # today's look instead, for the tests that don't mind
+    PLAIN = "start =\n"
 
 
 class Nest:
@@ -219,6 +221,7 @@ class Nest:
             assert sum(w.w * w.h for w in tiles) == 192 * (54 - self.top), f"holes: {tiles}"
         assert (self.focus != 0) == bool(wins), f"focus {self.focus} with {wins}"
         assert not wins or self.focus in [w.id for w in wins], f"focus {self.focus} is not in {wins}"
+        self.still()
         return wins
 
     def keys(self, *names):

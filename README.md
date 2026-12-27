@@ -1,6 +1,7 @@
 # RuneWM
 
-A window manager made of text. The bar, the frames, the menus, the wallpaper: all letters on a grid.
+A window manager with letters in its blood. The wallpaper is made of text, windows are written into place rune by rune
+and crumble back into runes when you close them. Yes, it snows. The snow is text too.
 The apps inside are normal apps. Browser, games, videos, the mouse, everything works as usual.
 
 It's written in Rust, for Wayland. X11 apps run through Xwayland.
@@ -29,6 +30,7 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 | Super+Enter, E, W | terminal, files, browser |
 | Super+Space | start an app |
 | Alt+Tab | pick a window |
+| Super+comma | settings |
 | Super+Q | close. With Shift: kill |
 | Super+F | full screen. With Shift: maximize |
 | Super+Alt+Space | float or tile |
@@ -47,21 +49,34 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 With the mouse: drag a title to move, an edge to resize. Super+drag works anywhere in a window,
 left button to move, right button to resize. Super+wheel goes through the workspaces.
 
-## Settings
+## Make it yours
 
-`~/.config/runewm/config`, one `key = value` per line. All of them, with what they are now:
+Press Super+comma, or click the gear in the bar. Left and right change a value, and you see it at once.
+
+Everything else is in `~/.config/runewm/config`. The first start writes it, with every setting in it and what it can be.
+Take the `#` away in front of a line, change it, save. No restart.
 
 ```
-terminal = kitty
-files = dolphin
-browser = chromium
-lock = hyprlock
-keyboard = us
-cursor = Chibi-Chisa-BLZ-x-VSThemesORG
-cursor_size = 48
-start = fcitx5 -d
-env = NAME=value
+theme = sakura
+accent = #ff8fc7
+wallpaper = ~/Pictures/cat.jpg
+frame = double
+gaps = 16
+bar = bottom
+clock = %H:%M
+open = pop
+bind = super+g = run steam
+bind = super+q =
 ```
+
+- **Themes:** yuki, mocha, nord, tokyo, gruvbox, rose, sakura, matrix, amber, paper. Any colour can be changed on top.
+- **Wallpaper:** mountains, stars, runes, plain, or any picture. A picture gets turned into letters, cats included.
+- **Frames:** round, square, double, or retro, which is how it looked in the beginning.
+- **Bar:** top, bottom or off, as pills, solid or slim. You pick what is in it, and where.
+- **Motion:** how windows open and close and how workspaces change, how fast, or `animations = off`.
+- **Keys:** `bind = keys = what to do`. `run` starts any command. Nothing after the `=` takes a shortcut away.
+
+A line it doesn't understand gets a message on the screen, and the rest still counts.
 
 `start` and `env` can be there more than once. An empty `start =` starts nothing.
 

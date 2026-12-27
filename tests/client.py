@@ -22,6 +22,7 @@ a.add_argument("--grow", help="WxH taken after a second")
 a.add_argument("--drag", help="text that can be dragged out of the window")
 a.add_argument("--drop", action="store_true", help="prints text dropped on it")
 a.add_argument("--entry", action="store_true", help="a text box")
+a.add_argument("--corner", action="store_true", help="puts the text box into the last corner")
 a.add_argument("--rename", help="title to take once open")
 a.add_argument("--color", default="#406080")
 args = a.parse_args()
@@ -51,7 +52,7 @@ def on_activate(app):
         win.set_child(box)
     else:
         win.set_default_size(*size(args.size))
-        box = Gtk.Entry(valign=Gtk.Align.START) if args.entry else Gtk.DrawingArea(hexpand=True, vexpand=True)
+        box = Gtk.Entry(valign=Gtk.Align.END if args.corner else Gtk.Align.START, halign=Gtk.Align.END if args.corner else Gtk.Align.FILL) if args.entry else Gtk.DrawingArea(hexpand=True, vexpand=True)
         win.set_child(box)
         if args.entry:
             box.connect("changed", lambda e: say("text", e.get_text()))

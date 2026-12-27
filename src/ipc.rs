@@ -11,7 +11,7 @@ use std::{
 
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
-    desktop::PopupManager,
+    desktop::{PopupKind, PopupManager, utils::bbox_from_surface_tree},
     input::pointer::AxisFrame,
     reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic},
     wayland::seat::WaylandFocus,
@@ -148,6 +148,7 @@ impl Rune {
     }
 
     fn describe(&self) -> String {
+        self.place_lists();
         let mut out = String::new();
         let (at, size) = (self.pointer.current_location(), self.output_size());
         let focus = self.wm.focused().unwrap_or(0);
@@ -185,7 +186,10 @@ impl Rune {
         for w in &self.wm.wins {
             let base = w.content(size).loc;
             for (popup, at) in w.window.wl_surface().iter().flat_map(|s| PopupManager::popups_for_surface(s)) {
-                let (at, size) = (base + at, popup.geometry().size);
+                let (at, size) = match &popup {
+                    PopupKind::Xdg(_) => (base + at, popup.geometry().size),
+                    PopupKind::InputMethod(list) => (base + at - popup.geometry().loc, bbox_from_surface_tree(list.wl_surface(), (0, 0)).size),
+                };
                 let _ = writeln!(out, "popup {} {} {} {}", at.x, at.y, size.w, size.h);
             }
             let (r, drawn) = (w.rect, w.window.geometry().size);

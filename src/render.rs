@@ -20,9 +20,9 @@ use smithay::{
         },
     },
     desktop::{
-        PopupManager, layer_map_for_output,
+        PopupKind, PopupManager, layer_map_for_output,
         utils::{
-            OutputPresentationFeedback, send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
+            OutputPresentationFeedback, bbox_from_surface_tree, send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
             surface_primary_scanout_output, take_presentation_feedback_surface_tree,
             update_surface_primary_scanout_output, with_surfaces_surface_tree,
         },
@@ -321,6 +321,25 @@ impl Rune {
         outcome
     }
 
+    /// Input methods leave it to us where their list of words goes.
+    pub fn place_lists(&self) {
+        let Some(output) = &self.output else { return };
+        let screen = Rectangle::from_size(self.output_size());
+        let mut roots: Vec<_> = self.wm.visible().iter().filter_map(|w| Some(w.window.wl_surface()?.into_owned())).collect();
+        roots.extend(layer_map_for_output(output).layers().map(|l| l.wl_surface().clone()));
+        for root in roots {
+            let Some(content) = self.root_origin(&root) else { continue };
+            for (popup, at) in PopupManager::popups_for_surface(&root) {
+                let PopupKind::InputMethod(list) = &popup else { continue };
+                let origin = content + at - list.location() - popup.geometry().loc;
+                let mut text = list.text_input_rectangle();
+                text.loc += origin;
+                let size = bbox_from_surface_tree(list.wl_surface(), (0, 0)).size;
+                list.set_location(beside(text, size, screen) - origin);
+            }
+        }
+    }
+
     /// Everything on screen, front to back.
     pub fn elements(&mut self, renderer: &mut GlesRenderer, with_cursor: bool) -> Vec<Elem> {
         let Some(output) = self.output.clone() else { return Vec::new() };
@@ -334,6 +353,8 @@ impl Rune {
         self.ghosts.retain(|g| !g.run.over(now));
         self.ui.notes_gone.retain(|n| !n.run.over(now));
         self.ui.menu_gone.take_if(|(_, run)| run.over(now));
+
+        self.place_lists();
 
         let mut out = Vec::new();
         if with_cursor {
@@ -721,6 +742,14 @@ fn paint(renderer: &mut GlesRenderer, size: Size<i32, Physical>, elements: &[Ele
         .map_err(|err| err.to_string())?;
     let mapping = renderer.copy_framebuffer(&target, Rectangle::from_size(buffer), Fourcc::Xrgb8888)?;
     Ok(renderer.map_texture(&mapping)?.to_vec())
+}
+
+/// Under the text, or above it where there is no room, and never off the screen.
+fn beside(text: Px, list: Size<i32, Logical>, screen: Px) -> Point<i32, Logical> {
+    let (right, bottom) = (screen.loc.x + screen.size.w - list.w, screen.loc.y + screen.size.h - list.h);
+    let under = text.loc.y + text.size.h;
+    let y = if under > bottom { text.loc.y - list.h } else { under };
+    (text.loc.x.min(right).max(screen.loc.x), y.min(bottom).max(screen.loc.y)).into()
 }
 
 fn tree(renderer: &mut GlesRenderer, surface: &WlSurface, at: Point<i32, Physical>, kind: Kind) -> Vec<Elem> {

@@ -150,8 +150,10 @@ def test_chinese_and_vietnamese(n):
         n.until(lambda: run(n, "fcitx5-remote", "-s", method) and run(n, "fcitx5-remote", "-n").stdout.strip() == method.encode(), method)
     use("pinyin")
     n.keys(*"n"), n.keys("i"), n.keys("h"), n.keys("a"), n.keys("o")
-    x, y, w, h = n.until(lambda: popups(n), "the list of characters")[0]
-    assert 0 <= x and x + w <= 1920 and y + h <= 1080 and w > 40, (x, y, w, h)
+    x, y, w, h = n.until(lambda: [p for p in popups(n) if p[2] > 100], "the list of characters")[0]
+    # under the text, not on it
+    top = n.win("^a$").content[1]
+    assert w < 900 and h < 100 and top + 15 < y < top + 60 and x < 100, (x, y, w, h)
     n.keys("space")
     n.hears("a", "text 你好")
     use("bamboo")
@@ -159,6 +161,16 @@ def test_chinese_and_vietnamese(n):
         n.keys(k)
     n.keys("space")
     n.until(lambda: any(l.startswith("text 你好việt") for l in n.heard("a")), "Vietnamese")
+    # in the last corner of the screen there is only room above the text
+    n.apps["a"].kill()
+    n.app("corner", "--entry", "--corner")
+    use("pinyin")
+    n.keys(*"nihao")
+    x, y, w, h = n.until(lambda: [p for p in popups(n) if p[2] > 100], "the list of characters again")[0]
+    text = n.win("corner").content
+    assert x + w <= 1920 and y + h < text[1] + text[3] - 10 and y > 900, (x, y, w, h)
+    n.keys("space")
+    n.hears("corner", "text 你好")
     # shortcuts still work with it on
     n.keys("super", "2")
     n.settle()
@@ -179,7 +191,7 @@ def test_notifications(n):
     assert y == notes(n)[one][1] + notes(n)[one][3] + 8 and "[Answer]" in text and "Open" not in text, notes(n)
     heard(f"NotificationClosed (uint32 {one}, uint32 1)")
     x, y, w, h, text, buttons = notes(n)[two]
-    assert y == 28 and len(buttons) == 2
+    assert y == n.top * 20 + 8 and len(buttons) == 2
     n.click(*buttons[1])
     heard(f"ActionInvoked (uint32 {two}, 'no')"), heard(f"NotificationClosed (uint32 {two}, uint32 2)")
     assert not notes(n)
@@ -265,7 +277,9 @@ def test_screenshots(n):
     assert newest(1).startswith("1920 1080 FF0000")
     assert run(n, "wl-paste", "-t", "image/png").stdout.startswith(b"\x89PNG")
     n.keys("ctrl", "sysrq")
-    assert newest(2).startswith("960 1060 0000FF")
+    # the window with its frame, without the gap around it
+    (w, h, color), (_, _, wide, tall) = newest(2).split(), n.win("^b$").area
+    assert wide - 8 <= int(w) <= wide and tall - 8 <= int(h) <= tall and color.startswith("0000FF"), (w, h, color)
     n.keys("super", "shift", "s")
     time.sleep(.6)
     n.drag((200, 200), (500, 400))

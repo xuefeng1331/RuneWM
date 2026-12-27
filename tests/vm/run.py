@@ -28,7 +28,7 @@ def ours(v):
     """our bar is on the monitor: the current workspace is lit up, the one after the next isn't"""
     size, body = ppm(v)
     at = lambda x, y: sum(body[(y * int(size.split()[0]) + x) * 3:(y * int(size.split()[0]) + x) * 3 + 3]) if len(body) else 0
-    return at(33, 3) > 500 and 0 < at(75, 3) < 200
+    return at(57, 20) > 500 and 0 < at(84, 10) < 200
 
 
 def pointer(v):
