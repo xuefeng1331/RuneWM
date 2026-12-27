@@ -222,7 +222,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Clock widget", &[
             s("widget_clock_style", "Digits", Names(ClockStyle::NAMES), "What the big digits are made of").when("widget_clock!=off"),
-            s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "times"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines"),
+            s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "x"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines"),
             s("widget_clock_letter", "Letter", Ideas(&["█", "▓", "▒", "#", "@", "0", "*", "ᚱ"]), "Blocks are drawn with this letter").when("widget_clock!=off&widget_clock_style=blocks"),
             s("widget_clock_text", "Time", Ideas(&["%H:%M", "%I:%M %p", "%H:%M:%S", "%H.%M"]), "How the time is written").when("widget_clock!=off")
                 .note("the codes of strftime, as in clock"),

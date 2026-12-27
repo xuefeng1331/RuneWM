@@ -281,7 +281,12 @@ fn time(text: &str, set: &Widgets, look: &Look) -> Vec<Line> {
         return vec![vec![Bit { bold: true, ..bit(text, t.accent) }]];
     }
     let wide = rows.iter().map(|r| text_cols(r)).max().unwrap_or(1).max(1) as f32;
-    rows.into_iter().map(|row| row.chars().enumerate().map(|(x, c)| bit(c, mix(t.accent, t.accent2, x as f32 / wide))).collect()).collect()
+    rows.into_iter().map(|row| row.chars().enumerate().map(|(x, c)| {
+        let ink = mix(t.accent, t.accent2, x as f32 / wide);
+        // runes are thin: behind them is the digit they are carved into
+        let paper = (set.clock_style == ClockStyle::Runes && c != ' ').then(|| mix(t.surface, ink, 0.3));
+        Bit { paper, ..bit(c, ink) }
+    }).collect()).collect()
 }
 
 /// The sixteen colours programs know, from black to white; the last eight are the bright ones.
@@ -399,16 +404,20 @@ pub fn paint(sheet: &Sheet, config: &Config, fonts: &mut Fonts) -> Canvas {
             let to = text_cols(&bit.text) * CW;
             if let Some(paper) = bit.paper {
                 c.rect(px(x, y, to, CH), paper);
-            } else if bare {
-                // it has to be seen on any wallpaper
-                c.strength = 0.7;
-                c.text(fonts, x + 1, y + 1, &bit.text, 0x000000, bit.bold);
-                c.strength = 1.0;
+            } else if bare && !bit.text.trim().is_empty() {
+                backing(&mut c, px(x, y, to, CH), look);
             }
             x = c.text(fonts, x, y, &bit.text, bit.ink, bit.bold);
         }
     }
     if set.frame == WidgetFrame::Frame { frame::framed(c, &sheet.title, None, look, fonts) } else { c }
+}
+
+/// Text right on the wallpaper has to be read, even if the wallpaper is made of letters.
+pub fn backing(c: &mut Canvas, r: Px, look: &Look) {
+    c.strength = 0.75;
+    c.round(px(r.loc.x - 4, r.loc.y, r.size.w + 8, r.size.h), 6, look.theme.background);
+    c.strength = 1.0;
 }
 
 /// Where widgets of these sizes go. Those that share a corner stand below each other.

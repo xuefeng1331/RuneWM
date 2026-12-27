@@ -323,7 +323,7 @@ impl Rune {
     /// The pointer moved with something in its hand.
     pub fn pull_desk(&mut self, at: Point<i32, Logical>) {
         let far = |a: Point<i32, Logical>| (at.x - a.x).abs().max((at.y - a.y).abs()) > 5;
-        let (slots, room) = (self.slots(), widget_room(self.menu_room()));
+        let (slots, room) = (self.slots(), widget_room(self.menu_room(), &self.config));
         match &mut self.desk.held {
             Some(Held::Icons { from, moved }) => if far(*from) {
                 *moved = true;
@@ -359,7 +359,7 @@ impl Rune {
                     self.open_icon(&file);
                 }
             }
-            Some(Held::Widget { which, at: place, moved: true, .. }) => self.put_widget(which, widgets::place_at(place, widget_room(self.menu_room()))),
+            Some(Held::Widget { which, at: place, moved: true, .. }) => self.put_widget(which, widgets::place_at(place, widget_room(self.menu_room(), &self.config))),
             Some(Held::Widget { which, .. }) => self.use_widget(which),
             Some(Held::Box { .. }) if !self.desk.picked.is_empty() => self.set_focus(None),
             _ => {}
@@ -592,7 +592,7 @@ impl Rune {
             });
             sizes.push((*place, picture.size()));
         }
-        let places = widgets::places(&sizes, widget_room(room));
+        let places = widgets::places(&sizes, widget_room(room, &self.config));
         self.desk.shown = on.iter().zip(places).map(|((which, _), place)| {
             let place = match &self.desk.held { Some(Held::Widget { which: held, at, moved: true, .. }) if held == which => *at, _ => place };
             Shown { which: *which, place, buttons: self.desk.pictures[which].1.clone() }
@@ -617,9 +617,10 @@ impl Rune {
     }
 }
 
-/// Widgets keep away from the edge of the screen.
-fn widget_room(room: Px) -> Px {
-    px(room.loc.x + 24, room.loc.y + 24, room.size.w - 48, room.size.h - 48)
+/// Widgets keep away from the edge of the screen, and from the name in the corner of the wallpaper.
+fn widget_room(room: Px, config: &Config) -> Px {
+    let below = if config.look.signature.is_empty() { 24 } else { 48 };
+    px(room.loc.x + 24, room.loc.y + 24, room.size.w - 48, room.size.h - 24 - below)
 }
 
 /// The box between two points.
@@ -791,7 +792,9 @@ fn icon(file: &File, picked: bool, hot: bool, (w, h): (i32, i32), set: &Icons, l
     if set.names {
         for (i, line) in split(&file.name, (w - 2 * PAD) / CW).iter().enumerate() {
             let (x, y) = ((w - text_cols(line) * CW) / 2, top + size + PAD + i as i32 * CH);
-            c.text(fonts, x + 1, y + 1, line, 0x000000, picked);
+            if !picked {
+                widgets::backing(&mut c, px(x, y, text_cols(line) * CW, CH), look);
+            }
             c.text(fonts, x, y, line, t.text, picked);
         }
     }
