@@ -59,6 +59,8 @@ jobs:
           useradd -m tess && install -d -o tess -m 700 /run/user/1000
           sudo() { setpriv --reuid tess --regid tess --init-groups "$@"; }
           export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tess
+          # there is no graphics card here
+          export RUNEWM_SOFTWARE=1
           sudo timeout 30 runewm --headless > /tmp/log 2>&1 &
           for i in $(seq 60); do
             export WAYLAND_DISPLAY=$(cd /run/user/1000 && ls -d wayland-? 2>/dev/null | head -1)
