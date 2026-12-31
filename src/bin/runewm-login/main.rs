@@ -721,13 +721,61 @@ fn go_back() -> Result<(), String> {
     Ok(())
 }
 
+/// Changes our lines in the settings of the login screen, and keeps the others.
+fn rewrite(change: impl FnOnce(Vec<String>) -> Vec<String>) -> Result<(), String> {
+    let old = fs::read_to_string(CONFIG).unwrap_or_default();
+    let path = Path::new(CONFIG);
+    let new = change(old.lines().map(String::from).collect());
+    fs::create_dir_all(path.parent().unwrap_or(path)).and_then(|()| write_whole(path, &(new.join("\n") + "\n"))).map_err(|err| format!("{CONFIG}: {err}"))
+}
+
+fn is_auto(line: &str) -> bool {
+    line.split('=').next().is_some_and(|key| key.trim() == "auto_login")
+}
+
+/// The lines of a look, or why they aren't one. Somebody typed the password of an administrator for this, but that doesn't make it a program.
+fn look_lines(text: &str) -> Result<Vec<String>, String> {
+    let mut all = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (key, value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or_else(|| format!("{line:?} isn't a setting"))?;
+        let plain = !key.is_empty() && key.len() <= 40 && key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') && !value.contains(char::is_control);
+        if !plain || value.len() > 1000 || all.len() >= 300 || matches!(key, "auto_login" | "start" | "bind" | "on" | "env" | "module" | "widget" | "include" | "source") {
+            return Err(format!("{key:?} isn't for the login screen"));
+        }
+        all.push(format!("{key} = {value}"));
+    }
+    Ok(all)
+}
+
+/// `wear`: the look that comes in is the one of the login screen from now on. Nothing is the usual one.
+fn wear() -> Result<(), String> {
+    let mut text = String::new();
+    std::io::stdin().take(100_000).read_to_string(&mut text).map_err(|err| err.to_string())?;
+    let look = look_lines(&text)?;
+    rewrite(|old| old.into_iter().filter(|l| is_auto(l)).chain(look).collect())
+}
+
+/// `auto NAME`, or `auto off`: who comes in without a password when the computer starts.
+fn auto(name: &str) -> Result<(), String> {
+    if name != "off" && !people::everybody("/".as_ref()).iter().any(|a| a.name == name) {
+        return Err(format!("nobody here is called {name:?}"));
+    }
+    rewrite(|old| (name != "off").then(|| format!("auto_login = {name}")).into_iter().chain(old.into_iter().filter(|l| !is_auto(l))).collect())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let vt = |text: &str| text.parse::<i32>().ok().filter(|n| (1..=63).contains(n));
     // SAFETY: it only tells who we are
     let root = unsafe { libc::geteuid() } == 0;
+    // passwords go through here, and none of them may end up in the file of a crash; programs we start aren't affected
+    // SAFETY: only a number
+    unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0) };
+    // the settings window asks through pkexec, and gets nothing but what it is for
+    let asked = std::env::var_os("PKEXEC_UID").is_some();
     let done = match args[..] {
+        _ if asked && !matches!(args[..], ["use" | "leave" | "wear"] | ["auto", _]) => Err("not this way".into()),
         ["--version" | "-V"] => { println!("runewm-login {}", env!("CARGO_PKG_VERSION")); Ok(()) }
         ["people"] => {
             people::everybody("/".as_ref()).iter().for_each(|a| println!("{} ({})", a.name, a.says));
@@ -741,8 +789,10 @@ fn main() -> ExitCode {
         [] => serve(1),
         ["--vt", at] if vt(at).is_some() => serve(vt(at).unwrap_or(1)),
         ["use"] => take_over(),
+        ["wear"] => wear(),
+        ["auto", name] => auto(name),
         ["leave"] => go_back(),
-        _ => Err("usage: runewm-login [use | leave | people | --vt N]".into()),
+        _ => Err("usage: runewm-login [use | leave | auto NAME | auto off | wear < SETTINGS | people | --vt N]".into()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -757,6 +807,16 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_is_only_a_look() {
+        assert_eq!(look_lines("accent=#ff0000\n\n# no\n lock_dim = 10 \n"), Ok(vec!["accent = #ff0000".into(), "lock_dim = 10".into()]));
+        for bad in ["start = evil", "bind = super+x exec evil", "auto_login = root", "include = /etc/shadow", "nothing", "a b = 1", "= 1", "../x = 1", "snow = a\tb"] {
+            assert!(look_lines(bad).is_err(), "{bad}");
+        }
+        assert!(look_lines(&"snow = on\n".repeat(301)).is_err());
+        assert!(is_auto("auto_login=x") && is_auto(" auto_login = x") && !is_auto("auto = x"));
+    }
 
     #[test]
     fn names_that_are_names() {

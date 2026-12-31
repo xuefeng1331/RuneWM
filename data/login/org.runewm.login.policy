@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>RuneWM</vendor>
+  <vendor_url>https://github.com/xuefeng1331/RuneWM</vendor_url>
+  <!-- the account page of the settings: which login screen, what it looks like, who comes in without a password -->
+  <action id="org.runewm.login.change">
+    <description>Change the login screen</description>
+    <message>The login screen of this computer is about to change</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <!-- each time: whoever may do this could log in as anybody -->
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/runewm-login</annotate>
+  </action>
+</policyconfig>

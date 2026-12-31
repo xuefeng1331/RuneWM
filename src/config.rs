@@ -120,11 +120,11 @@ named!(PowerLook { Ascii = "ascii", Lines = "lines", Runes = "runes", Symbols = 
 
 /// What the user wants to see for each entry of the power menu; nothing is the usual.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PowerSigns(pub String, pub String, pub String, pub String, pub String, pub String, pub String, pub String);
+pub struct PowerSigns(pub String, pub String, pub String, pub String, pub String, pub String, pub String, pub String, pub String);
 
 impl PowerSigns {
-    pub fn all(&self) -> [&str; 8] {
-        [&self.0, &self.1, &self.2, &self.3, &self.4, &self.5, &self.6, &self.7]
+    pub fn all(&self) -> [&str; 9] {
+        [&self.0, &self.1, &self.2, &self.3, &self.4, &self.5, &self.6, &self.7, &self.8]
     }
 }
 named!(WindowsView { List = "list", Pictures = "pictures" });
@@ -895,7 +895,7 @@ impl Default for Lists {
             apps_view: AppsView::List, apps_rows: 12, apps_columns: 5, apps_width: 600, apps_at: MenuAt::Middle, apps_icons: AppIcons::Off,
             apps_icon_size: 48, apps_notes: false, apps_order: AppOrder::Name, apps_first: String::new(), apps_hidden: String::new(),
             apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(), apps_prompt: String::new(),
-            power_items: "lock suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
+            power_items: "lock user suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
             power_look: PowerLook::Ascii, power_signs: PowerSigns::default(), power_labels: String::new(), power_title: String::new(), power_colors: Blend::default(), power_columns: 0,
             power_size: 80, power_at: MenuAt::Middle,
             windows_view: WindowsView::List, windows_of: WindowsOf::All, windows_width: 760, windows_size: 300, windows_at: MenuAt::Middle,
@@ -1020,6 +1020,8 @@ pub struct Config {
     /// the theme and the wallpaper of the day, while the others are on
     day: Option<(theme::Theme, String)>,
     pub runesmith: bool,
+    /// what RuneWM calls whoever is here
+    pub nickname: String,
     /// what the file says about settings that can be there many times, word for word; and whether an included file says it
     lines: Vec<(&'static str, String, bool)>,
     /// `$word`s and what they stand for
@@ -1325,6 +1327,7 @@ impl Default for Config {
             dresses: Dresses { colors: true, wallpaper: true, snow: true, sigil: false, desktop: true, windows: true, animations: true, bar: true, menus: true },
             night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall, trail_colors: Blend::default(), trail_size: 1.0 }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, float_size: 0, drag_opacity: 100, panel_width: 1040, panel_height: 760, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
+            nickname: String::new(),
             lines: Vec::new(),
             words: Vec::new(),
             included: Vec::new(),
@@ -1494,7 +1497,7 @@ fields! {
     "power_items" => look.lists.power_items, "power_view" => look.lists.power_view, "power_names" => look.lists.power_names, "power_ask" => look.lists.power_ask,
     "power_look" => look.lists.power_look, "power_labels" => look.lists.power_labels, "power_title" => look.lists.power_title, "power_colors" => look.lists.power_colors, "power_columns" => look.lists.power_columns,
     "power_lock" => look.lists.power_signs.0, "power_screen" => look.lists.power_signs.1, "power_suspend" => look.lists.power_signs.2, "power_hibernate" => look.lists.power_signs.3,
-    "power_logout" => look.lists.power_signs.4, "power_restart" => look.lists.power_signs.5, "power_firmware" => look.lists.power_signs.6, "power_shutdown" => look.lists.power_signs.7,
+    "power_logout" => look.lists.power_signs.4, "power_restart" => look.lists.power_signs.5, "power_firmware" => look.lists.power_signs.6, "power_shutdown" => look.lists.power_signs.7, "power_user" => look.lists.power_signs.8,
     "power_size" => look.lists.power_size, "power_at" => look.lists.power_at,
     "windows_view" => look.lists.windows_view, "windows_of" => look.lists.windows_of, "windows_width" => look.lists.windows_width,
     "windows_size" => look.lists.windows_size, "windows_at" => look.lists.windows_at,
@@ -1552,7 +1555,7 @@ fields! {
     "night_theme" => night_theme, "night_wallpaper" => night_wallpaper, "night_hours" => night_hours,
     "look_colors" => dresses.colors, "look_wallpaper" => dresses.wallpaper, "look_snow" => dresses.snow, "look_sigil" => dresses.sigil, "look_desktop" => dresses.desktop,
     "look_windows" => dresses.windows, "look_animations" => dresses.animations, "look_bar" => dresses.bar, "look_menus" => dresses.menus,
-    "descriptions" => descriptions, "runesmith" => runesmith,
+    "descriptions" => descriptions, "runesmith" => runesmith, "nickname" => nickname,
 }
 
 /// What a rule can change for some windows only.

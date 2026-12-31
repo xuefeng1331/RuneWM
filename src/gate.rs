@@ -426,6 +426,7 @@ impl Gate {
         self.open.is_some()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn paint_face(&self, c: &mut Canvas, who: &Person, middle: i32, top: i32, size: i32, look: &Look, fonts: &mut Fonts) {
         let (x, y) = (middle - size / 2, top + (FACE - size) / 2);
         let round = if look.gate_frame_written() { 0 } else { size / 6 };
@@ -644,7 +645,8 @@ impl Rune {
         let now = self.time();
         let mut gate = Gate::new(Why::Lock, hear, Run::new(now, self.config.look.gate.time as u32, &self.config.look));
         let name = crate::pam::me().unwrap_or_default();
-        gate.people = vec![Person { says: real_name(&name), picture: picture_of(&name), name }];
+        let nickname = &self.config.nickname;
+        gate.people = vec![Person { says: if nickname.is_empty() { real_name(&name) } else { nickname.clone() }, picture: picture_of(&name), name }];
         if alone {
             gate.free = now + Duration::from_secs(self.config.look.gate.grace as u64);
         }
@@ -1097,9 +1099,9 @@ pub fn real_name(name: &str) -> String {
 }
 
 /// The picture somebody has chosen for themselves.
-fn picture_of(name: &str) -> Option<PathBuf> {
+pub fn picture_of(name: &str) -> Option<PathBuf> {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    [home.join(".face"), home.join(".face.icon"), PathBuf::from("/var/lib/AccountsService/icons").join(name)].into_iter().find(|p| p.is_file())
+    [PathBuf::from("/var/lib/AccountsService/icons").join(name), home.join(".face"), home.join(".face.icon")].into_iter().find(|p| p.is_file())
 }
 
 #[cfg(test)]

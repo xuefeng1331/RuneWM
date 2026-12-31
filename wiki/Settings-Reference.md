@@ -446,6 +446,15 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `notes_close` | **Notifications disappear.** How it goes away. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `notes_from` | **Notifications come from.** Auto is the side of the screen they are at. Only counts while `animations` is `on` and `calm` is `off`. | `auto`, `center`, `edges`, `left`, `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright`, `doors`, `curtain`, `pointer`, `random` | `auto` |
 
+### Start and end
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `welcome` | **The desktop comes.** After you have logged in. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `farewell` | **The desktop goes.** When you log out. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `welcome_from` | **Where both begin.** Which part of the screen is first. Only counts while `animations` is `on` and `calm` is `off`. | `auto`, `center`, `edges`, `left`, `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright`, `doors`, `curtain`, `pointer`, `random` | `auto` |
+| `welcome_time` 🔨 | **Time for each.** 1000 ms are one second. Only counts while `animations` is `on`. | 0 to 3000 milliseconds | `700` |
+
 ### Workspaces
 
 | Key | What it does | Values | Usual |
@@ -634,7 +643,7 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `power_items` | **What is in it.** In this order. Some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown. Ideas: `lock suspend logout restart shutdown`, `restart shutdown`, `lock screen suspend hibernate logout restart shutdown`, `lock logout restart firmware shutdown`. | anything you type | `lock suspend logout restart shutdown` |
+| `power_items` | **What is in it.** In this order. Some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown. Ideas: `lock suspend logout restart shutdown`, `restart shutdown`, `lock user screen suspend hibernate logout restart shutdown`, `lock logout restart firmware shutdown`. | anything you type | `lock user suspend logout restart shutdown` |
 | `power_view` | **Side by side or a list.** How the choices are shown. | `row`, `list` | `row` |
 | `power_look` | **Icons of the power menu.** Typed, drawn with lines, one big rune each, symbols, or your own. | `ascii`, `lines`, `runes`, `symbols`, `own` | `ascii` |
 | `power_size` | **Size of the icons.** Of the big ones, side by side. Only counts while `power_view` is `row`. | 16 to 200 pixels | `80` |
@@ -655,6 +664,7 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `power_suspend` | **Icon of Suspend.** The computer sleeps, and wakes up fast. Only counts while `power_look` is `own`. | text | *the usual one* |
 | `power_hibernate` | **Icon of Hibernate.** The computer is off, and comes back with everything open. Only counts while `power_look` is `own`. | text | *the usual one* |
 | `power_logout` | **Icon of Log out.** Ends RuneWM. Only counts while `power_look` is `own`. | text | *the usual one* |
+| `power_user` | **Icon of Switch user.** Only there with RuneWM's login screen and two accounts. Only counts while `power_look` is `own`. | text | *the usual one* |
 | `power_restart` | **Icon of Restart.** The computer starts again. Only counts while `power_look` is `own`. | text | *the usual one* |
 | `power_firmware` | **Icon of Firmware.** The settings of the mainboard. Only counts while `power_look` is `own`. | text | *the usual one* |
 | `power_shutdown` | **Icon of Shut down.** The computer is off. Only counts while `power_look` is `own`. | text | *the usual one* |
@@ -677,6 +687,25 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `clips_rows` 🔨 | **Height of the list.** Delete takes the marked text out of it. Only counts while `clips` is not `0`. | 3 to 40 lines | `10` |
 | `clips_width` 🔨 | **Width of the texts.** More room shows more of each text. Only counts while `clips` is not `0`. | 300 to 3000 pixels | `640` |
 | `clips_at` | **Place of the list.** Where on the screen it opens. Only counts while `clips` is not `0`. | `middle`, `top`, `bottom`, `left`, `right` | `middle` |
+
+## Account
+
+
+### You
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `account_name` | **Your name.** Other programs and the login screen use it, too. | text | *live, not in the file* |
+| `nickname` | **Nickname.** What RuneWM calls you, such as on the lock screen. | text | *your name* |
+| `account_picture` | **Your picture.** Stands for you when you log in or unlock. | one of the drawings (see [Wallpaper and Snow](Wallpaper-and-Snow.md)), or a file | *live, not in the file* |
+
+### Logging in
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `login_screen` | **RuneWM's login screen.** From the next start on. Off brings back the one before. | `on` or `off` | *live, not in the file* |
+| `login_look` | **Look of the login screen.** Yours is what your desktop looks like now. | `usual`, `mine` | *live, not in the file* |
+| `auto_login` | **Log in without a password.** Whoever turns the computer on is in, so better only at home. | `on` or `off` | *live, not in the file* |
 
 ## Lock screen
 

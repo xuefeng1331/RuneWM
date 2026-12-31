@@ -39,11 +39,11 @@ All of them can be turned off. `apps_sums`, `apps_commands`.
 `Ctrl+Alt+Del`, or the button in the bar.
 
 ```
-power_items = lock suspend logout restart shutdown
+power_items = lock user suspend logout restart shutdown
 power_ask = on
 ```
 
-`power_items` is what's in it, in your order. There's also `screen` (only turns it off), `hibernate`, and `firmware`, which restarts into the settings of your mainboard.
+`power_items` is what's in it, in your order. `user` is **Switch user**, and it only shows up if RuneWM's [login screen](Login-Screen.md) is on and there is more than one of you. There's also `screen` (only turns it off), `hibernate`, and `firmware`, which restarts into the settings of your mainboard.
 `power_ask = on` wants a second press before anything that ends your work.
 
 The icons are typed, as everything here:
@@ -66,7 +66,7 @@ The icons are typed, as everything here:
 
 ![The power menu with typed icons, with lines, with runes, and with somebody's own](images/power-menus.webp)
 
-With `own` there is a field for each of them: `power_lock`, `power_screen`, `power_suspend`, `power_hibernate`, `power_logout`, `power_restart`, `power_firmware` and `power_shutdown`.
+With `own` there is a field for each of them: `power_lock`, `power_user`, `power_screen`, `power_suspend`, `power_hibernate`, `power_logout`, `power_restart`, `power_firmware` and `power_shutdown`.
 Write `\n` where a new line begins, and quotes around it if there are spaces at an end. An empty one stays the typed one.
 
 ```

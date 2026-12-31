@@ -229,6 +229,7 @@ The first line makes the Super key open the app menu, like on other desktops.
 | `notes list` | Show the notifications you missed |
 | `quiet` | Do not disturb, on or off |
 | `quit` | Quit RuneWM |
+| `user` | Let somebody else log in |
 
 ### Settings from a shortcut
 

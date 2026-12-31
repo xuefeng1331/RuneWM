@@ -184,6 +184,7 @@ const WORDS: &[(&str, &str)] = &[
     ("notes list", "Show the notifications you missed"),
     ("quiet", "Do not disturb, on or off"),
     ("quit", "Quit RuneWM"),
+    ("user", "Let somebody else log in"),
 ];
 
 /// A shortcut's work in words; what has none stays as it is.
@@ -585,6 +586,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "notes" => return ["dismiss", "clear", "click", "list"].into_iter().find(|w| *w == rest).map(A::Notes)
             .ok_or(format!("notes needs dismiss, clear, click or list, got {rest:?}")),
         "quit" => A::Quit,
+        "user" => A::SwitchUser,
         _ => return Err(format!("I don't know how to {text:?}")),
     };
     if rest.is_empty() { Ok(found) } else { Err(format!("{word} stands alone, got {rest:?} after it")) }

@@ -68,7 +68,7 @@ Settings that depend on another one are hidden while they'd do nothing. The snow
 A new resolution, refresh rate, scale or rotation asks **"Keep the screen like this?"** No answer in 12 seconds means no, and the old one comes
 back. So you can't lock yourself out with a black screen.
 
-## The eighteen pages
+## The twenty pages
 
 | Page | About |
 | --- | --- |
@@ -87,6 +87,8 @@ back. So you can't lock yourself out with a black screen.
 | **Mouse** | speed, scrolling, touchpad, swipes, pointer |
 | **Keyboard** | layouts, special keys, repeat |
 | **Shortcuts** | all of them |
+| **Account** | your name and picture, and the [login screen](Login-Screen.md) |
+| **Lock screen** | when it locks, and how it looks. See [Lock screen](Lock-Screen.md) |
 | **Programs** | your terminal, browser and files, what starts by itself |
 | **Rules** | other settings for some windows |
 | **System** | what your PC is made of, and the two switches from above |

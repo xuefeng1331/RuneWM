@@ -165,13 +165,15 @@ pub enum Action {
     /// what to do with notifications
     Notes(&'static str),
     Quit,
+    /// somebody else logs in
+    SwitchUser,
 }
 
 impl Action {
     /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
     fn over_the_map(&self) -> bool {
         use Action::*;
-        matches!(self, Overview | Zoom(_) | Pick | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
+        matches!(self, Overview | Zoom(_) | Pick | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | SwitchUser | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
     }
 }
 
@@ -306,6 +308,7 @@ impl Rune {
             (Action::Look(name), _) => self.wear(&name),
             (Action::Notes(what), _) => self.do_notes(what),
             (Action::Quit, _) => self.say_goodbye(),
+            (Action::SwitchUser, _) => self.switch_user(),
             (Action::Apps, _) => self.open_menu(Kind::Apps),
             (Action::Windows, _) => self.open_menu(Kind::Windows),
             (Action::Power, _) => self.open_menu(Kind::Power),
@@ -463,6 +466,7 @@ impl Rune {
                     let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
                     let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
                     self.look_for_sound();
+                    self.look_for_me();
                     Menu::settings(Panel::new(&self.config, around, Menu::less(screen, crate::frame::rim(look))), look, screen, run)
                 }
                 Kind::Power => Menu::power(look, screen, run),
@@ -600,6 +604,10 @@ impl Rune {
                 }
                 return self.queue_redraw();
             }
+            Choice::Account(key, value) => {
+                self.change_me(key, value.clone());
+                return self.queue_redraw();
+            }
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
             Choice::Look(name) => return self.wear(&name.clone()),
@@ -616,7 +624,7 @@ impl Rune {
         self.close_menu();
         self.leave_bar();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Account(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
             Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
@@ -634,6 +642,7 @@ impl Rune {
             Choice::Web(address) => self.spawn(&format!("xdg-open {}", quoted(&address))),
             Choice::Window(id) => self.show(id),
             Choice::Power(Power::Lock) => self.run(Action::Lock),
+            Choice::Power(Power::User) => self.switch_user(),
             Choice::Power(Power::LogOut) => self.say_goodbye(),
             Choice::Power(Power::Screen) => self.sleep_screen(),
             Choice::Power(Power::Suspend) => self.spawn("systemctl suspend"),

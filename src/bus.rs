@@ -160,6 +160,8 @@ pub struct Lines {
     pub ime: Option<Line<ime::Wish>>,
     /// the power modes
     pub profiles: Option<Line<String>>,
+    /// the account
+    pub me: Option<Line<crate::me::Wish>>,
 }
 
 impl Rune {
@@ -172,7 +174,7 @@ impl Rune {
             blue: (self.lines.blue.is_none() && shown(Module::Bluetooth)).then(|| blue::start(self)),
             media: (self.lines.media.is_none() && shown(Module::Media)).then(|| players::start(self)),
             ime: (self.lines.ime.is_none() && shown(Module::Ime)).then(|| ime::start(self)),
-            profiles: None,
+            ..Default::default()
         };
         let lines = &mut self.lines;
         lines.tray = lines.tray.take().or(new.tray);

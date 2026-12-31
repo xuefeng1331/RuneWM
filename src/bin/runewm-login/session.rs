@@ -54,9 +54,15 @@ fn account(name: &str) -> Option<Account> {
     })
 }
 
-/// Starts a program as somebody else, on a console of its own.
-fn start(command: &mut Command, who: &Account, vt: i32) -> std::io::Result<std::process::Child> {
+/// The groups somebody is in. PAM may add more to them, so this comes before the session, and what is started inherits all.
+fn groups(who: &Account) -> std::io::Result<()> {
     let name = std::ffi::CString::new(who.name.as_str())?;
+    // SAFETY: a string that ends
+    if unsafe { libc::initgroups(name.as_ptr(), who.gid) } < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
+/// Starts a program as somebody else, on a console of its own. They have their `groups` already.
+fn start(command: &mut Command, who: &Account, vt: i32) -> std::io::Result<std::process::Child> {
     let (uid, gid) = (who.uid, who.gid);
     let tty = std::ffi::CString::new(format!("/dev/tty{vt}"))?;
     // SAFETY: this program has only one thread, so everything may be called between fork and exec
@@ -70,7 +76,6 @@ fn start(command: &mut Command, who: &Account, vt: i32) -> std::io::Result<std::
             let tty = libc::open(tty.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
             check(tty)?;
             libc::ioctl(tty, libc::TIOCSCTTY as _, 1);
-            check(libc::initgroups(name.as_ptr(), gid))?;
             check(libc::setgid(gid))?;
             check(libc::setuid(uid))?;
             // no way back
@@ -156,7 +161,7 @@ pub fn session(name: &str, greeter_vt: i32, auto: bool) -> i32 {
     };
     pam.tty(&format!("tty{vt}"));
     // theirs until they leave: X can't start without it
-    let console = match crate::seat::tty(vt) {
+    let console = match crate::seat::fresh(vt) {
         Ok(console) => console,
         Err(err) => {
             say(&mut to, &format!("failed {err}"));
@@ -170,10 +175,7 @@ pub fn session(name: &str, greeter_vt: i32, auto: bool) -> i32 {
     ] {
         pam.set(name, value);
     }
-    let groups = std::ffi::CString::new(who.name.as_str()).unwrap_or_default();
-    // SAFETY: a string that ends; PAM's modules may add more groups to these
-    unsafe { libc::initgroups(groups.as_ptr(), who.gid) };
-    if let Err(err) = pam.open() {
+    if let Err(err) = groups(&who).map_err(|err| err.to_string()).and_then(|()| pam.open()) {
         say(&mut to, &format!("failed {err}"));
         return 1;
     }
@@ -224,7 +226,7 @@ pub fn greeter(vt: i32, how: &[&str]) -> i32 {
     for (name, value) in [("XDG_SEAT", "seat0"), ("XDG_VTNR", &vt.to_string()), ("XDG_SESSION_CLASS", "greeter"), ("XDG_SESSION_TYPE", "wayland"), ("XDG_CURRENT_DESKTOP", "RuneWM")] {
         pam.set(name, value);
     }
-    if let Err(err) = pam.open() {
+    if let Err(err) = groups(&who).map_err(|err| err.to_string()).and_then(|()| pam.open()) {
         eprintln!("no session for the login screen: {err}");
         return 1;
     }

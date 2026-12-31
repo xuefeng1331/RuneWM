@@ -36,7 +36,8 @@ Everything here turns on one thing. If it's missing, only that thing doesn't wor
 | `grim`, `slurp`, `wl-clipboard`, `libnotify`, `xdg-user-dirs` | screenshots |
 | `wireplumber` | the volume in the bar and on the keyboard |
 | `playerctl` | the play and pause keys |
-| `hyprlock` | locking the screen. Any locker that knows `ext-session-lock` works, such as `swaylock` |
+| `accountsservice` | your name and picture, on the page **Account** and the login screen |
+| `power-profiles-daemon` | power saver, balanced and performance |
 | `imagemagick` | your own pictures as wallpaper |
 | `librsvg` | SVG pictures and icons. Most desktops have it already |
 | `polkit-kde-agent` | windows that ask for your password |
@@ -47,7 +48,7 @@ All at once:
 ```sh
 sudo pacman -S --needed rust clang pkgconf make mesa libinput seatd libxkbcommon pipewire xorg-xwayland \
     ttf-jetbrains-mono-nerd noto-fonts-cjk xdg-desktop-portal-gtk \
-    grim slurp wl-clipboard libnotify xdg-user-dirs wireplumber playerctl hyprlock imagemagick librsvg polkit-kde-agent
+    grim slurp wl-clipboard libnotify xdg-user-dirs wireplumber playerctl accountsservice power-profiles-daemon imagemagick librsvg polkit-kde-agent
 ```
 
 ## Building
@@ -91,6 +92,9 @@ Log out, and pick **RuneWM** on the login screen. This is what it puts on your s
 | `/usr/share/wayland-sessions/runewm.desktop` | the entry on the login screen |
 | `/usr/share/xdg-desktop-portal/portals/runewm.portal`, `…/runewm-portals.conf` | tell apps who to ask for screen sharing |
 | `/usr/share/icons/hicolor/512x512/apps/runewm.png` | the icon |
+| `/etc/pam.d/runewm`, `/etc/pam.d/runewm-login*` | who may unlock and log in |
+| `/usr/bin/runewm-login`, `/usr/lib/systemd/system/runewm-login.service`, `/usr/lib/sysusers.d/runewm-login.conf` | the [login screen](Login-Screen.md). It waits until you turn it on |
+| `/usr/share/polkit-1/actions/org.runewm.login.policy` | so the settings may ask for your password to change it |
 | `/usr/share/runewm/logo.txt`, `logo.ansi` | the rock with the rune, for your terminal |
 | `/usr/share/licenses/runewm/LICENSE` | the license |
 
@@ -117,6 +121,8 @@ rest of the file still counts.
 ```sh
 sudo make uninstall
 ```
+
+If you use RuneWM's login screen, do `sudo runewm-login leave` first. It reminds you, too.
 
 That leaves your own files alone. If you want them gone too:
 

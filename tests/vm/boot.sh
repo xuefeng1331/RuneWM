@@ -2,6 +2,8 @@
 # The first program of a virtual PC with a real systemd. Every file can be changed, but only in memory. It has people of its own
 # (the password is "runes"), none of this PC's services, and RuneWM with its login screen as if they were installed.
 export PATH=/usr/bin
+# it replaces the accounts, so it refuses to do anything where it isn't the first program of that virtual PC
+[ $$ = 1 ] && grep -qw runewm.systemd /proc/cmdline || { echo "only for the virtual PC of the tests"; exit 1; }
 exec >/dev/ttyS0 2>&1 </dev/null
 ROOT=$(cd "$(dirname "$0")/../.."; pwd); BIN=$(grep -oP 'runewm.bin=\K\S+' /proc/cmdline)
 for d in /run /tmp /var /etc/systemd/system /etc/systemd/user; do mount -t tmpfs tmpfs $d; done
@@ -13,6 +15,7 @@ rm -f /etc/shadow /etc/gshadow /etc/passwd /etc/group; cat /run/p > /etc/passwd;
 { sed -nE 's/^([^:]*):.*/\1:!*:19000::::::/p' /run/p | grep -vE '^(tess|ann|root):'; for n in root tess ann; do echo "$n:$H:19000::::::"; done; } > /etc/shadow; chmod 600 /etc/shadow
 # what `make install` would do
 install -m755 $BIN/runewm $BIN/runewm-login /usr/bin/
+install -m644 $ROOT/data/login/org.runewm.login.policy /usr/share/polkit-1/actions/
 install -m644 $ROOT/data/pam/* /etc/pam.d/; install -m644 $ROOT/data/runewm.desktop /usr/share/wayland-sessions/
 install -m644 $ROOT/data/login/runewm-login.service /etc/systemd/system/; install -Dm644 $ROOT/data/login/sysusers.conf /usr/lib/sysusers.d/runewm-login.conf
 systemd-sysusers /usr/lib/sysusers.d/runewm-login.conf

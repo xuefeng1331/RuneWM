@@ -28,6 +28,7 @@ mod lists;
 mod looks;
 mod lock;
 mod login;
+mod me;
 mod logind;
 mod menu;
 mod modules;

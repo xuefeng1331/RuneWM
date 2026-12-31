@@ -17,6 +17,7 @@ use crate::{
     notes::wrap,
     resets::{self, Reset},
     settings::{self, List, PAGES, Setting, What},
+    me::Me,
     sound::Sound,
     stats::clock,
     text::{CH, CW, Fonts, Rgb, char_cols, fit, text_cols},
@@ -186,6 +187,7 @@ pub struct Panel {
     fonts: Vec<String>,
     facts: Vec<(&'static str, String)>,
     sound: Sound,
+    me: Me,
     /// what the gallery of this page shows, ours first: whole looks, or wallpapers
     looks: Vec<String>,
     /// so many of them are ours
@@ -248,7 +250,7 @@ impl Panel {
     pub fn new(config: &Config, around: Around, room: Px) -> Self {
         let Around { modes, fonts, facts, app } = around;
         let mut panel = Self {
-            config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), lists: Default::default(), app,
+            config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), me: Me::default(), lists: Default::default(), app,
             looks: Vec::new(), ours: 0, worn: None, look: 0, all: false, small: Default::default(), wanted: Default::default(),
             page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
             edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(config, room), spots: Vec::new(), hot: None,
@@ -357,6 +359,11 @@ impl Panel {
         self.fill();
     }
 
+    pub fn meet(&mut self, me: Me) {
+        self.me = me;
+        self.fill();
+    }
+
     pub fn wrong(&mut self, why: String) {
         self.says = Some((why, true));
         self.stamp += 1;
@@ -365,7 +372,11 @@ impl Panel {
     // ---- what is on the page
 
     fn value(&self, s: &Setting) -> String {
-        if s.live { self.sound.value(s.key) } else { self.config.value(s.key) }
+        match s.live {
+            true if Me::knows(s.key) => self.me.value(s.key, &self.config),
+            true => self.sound.value(s.key),
+            false => self.config.value(s.key),
+        }
     }
 
     /// Whether it is another one than at first.
@@ -439,7 +450,7 @@ impl Panel {
     fn fill(&mut self) {
         let c = &self.config;
         // what was changed is always there to be found again
-        let smith = |s: &Setting| c.runesmith || !s.expert || self.changed(s);
+        let smith = |s: &Setting| (c.runesmith || !s.expert || self.changed(s)) && (!Me::knows(s.key) || self.me.can(s.key));
         let mut rows = Vec::new();
         let query = self.query.trim().to_lowercase();
         if self.mixing.is_some() {
@@ -985,6 +996,7 @@ impl Panel {
             Key::Side(by) => edit.at = (edit.at as i32 + by).clamp(0, edit.text.len() as i32) as usize,
             Key::Home => edit.at = 0,
             Key::End => edit.at = edit.text.len(),
+            Key::All => (edit.at, edit.all) = (edit.text.len(), !edit.text.is_empty()),
             Key::Choose => return self.commit(),
             Key::Move(by) => {
                 let done = self.commit();
@@ -1047,6 +1059,9 @@ impl Panel {
     // ---- what becomes of a setting
 
     fn set(&mut self, key: &'static str, value: &str) -> Option<Choice> {
+        if Me::knows(key) {
+            return Some(Choice::Account(key, value.into()));
+        }
         if self.sound.knows(key) {
             return Some(Choice::Sound(key, value.into()));
         }
@@ -1155,7 +1170,7 @@ impl Panel {
     fn turn(&mut self, i: usize, by: i32) -> Option<Choice> {
         match self.rows.get(i)?.clone() {
             Row::One(s) => match s.what {
-                What::Switch => self.set(s.key, if self.config.value(s.key) == "on" { "off" } else { "on" }),
+                What::Switch => self.set(s.key, if self.value(s) == "on" { "off" } else { "on" }),
                 What::Number(from, to, step, _) => {
                     let now: f32 = self.value(s).parse().unwrap_or(from);
                     self.number_to(s, now + by as f32 * step, from, to)
@@ -1244,7 +1259,7 @@ impl Panel {
                 _ => {
                     let (all, now) = (self.choices(s), self.value(s));
                     let now = self.place_of(&all, s, &now).map_or(now, |at| all[at].0.clone());
-                    let strict = !matches!(s.what, What::Ideas(_) | What::Pick(_)) || s.live;
+                    let strict = !matches!(s.what, What::Ideas(_) | What::Pick(_)) || s.live && !Me::knows(s.key);
                     let text = if strict { self.says_of(s, &now) } else { now.clone() };
                     self.edit = Some(Edit { all: true, ..Edit::new(&text, false) });
                     self.offer(all, &now, strict);

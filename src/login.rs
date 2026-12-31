@@ -55,7 +55,7 @@ fn layout(console: &str, x11: &str) -> String {
             let at = l.to_lowercase().find(&old.to_lowercase())?;
             l.get(at + old.len()..)?.split('"').nth(1)
         });
-        x11.chain(console).filter(|v| !v.is_empty()).last().unwrap_or("").to_string()
+        x11.chain(console).rfind(|v| !v.is_empty()).unwrap_or("").to_string()
     };
     let (mut layouts, variants, options) = (find("XKBLAYOUT"), find("XKBVARIANT"), find("XKBOPTIONS"));
     if layouts.is_empty() {
@@ -78,6 +78,29 @@ fn settings(keyboard: &str, screen: &str, own: &str) -> String {
     let own = own.lines().filter(|l| l.split('=').next().map(str::trim) != Some("auto_login"));
     let mut all = String::from("screen_off = 10\nstart =\n");
     keyboard.lines().chain(screen.lines()).chain(own).for_each(|l| { all += l; all.push('\n'); });
+    all
+}
+
+/// Everything the login screen can show of a desktop. Nothing here is a file or a program: it can read nobody's folders.
+const SEEN: &[&str] = &[
+    "background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert", "font", "signs", "letters", "scale", "rotate",
+    "wallpaper", "wallpaper_letters", "wallpaper_colors", "wallpaper_dim", "wallpaper_moves", "wallpaper_speed", "signature", "signature_place", "signature_size", "signature_colors",
+    "snow", "snow_letters", "snow_amount", "snow_speed", "snow_size", "snow_wind", "snow_way", "snow_colors", "snow_depth",
+    "lock_wallpaper", "lock_dim", "lock_place", "lock_face", "lock_text", "lock_title", "lock_power", "lock_mask", "lock_clock_place", "lock_clock", "lock_clock_size", "lock_clock_text",
+    "lock_clock_date", "lock_open", "lock_close", "lock_from", "lock_time", "open", "close", "animations", "calm", "speed", "curve", "runes_pattern", "runes_colors", "runes_size",
+    "runes_trail", "runes_ragged", "runes_shuffle", "cursor", "cursor_size",
+];
+
+/// The look of this desktop, for the login screen: what is different from the usual one.
+pub fn look_of(config: &Config) -> String {
+    let usual = Config::default();
+    let mut all = String::new();
+    for key in SEEN {
+        let value = config.value(key);
+        if value != usual.value(key) && !(*key == "wallpaper" && !crate::art::ours(&value)) && !value.contains(['/', '\n']) {
+            all += &format!("{key} = {value}\n");
+        }
+    }
     all
 }
 

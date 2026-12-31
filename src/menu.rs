@@ -56,6 +56,8 @@ pub enum Power {
     Restart,
     Firmware,
     ShutDown,
+    /// somebody else logs in, and nothing here is closed
+    User,
 }
 
 impl Power {
@@ -69,6 +71,7 @@ impl Power {
             "restart" => Self::Restart,
             "firmware" => Self::Firmware,
             "shutdown" => Self::ShutDown,
+            "user" => Self::User,
             _ => return None,
         })
     }
@@ -83,6 +86,7 @@ impl Power {
             Self::Restart => ("Restart", '\u{f0709}'),
             Self::Firmware => ("Firmware", '\u{f061a}'),
             Self::ShutDown => ("Shut down", '\u{f0425}'),
+            Self::User => ("Switch user", '\u{f0019}'),
         }
     }
 
@@ -121,6 +125,8 @@ pub enum Choice {
     Set(&'static str, String),
     /// the same, for the speakers and microphones
     Sound(&'static str, String),
+    /// the same, for the account and the login screen
+    Account(&'static str, String),
     /// all lines of a setting that can be there many times
     Lines(&'static str, Vec<String>),
     SaveTheme(String),
@@ -214,6 +220,8 @@ pub enum Key {
     Type(char),
     Erase,
     Clear,
+    /// all that was typed is marked
+    All,
     Move(i32),
     Tab(i32),
     /// left or right
@@ -245,6 +253,7 @@ impl Key {
             Keysym::BackSpace if mods.ctrl => Self::Clear,
             Keysym::BackSpace => Self::Erase,
             Keysym::u if mods.ctrl => Self::Clear,
+            Keysym::a if mods.ctrl => Self::All,
             _ if mods.ctrl || mods.alt || mods.logo => return None,
             _ => Self::Type(sym.key_char().filter(|c| !c.is_control())?),
         })
@@ -514,7 +523,7 @@ impl Menu {
             let (label, icon) = power.says();
             Item { icon, ..Item::new(names.get(n).copied().filter(|l| !l.is_empty()).unwrap_or(label), "", Choice::Power(power)) }
         };
-        let items = look.lists.power_items.split_whitespace().filter_map(Power::named).enumerate().map(item).collect();
+        let items = look.lists.power_items.split_whitespace().filter_map(Power::named).filter(|p| *p != Power::User || crate::me::others()).enumerate().map(item).collect();
         // a list has a heading in any case
         let title = if look.lists.power_title.is_empty() && look.lists.power_view == PowerView::List { "Power".into() } else { filled(&look.lists.power_title) };
         Self::new(Kind::Power, &title, items, POWER, look, screen, open)

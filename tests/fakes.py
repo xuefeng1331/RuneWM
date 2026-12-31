@@ -386,6 +386,26 @@ if "power" in WHICH:
     modes = dbus.Array([dbus.Dictionary({"Profile": p, "Driver": "fake"}, signature="sv") for p in ("power-saver", "balanced", "performance")], signature="a{sv}")
     power = Thing("/org/freedesktop/UPower/PowerProfiles", **{NAME.replace(".", "_"): {"ActiveProfile": "balanced", "Profiles": modes}})
 
+if "accounts" in WHICH:
+    class Accounts(dbus.service.Object):
+        @dbus.service.method("org.freedesktop.Accounts", in_signature="x", out_signature="o")
+        def FindUserById(self, uid):
+            return O("/org/freedesktop/Accounts/User1")
+
+    class Person(Thing):
+        @dbus.service.method("org.freedesktop.Accounts.User", in_signature="s")
+        def SetRealName(self, name):
+            log("name", name)
+            self.sides["org.freedesktop.Accounts.User"]["RealName"] = name
+
+        @dbus.service.method("org.freedesktop.Accounts.User", in_signature="s")
+        def SetIconFile(self, file):
+            log("picture", file)
+
+    accounts_name = dbus.service.BusName("org.freedesktop.Accounts", BUS)
+    accounts = Accounts(BUS, "/org/freedesktop/Accounts")
+    person = Person("/org/freedesktop/Accounts/User1", org_freedesktop_Accounts_User={"RealName": "Tess Ter"})
+
 if "tray" in WHICH:
     size = 32
     # red on the left, green on the right

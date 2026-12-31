@@ -683,7 +683,7 @@ pub const PAGES: &[Page] = &[
                 "When no app has that name, or after a ?").empty("off").note("the address of a search, up to where the words go"),
         ]),
         g("Power menu", &[
-            s("power_items", "What is in it", Ideas(&["lock suspend logout restart shutdown", "restart shutdown", "lock screen suspend hibernate logout restart shutdown", "lock logout restart firmware shutdown"]),
+            s("power_items", "What is in it", Ideas(&["lock suspend logout restart shutdown", "restart shutdown", "lock user screen suspend hibernate logout restart shutdown", "lock logout restart firmware shutdown"]),
                 "In this order").note("some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
             s("power_view", "Side by side or a list", Names(PowerView::NAMES), "How the choices are shown"),
             s("power_look", "Icons of the power menu", Names(PowerLook::NAMES), "Typed, drawn with lines, one big rune each, symbols, or your own"),
@@ -702,6 +702,7 @@ pub const PAGES: &[Page] = &[
             s("power_suspend", "Icon of Suspend", Text, "The computer sleeps, and wakes up fast").empty("the usual one").when("power_look=own"),
             s("power_hibernate", "Icon of Hibernate", Text, "The computer is off, and comes back with everything open").empty("the usual one").when("power_look=own"),
             s("power_logout", "Icon of Log out", Text, "Ends RuneWM").empty("the usual one").when("power_look=own"),
+            s("power_user", "Icon of Switch user", Text, "Only there with RuneWM's login screen and two accounts").empty("the usual one").when("power_look=own"),
             s("power_restart", "Icon of Restart", Text, "The computer starts again").empty("the usual one").when("power_look=own"),
             s("power_firmware", "Icon of Firmware", Text, "The settings of the mainboard").empty("the usual one").when("power_look=own"),
             s("power_shutdown", "Icon of Shut down", Text, "The computer is off").empty("the usual one").when("power_look=own"),
@@ -718,6 +719,18 @@ pub const PAGES: &[Page] = &[
             s("clips_rows", "Height of the list", n(3.0, 40.0, 1.0, "lines"), "Delete takes the marked text out of it").when("clips!=0").expert(),
             s("clips_width", "Width of the texts", n(300.0, 3000.0, 20.0, "px"), "More room shows more of each text").when("clips!=0").expert(),
             s("clips_at", "Place of the list", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens").when("clips!=0"),
+        ]),
+    ]},
+    Page { name: "Account", icon: '\u{f0004}', groups: &[
+        g("You", &[
+            s("account_name", "Your name", Text, "Other programs and the login screen use it, too").live(),
+            s("nickname", "Nickname", Text, "What RuneWM calls you, such as on the lock screen").empty("your name"),
+            s("account_picture", "Your picture", Pick(List::Pictures), "Stands for you when you log in or unlock").empty("the rune of your name").live(),
+        ]),
+        g("Logging in", &[
+            s("login_screen", "RuneWM's login screen", ON, "From the next start on. Off brings back the one before").live(),
+            s("login_look", "Look of the login screen", Names(&["usual", "mine"]), "Yours is what your desktop looks like now").live(),
+            s("auto_login", "Log in without a password", ON, "Whoever turns the computer on is in, so better only at home").live(),
         ]),
     ]},
     Page { name: "Lock screen", icon: '\u{f033e}', groups: &[
@@ -972,6 +985,9 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "runes") => "Runecast",
         ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "same") => "same as windows",
         ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "own") => "own shader",
+        ("login_look", "usual") => "the usual one",
+        ("login_look", "mine") => "yours",
+        ("login_look", "older") => "an older one of yours",
         ("open_from", "auto") => "where the window is",
         ("close_to", "auto") => "where the window is",
         ("menu_from", "auto") => "the side of its button",

@@ -89,6 +89,7 @@ def test_login_and_logout(v):
     assert want.items() <= env.items() and env["LANG"], {k: env.get(k) for k in want}
     ids = v.run("grep -E '^(Uid|Gid|Groups)' /proc/$(pgrep -u tess -x runewm)/status").split()
     assert ids == ["Uid:", *["1000"] * 4, "Gid:", *["1000"] * 4, "Groups:", "1000"], ids
+    assert v.run("grep -c . /proc/$(pgrep -f 'session 1')/environ") == "0" or v.run("setpriv --reuid 1000 --clear-groups cat /proc/$(pgrep -f 'session 1')/maps | head -1").count("denied"), "nobody looks into it"
     # nothing of ours came along: no socket of the service, no file of root
     opened = v.run("ls -l /proc/$(pgrep -u tess -x runewm)/fd")
     assert "shadow" not in opened and "/dev/tty1\n" not in opened, opened
@@ -153,6 +154,46 @@ def test_two_people(v):
     v.run("pkill -u ann -x runewm"), time.sleep(1)
     assert front(v) == hers
     fine(v)
+
+
+def test_switch_user(v):
+    """the entry in the power menu: the desktop is locked, and the login screen is in front"""
+    login_screen(v)
+    v.type("runes\n")
+    inside(v, "tess")
+    hers = front(v)
+    talk(v, "tess", "do", "power")
+    until("the entry", lambda: "Switch user" in talk(v, "tess", "state"))
+    talk(v, "tess", "do", "user")
+    login_screen(v)
+    assert "gate waiting" in talk(v, "tess", "state"), "hers is locked"
+    v.key("ctrl", "alt", hers.replace("tty", "f"))
+    until("her console", lambda: front(v) == hers)
+    assert "gate waiting" in talk(v, "tess", "state"), "still locked"
+    v.key("ctrl", "alt", "f1")
+    login_screen(v)
+    v.type("runes\n")
+    until("her console", lambda: front(v) == hers)
+    until("no second password", lambda: "gate" not in talk(v, "tess", "state"))
+
+
+def test_wear(v):
+    """the login screen looks like somebody's desktop, whatever they send"""
+    login_screen(v)
+    v.run("printf 'wallpaper = plain\\nbackground = #ffffff\\nlock_dim = 0\\n' | runewm-login wear; runewm-login auto tess")
+    assert v.run("cat /etc/runewm/login.conf").splitlines() == ["auto_login = tess", "wallpaper = plain", "background = #ffffff", "lock_dim = 0"]
+    assert "isn't for" in v.run("echo 'start = touch /tmp/evil' | runewm-login wear"), "programs aren't a look"
+    v.run("runewm-login auto off; systemctl restart runewm-login")
+    login_screen(v)
+    until("a white screen", lambda: bright(v) > 150)
+    v.run("runewm-login wear < /dev/null; systemctl restart runewm-login")
+    login_screen(v)
+    until("the usual one", lambda: bright(v) < 60)
+    assert "nobody here" in v.run("runewm-login auto ghost")
+    assert "root" in v.run("setpriv --reuid 1000 --clear-groups runewm-login wear < /dev/null")
+    # whoever may change the look can't open sessions with that
+    for what in ("--session-auto 5 root", "--session 5 root", "--greeter 5", ""):
+        assert "not this way" in v.run(f"PKEXEC_UID=1000 runewm-login {what} < /dev/null"), what
 
 
 def test_crashes(v):

@@ -97,7 +97,7 @@ Click it to see who, and to stop them.
 
 ## Make it yours
 
-Press Super+comma, or click the gear in the bar. There are eighteen pages, and everything you change shows at once.
+Press Super+comma, or click the gear in the bar. There are twenty pages, and everything you change shows at once.
 
 - **Looks** comes first: eleven ready-made desktops. Click one and wear it, or go back to the one before.
   What you have set yourself stays, such as your sigil and the size of your icons. Save your own look and give it to a friend.

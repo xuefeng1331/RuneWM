@@ -7,6 +7,11 @@ The commits and the dates are the real ones. Yes, most of this happened in very 
 
 - A lock screen of our own. `Super+L`, a big clock, and a password made of random runes. It comes and goes with the same magic as your windows, and it has a page of its own in the settings.
 - It can lock before the PC sleeps, and turn the screen off sooner while it's locked.
+- A login screen of our own, if you want it. Choose who you are, which desktop, and the power mode. `sudo runewm-login use` turns it on, `leave` brings back what you had.
+- It uses your monitor the way your desktop does, so nothing goes black on the way in. The desktop comes in with an animation, and you choose which.
+- The page **Account** in the settings: your name, a nickname, your picture, the login screen, and logging in without a password.
+- **Switch user** in the power menu, if there is more than one of you.
+- `Ctrl+A` marks everything in a field.
 - Fixed: a film behind the lock screen kept the screen on all night.
 
 ## 1.0.0 (2026-12-31)

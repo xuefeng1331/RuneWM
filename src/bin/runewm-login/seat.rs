@@ -15,6 +15,7 @@ const VT_SETMODE: u64 = 0x5602;
 const VT_RELDISP: u64 = 0x5605;
 const VT_ACTIVATE: u64 = 0x5606;
 const KDSETMODE: u64 = 0x4B3A;
+const TIOCVHANGUP: u64 = 0x5437;
 const TEXT: i32 = 0;
 const GRAPHICS: i32 = 1;
 
@@ -22,6 +23,12 @@ const GRAPHICS: i32 = 1;
 pub fn tty(vt: i32) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     File::options().read(true).write(true).custom_flags(libc::O_NOCTTY | libc::O_CLOEXEC).open(format!("/dev/tty{vt}"))
+}
+
+/// The same for somebody new: what others have left open there is cut off, so it can't listen or type.
+pub fn fresh(vt: i32) -> io::Result<File> {
+    ioctl(&tty(vt)?, TIOCVHANGUP, 0)?;
+    tty(vt)
 }
 
 fn ioctl(file: &File, what: u64, value: i32) -> io::Result<()> {

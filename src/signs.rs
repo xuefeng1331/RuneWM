@@ -6,7 +6,7 @@ named!(Signs { Symbols = "symbols", Letters = "letters" });
 
 /// The symbol, its name in the settings, and one or two letters for it.
 const ALL: &[(char, &str, &str)] = &[
-    ('\u{efc5}', "memory", "≣"), ('\u{f003b}', "apps", "▦"), ('\u{f0045}', "down", "↓"), ('\u{f005d}', "up", "↑"), ('\u{f0068}', "looks", "ᛟ"),
+    ('\u{efc5}', "memory", "≣"), ('\u{f0004}', "account", "☺"), ('\u{f0019}', "switch-user", "⇄"), ('\u{f003b}', "apps", "▦"), ('\u{f0045}', "down", "↓"), ('\u{f005d}', "up", "↑"), ('\u{f0068}', "looks", "ᛟ"),
     ('\u{f0079}', "battery", "▮▮"), ('\u{f007c}', "battery-low", "▮▯"), ('\u{f007f}', "battery-half", "▮▪"), ('\u{f0083}', "battery-empty", "▯!"),
     ('\u{f0084}', "battery-charging", "▮+"), ('\u{f009a}', "bell", "!"), ('\u{f009b}', "bell-off", "!×"), ('\u{f009e}', "bell-ring", "!!"),
     ('\u{f00af}', "bluetooth", "ᛒ"), ('\u{f00b1}', "bluetooth-on", "ᛒ+"), ('\u{f00b2}', "bluetooth-off", "ᛒ×"), ('\u{f00df}', "brightness", "☼"),
@@ -59,8 +59,8 @@ pub fn names() -> impl Iterator<Item = &'static str> {
     ALL.iter().map(|(_, name, _)| *name)
 }
 
-/// The eight drawings of the power menu, in the order of `menu::Power`: typed with nothing but a keyboard.
-pub const TYPED: [&str; 8] = [
+/// The nine drawings of the power menu, in the order of `menu::Power`: typed with nothing but a keyboard.
+pub const TYPED: [&str; 9] = [
     "  .--.  \n  |  |  \n.-'--'-.\n|  ()  |\n'------'",
     ".------.\n|  \\/  |\n|  /\\  |\n'------'\n  _||_  ",
     "  _.._ zZ\n.' .-'z  \n|  |     \n|  '.__. \n '-.__.' ",
@@ -69,10 +69,11 @@ pub const TYPED: [&str; 8] = [
     "  .---.  \n /     \\|\n|     --'\n \\     / \n  '---'  ",
     "  ||||  \n.------.\n= BIOS =\n'------'\n  ||||  ",
     "    |    \n .' | '. \n|   |   |\n|       |\n '.___.' ",
+    "  .-.    \n (   )-->\n  '-'    \n.'   '<--\n|_____|  ",
 ];
 
 /// The same with lines that hold together.
-pub const LINES: [&str; 8] = [
+pub const LINES: [&str; 9] = [
     " ╭──╮ \n╭┴──┴╮\n│ ▐▌ │\n╰────╯",
     "╭──────╮\n│  ╲╱  │\n│  ╱╲  │\n╰──┴┴──╯",
     "  ╭─╯ z \n ╭╯  z  \n ╰╮   ╭ \n  ╰───╯ ",
@@ -81,10 +82,11 @@ pub const LINES: [&str; 8] = [
     "╭────╮\n│    ▼\n▲    │\n╰────╯",
     " ┌┴┴┴┴┐ \n╶┤ ▒▒ ├╴\n╶┤ ▒▒ ├╴\n └┬┬┬┬┘ ",
     "   │   \n╭─ │ ─╮\n│  ╵  │\n╰─────╯",
+    " ╭─╮   \n ╰─╯ ╶►\n╭───╮  \n│   │◄╴",
 ];
 
-/// The same as one rune each: protection, day, rest, hail, a journey, the circle of the year, knowledge, the end.
-pub const RUNES: [&str; 8] = ["ᛉ", "ᛞ", "ᛜ", "ᚺ", "ᚱ", "ᛃ", "ᚲ", "ᛇ"];
+/// The same as one rune each: protection, day, rest, hail, a journey, the circle of the year, knowledge, the end, a gift.
+pub const RUNES: [&str; 9] = ["ᛉ", "ᛞ", "ᛜ", "ᚺ", "ᚱ", "ᛃ", "ᚲ", "ᛇ", "ᚷ"];
 
 #[cfg(test)]
 mod tests {
