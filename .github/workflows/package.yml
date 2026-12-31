@@ -60,9 +60,13 @@ jobs:
           sudo() { setpriv --reuid tess --regid tess --init-groups "$@"; }
           export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tess
           sudo timeout 30 runewm --headless > /tmp/log 2>&1 &
-          for i in $(seq 60); do sudo runewm msg state > /tmp/state 2>/dev/null && break; sleep .5; done
-          head -5 /tmp/state; sudo runewm msg screenshot /tmp/shot.ppm && ls -l /tmp/shot.ppm; sudo runewm msg quit
-          tail -20 /tmp/log; test -s /tmp/state && test -s /tmp/shot.ppm
+          for i in $(seq 60); do
+            export WAYLAND_DISPLAY=$(cd /run/user/1000 && ls -d wayland-? 2>/dev/null | head -1)
+            sudo runewm msg state > /tmp/state 2>/dev/null && break
+            sleep .5
+          done
+          cat /tmp/log; head -5 /tmp/state; sudo runewm msg screenshot /tmp/shot.ppm && ls -l /tmp/shot.ppm; sudo runewm msg quit
+          test -s /tmp/state && test -s /tmp/shot.ppm
       - name: and away again
         run: |
           pacman -R --noconfirm runewm
