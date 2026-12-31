@@ -27,6 +27,7 @@ mod layout;
 mod lists;
 mod looks;
 mod lock;
+mod login;
 mod logind;
 mod menu;
 mod modules;
@@ -35,11 +36,16 @@ mod net;
 mod news;
 mod notes;
 mod overview;
+// the service behind the login screen uses the rest of these two
+#[allow(dead_code)]
 mod pam;
+#[allow(dead_code)]
+mod people;
 mod panel;
 mod players;
 mod places;
 mod quick;
+mod profiles;
 mod render;
 mod resets;
 mod rules;
@@ -109,13 +115,22 @@ fn main() -> ExitCode {
             println!("RuneWM {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window, false),
-        [] => run(Place::Screen, false),
+        [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window, Session::Guest),
+        [] => run(Place::Screen, Session::Alone),
         // the lock screen asks this one about the password
         ["--ask-pam"] => std::process::exit(pam::helper()),
-        ["--headless"] => run(Place::Nowhere, false),
+        // started by runewm-login
+        ["--login"] => {
+            login::prepare();
+            run(Place::Screen, Session::Login)
+        }
+        ["--headless", "--login"] => {
+            login::prepare();
+            run(Place::Nowhere, Session::Login)
+        }
+        ["--headless"] => run(Place::Nowhere, Session::Test),
         // the tests, as if another desktop was running
-        ["--headless", "--beside"] => run(Place::Nowhere, true),
+        ["--headless", "--beside"] => run(Place::Nowhere, Session::Beside),
         _ => Err("usage: runewm [--version | --headless | msg <command>]".into()),
     };
     match result {
@@ -176,10 +191,12 @@ fn stop_on_signals(handle: &LoopHandle<'static, Rune>) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
+fn run(place: Place, session: Session) -> Result<(), Box<dyn Error>> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn,runewm=info"));
     let log = tracing_subscriber::fmt().with_env_filter(filter);
-    if place == Place::Screen {
+    let login = session == Session::Login;
+    // what the login screen says goes to the journal
+    if place == Place::Screen && !login {
         log.with_ansi(false).with_writer(Mutex::new(log_file()?)).init();
     } else {
         log.with_writer(std::io::stderr).init();
@@ -191,12 +208,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     // SAFETY: only a number for the allocator
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 256 << 10) };
     // asked before our own socket exists: it may get the name the last desktop left behind
-    let session = match place {
-        Place::Window => Session::Guest,
-        Place::Nowhere if !beside => Session::Test,
-        Place::Screen if !session::other_desktop() => Session::Alone,
-        _ => Session::Beside,
-    };
+    let session = if session == Session::Alone && session::other_desktop() { Session::Beside } else { session };
     let mut events: EventLoop<'static, Rune> = EventLoop::try_new()?;
     let handle = events.handle();
     let (backend, screen) = match place {
@@ -217,8 +229,10 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         None => state.find_monitor(),
     }
     state.offer_formats();
-    state.poke_stats = Some(stats::start(&handle));
-    state.start_xwayland();
+    if !login {
+        state.poke_stats = Some(stats::start(&handle));
+        state.start_xwayland();
+    }
     state.load_paper();
     if state.config.numlock {
         state.lock_numbers(true);
@@ -230,13 +244,17 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
         Err(err) => tracing::warn!("changes to the settings need a restart: {err}"),
     }
     let bus = session::begin(&mut state, session);
-    state.start_modules();
-    state.start_widgets();
-    state.start_desk();
-    state.start_lines();
-    state.start_logind();
+    if login {
+        state.begin_login()?;
+    } else {
+        state.start_modules();
+        state.start_widgets();
+        state.start_desk();
+        state.start_lines();
+        state.start_logind();
+    }
     // in a window, the desktop around it already does these
-    if session != Session::Guest {
+    if session != Session::Guest && !login {
         state.size_notes();
         notes::start(&handle, state.bus_address.clone());
         share::start(&handle, &mut state);
@@ -275,5 +293,11 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     }
     state.announce("quit", None);
     state.end_session(bus);
+    // back to the login screen, without a black moment in between
+    if let Some(vt) = login::console().filter(|_| place == Place::Screen)
+        && let Backend::Drm(drm) = &mut state.backend
+    {
+        drm.leave_picture(vt);
+    }
     Ok(())
 }

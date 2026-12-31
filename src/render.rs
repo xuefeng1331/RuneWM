@@ -662,6 +662,9 @@ impl Rune {
                 self.say(&format!("{file} doesn't work"), &format!("The graphics card can't read the shader. What it says is in {}", crate::log_path().display()));
             }
             self.fx = Some(fx);
+            // from this moment on: making the shaders took a while
+            let look = &self.config.look;
+            self.curtain = (look.curtain().0 != Effect::Off).then(|| (Run::new(self.time(), look.welcome_time as u32, look), false));
         }
         self.fx.as_mut().unwrap().next_frame();
         self.ghosts.retain(|g| !g.run.over(now));
@@ -956,6 +959,7 @@ impl Rune {
 
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
         let turning = pen.turning;
+        let snow_at = if self.curtain_elements(renderer, now, &mut out) { self.pointer_parts } else { snow_at };
         self.paper_elements(renderer, now, hidden, snow_at, &mut out);
         if let Some(files) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
             self.fetch_papers(files);
@@ -970,7 +974,7 @@ impl Rune {
     pub fn paper_elements(&mut self, renderer: &mut GlesRenderer, now: Duration, hidden: bool, snow_at: usize, out: &mut Vec<Elem>) {
         let (screen, pixels, zoom, pointer) = (self.output_size(), self.pixels(), self.zoom(), self.pointer.current_location().to_i32_floor());
         let size = (screen.w, screen.h);
-        let Self { ui, fonts, fx, config, moving, .. } = self;
+        let Self { ui, fonts, fx, config, moving, seamless, .. } = self;
         let look = &config.look;
         let Some(fx) = fx.as_ref() else { return };
         let pen = Pen { renderer, fonts, fx, look, now, screen, turning: false, carried: None, pointer };
@@ -1012,7 +1016,7 @@ impl Rune {
             let new = ui.paper_key.is_none_or(|(old, _)| old != key) && if grid.w == 0 { photo.is_some() } else { grid != *ui.wallpaper.grid() };
             let mut old = None;
             // the old wallpaper goes with everything else
-            let new = new && ui.shed.is_none();
+            let new = new && ui.shed.is_none() && !(ui.paper_key.is_none() && *seamless);
             if new && look.changes() != Effect::Off && ui.paper_key.is_some() {
                 let mut before = Vec::new();
                 picture(pen.renderer, &ui.wallpaper.buffer, (0, 0).into(), Some(paper_size), 1.0, &mut before);
@@ -1059,6 +1063,38 @@ impl Rune {
         if falling && !*moving {
             self.wake_in(1, Duration::from_millis(33));
         }
+    }
+
+    /// The desktop comes when it starts, and goes when it ends. Whether it is doing that now.
+    fn curtain_elements(&mut self, renderer: &mut GlesRenderer, now: Duration, out: &mut Vec<Elem>) -> bool {
+        self.curtain.take_if(|(run, leaving)| !*leaving && run.over(now));
+        let (Some((run, leaving)), Some(fx)) = (self.curtain, &self.fx) else { return false };
+        let (screen, look) = (self.output_size(), &self.config.look);
+        let there = if leaving { 1.0 - run.at(now) } else { run.at(now) };
+        let effect = if leaving { look.curtain().1 } else { look.curtain().0 };
+        let front = out.split_off(self.pointer_parts);
+        if there > 0.0 && let Some(shot) = fx.shoot(renderer, screen, front, None, None) {
+            out.push(self.screen_moves(fx, effect, look.welcome_from, run, leaving, &shot, Rectangle::from_size(screen), there, now));
+        }
+        self.moving |= !(leaving && run.over(now));
+        true
+    }
+
+    /// Ends the desktop, but not before it has said goodbye. Whoever can't wait asks twice.
+    pub fn say_goodbye(&mut self) {
+        let look = &self.config.look;
+        if look.curtain().1 == Effect::Off || self.lock.on || self.output.is_none() || matches!(self.curtain, Some((_, true))) {
+            self.running = false;
+            return;
+        }
+        let run = Run::new(self.time(), look.welcome_time as u32, look);
+        let wait = Duration::from_secs_f32(look.welcome_time as f32 / 1000.0 / look.speed) + Duration::from_millis(30);
+        self.curtain = Some((run, true));
+        let _ = self.handle.insert_source(Timer::from_duration(wait), |_, _, state| {
+            state.running = false;
+            TimeoutAction::Drop
+        });
+        self.queue_redraw();
     }
 
     /// Leaves a picture of a window behind, which goes away by itself.

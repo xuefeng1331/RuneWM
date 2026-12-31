@@ -386,9 +386,14 @@ where
         // We need to render the new output once to lock in the primary plane as used with the new format, so we don't hit the bandwidth issue,
         // when downstream potentially uses `FrameFlags::DEFAULT` immediately after this.
 
+        // runewm: with a single monitor there is nobody to share the bandwidth with, and everybody would see this black picture.
+        // The first real one sets the mode instead.
+        let alone = write_guard.len() == 1 && !render_elements.render_elements.contains_key(&crtc);
         let compositor = write_guard.get_mut(&crtc).unwrap();
         let compositor = compositor.get_mut().unwrap();
-        if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
+        if alone {
+            // nothing to do
+        } else if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
             // runewm: only an output takes its crtc out of the list again, and now there won't be one
             write_guard.remove(&crtc);
             return Err(err);

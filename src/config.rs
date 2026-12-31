@@ -617,6 +617,11 @@ pub struct Look {
     pub menu_close: Option<Effect>,
     pub menu_from: Way,
     pub menu_time: i32,
+    /// how the desktop comes after the start, and goes when it ends
+    pub welcome: Option<Effect>,
+    pub farewell: Option<Effect>,
+    pub welcome_from: Way,
+    pub welcome_time: i32,
     pub notes_open: Option<Effect>,
     pub notes_close: Option<Effect>,
     pub notes_from: Way,
@@ -1042,6 +1047,11 @@ impl Look {
         self.calmed(self.close)
     }
 
+    /// How the whole desktop comes, and how it goes.
+    pub fn curtain(&self) -> (Effect, Effect) {
+        (self.calmed(self.welcome.unwrap_or(self.open)), self.calmed(self.farewell.unwrap_or(self.close)))
+    }
+
     /// How menus come, and how they go.
     pub fn menus(&self) -> (Effect, Effect) {
         (self.calmed(self.menu_open.unwrap_or(self.open)), self.calmed(self.menu_close.unwrap_or(self.close)))
@@ -1195,6 +1205,10 @@ impl Default for Look {
             menu_close: None,
             menu_from: Way::Auto,
             menu_time: 260,
+            welcome: None,
+            farewell: None,
+            welcome_from: Way::Auto,
+            welcome_time: 700,
             notes_open: None,
             notes_close: None,
             notes_from: Way::Auto,
@@ -1456,6 +1470,7 @@ fields! {
     "curve" => look.curve, "open_curve" => look.open_curve, "close_curve" => look.close_curve, "move_curve" => look.move_curve, "switch_curve" => look.switch_curve,
     "calm" => look.calm, "open_from" => look.open_from, "close_to" => look.close_to, "switch_way" => look.switch_way,
     "menu_open" => look.menu_open, "menu_close" => look.menu_close, "menu_from" => look.menu_from, "menu_time" => look.menu_time,
+    "welcome" => look.welcome, "farewell" => look.farewell, "welcome_from" => look.welcome_from, "welcome_time" => look.welcome_time,
     "notes_open" => look.notes_open, "notes_close" => look.notes_close, "notes_from" => look.notes_from,
     "pop_size" => look.pop_size, "slide_by" => look.slide_by,
     "runes_pattern" => look.runes_pattern, "runes_ragged" => look.runes_ragged, "runes_trail" => look.runes_trail, "runes_size" => look.runes_size,
@@ -1639,10 +1654,12 @@ impl Config {
         if let Some(config) = Self::again() {
             return config;
         }
-        if let Err(err) = std::fs::write(&path, template()) {
+        // everything as usual, only the keyboard is the one this computer was set up with
+        let keyboard = Some(crate::login::keyboard()).filter(|k| k != "keyboard = us\n").unwrap_or_default();
+        if let Err(err) = std::fs::write(&path, template() + &keyboard) {
             tracing::warn!("{}: {err}", path.display());
         }
-        Self::parse("")
+        Self::parse(&keyboard)
     }
 
     /// The settings as they are now. Nothing if there is no file: some editors take it away for a moment.

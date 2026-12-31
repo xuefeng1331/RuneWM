@@ -189,6 +189,13 @@ pub struct Rune {
 
     pub lock: Lock,
     pub logind: Option<crate::logind::Logind>,
+    /// only in the login screen
+    pub login: Option<crate::login::Login>,
+    /// A wallpaper is on the monitor already: from the login screen, or from the desktop before it.
+    pub seamless: bool,
+    /// Everything in front of the wallpaper is on its way in, or out for good.
+    pub curtain: Option<(crate::motion::Run, bool)>,
+    pub profiles: crate::profiles::Profiles,
     pub x11: X11,
     /// windows that keep the screen on, such as a film
     pub awake: Vec<WlSurface>,
@@ -400,6 +407,10 @@ impl Rune {
             opened: Opened::default(),
             lock: Lock::default(),
             logind: None,
+            login: None,
+            seamless: crate::login::handed_over(),
+            curtain: None,
+            profiles: Default::default(),
             x11: X11::default(),
             awake: Vec::new(),
             copies: Vec::new(),

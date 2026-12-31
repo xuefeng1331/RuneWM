@@ -343,17 +343,23 @@ def test_lock_for_real(v):
     assert "locked" in said and said.splitlines()[-1].startswith("no "), said
 
 
+from logins import *  # noqa: E402, F403
+
+
 def one(test):
     t, text = time.time(), ""
-    with VM() as v:
+    real = getattr(test, "systemd", False)
+    with VM(systemd=real) as v:
+        log = lambda: v.run("cat /home/*/.local/state/runewm/log; journalctl -b -o cat -u runewm-login --no-pager") if real else v.log()
         try:
             test(v)
-            bad = [l for l in v.log().splitlines() if ("ERROR" in l or "panicked" in l) and "drop drm master" not in l
+            bad = [l for l in ("" if getattr(v, "off", False) else log()).splitlines() if ("ERROR" in l or "panicked" in l) and "drop drm master" not in l
                    and not any(e in l for e in getattr(test, "expected", []))]
             assert not bad, "\n".join(bad)
         except Exception:
-            text = traceback.format_exc() + v.log()[-3000:] + v.console()[-500:]
-            v.shot(f"/tmp/{test.__name__}.png")
+            text = traceback.format_exc() + (log()[-3000:] if v.p.poll() is None else "it is off\n") + v.console()[-500:]
+            if v.p.poll() is None:
+                v.shot(f"/tmp/{test.__name__}.png")
     return test.__name__, time.time() - t, text
 
 

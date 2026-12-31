@@ -1,0 +1,6 @@
+#%PAM-1.0
+# Logging in by itself, only for the one named in /etc/runewm/login.conf. The account still has to be allowed.
+auth       required   pam_permit.so
+account    include    login
+password   required   pam_deny.so
+session    include    login

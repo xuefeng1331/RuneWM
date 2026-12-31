@@ -152,6 +152,8 @@ pub enum Word {
     No(String),
     /// it isn't there anymore
     Gone,
+    /// the desktop didn't start, so here we are again
+    Back(String),
 }
 
 impl Word {
@@ -167,6 +169,7 @@ impl Word {
             "warn" => Self::Warn(text(rest)),
             "ok" => Self::Yes,
             "no" => Self::No(text(rest)),
+            "back" => Self::Back(text(rest)),
             _ => return None,
         })
     }
@@ -206,6 +209,10 @@ pub struct Gate {
     paper_key: Option<(u64, (i32, i32))>,
     hear: Sender<(u32, Word)>,
     pub came: Run,
+    /// only at the login: everything but the wallpaper goes
+    leaves: Option<Run>,
+    /// nobody has seen it yet
+    fresh: bool,
     shaken: Option<Run>,
     struck: Option<Run>,
     focus: Spot,
@@ -240,10 +247,24 @@ impl Gate {
     pub fn new(why: Why, hear: Sender<(u32, Word)>, came: Run) -> Self {
         Self {
             why, typed: String::with_capacity(LONGEST * 4), dice: Vec::new(), state: State::Waiting, says: Default::default(), asks: "Password".into(), secret: true, eager: false,
-            guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0,
+            guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, leaves: None, fresh: true, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0,
             desktops: Choice::default(), modes: Choice::default(), faces: HashMap::new(), free: Duration::ZERO, clock: Default::default(), panel: Default::default(),
             list: Default::default(), paper: crate::text::Panel::new(), spots: Vec::new(),
         }
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.state == State::Open
+    }
+
+    /// It was the right password.
+    pub fn open_up(&mut self, run: Run) {
+        self.forget();
+        (self.state, self.leaves, self.open, self.says) = (State::Open, Some(run), None, Default::default());
     }
 
     pub fn person(&self) -> Option<&Person> {
@@ -254,6 +275,7 @@ impl Gate {
     pub fn report(&self) -> String {
         let state = match self.state { State::Waiting => "waiting", State::Checking(_) => "checking", State::Wrong => "wrong", State::Open => "open" };
         let mut out = format!("gate {state} {} {}\n", self.dice.len(), self.says.0);
+        out += &format!("comes {} {} {}\n", self.person().map_or("", |p| &p.name), self.desktops.id(), self.modes.id());
         for (r, spot) in &self.spots {
             let name = match spot {
                 Spot::Power(p) => p.says().0.replace(' ', "-").to_lowercase(),
@@ -577,14 +599,17 @@ pub fn listen(from: impl Read + Send + 'static, mut tell: impl FnMut(Option<&str
         // nobody has this much to say in one line
         let mut from = BufReader::new(from);
         let mut line = Vec::new();
+        // in the middle of one that is too long
+        let mut skip = false;
         loop {
             line.clear();
             match (&mut from).take(4096).read_until(b'\n', &mut line) {
                 Ok(1..) if line.last() == Some(&b'\n') => {
-                    if !tell(Some(String::from_utf8_lossy(&line).trim())) {
+                    if !std::mem::take(&mut skip) && !tell(Some(String::from_utf8_lossy(&line).trim())) {
                         return;
                     }
                 }
+                Ok(4096) => skip = true,
                 _ => {
                     tell(None);
                     return;
@@ -656,7 +681,7 @@ impl Rune {
     }
 
     /// Somebody begins to ask for the password.
-    fn ask_guard(&mut self) {
+    pub fn ask_guard(&mut self) {
         let test = (self.session == Session::Test).then(|| std::env::var_os("RUNEWM_PAM")).flatten();
         let Some(gate) = &mut self.lock.gate else { return };
         // never the same twice: a late answer to an older lock mustn't open this one
@@ -664,6 +689,14 @@ impl Rune {
         gate.number = COUNT.fetch_add(1, Ordering::Relaxed);
         gate.guard = None;
         let (number, hear) = (gate.number, gate.hear.clone());
+        if gate.why == Why::Login {
+            let line = format!("login {number} {}", gate.person().map_or("", |p| &p.name));
+            let to = self.ask_service(&line);
+            if let (Ok(to), Some(gate)) = (to, &mut self.lock.gate) {
+                gate.guard = Some(Guard { to: Box::new(to), head: format!("answer {number} "), asked: false, given: false });
+            }
+            return;
+        }
         // a program of its own: a broken PAM module mustn't take the desktop down, or worse, open it
         let mut command = match test {
             Some(program) => Command::new(program),
@@ -695,6 +728,13 @@ impl Rune {
 
     pub fn gate_hears(&mut self, number: u32, word: Word) {
         let (now, look) = (self.time(), self.config.look.clone());
+        if let (Word::Back(text), Some(gate)) = (&word, self.lock.gate.as_mut().filter(|g| g.number == number && g.why == Why::Login)) {
+            gate.dice.clear();
+            (gate.state, gate.leaves, gate.says) = (State::Waiting, None, (text.clone(), true));
+            gate.came = Run::new(now, look.gate.time as u32, &look);
+            self.ask_guard();
+            return self.queue_redraw();
+        }
         let Some(gate) = self.lock.gate.as_mut().filter(|g| g.number == number && g.state != State::Open) else { return };
         match word {
             Word::Ask { secret, text } => {
@@ -719,6 +759,7 @@ impl Rune {
                 gate.says = (before + text, matches!(word, Word::Warn(_)) || gate.said == number && gate.says.1);
                 gate.said = number;
             }
+            Word::Back(_) => return,
             Word::Yes => return self.gate_opens(),
             Word::No(_) | Word::Gone => {
                 let tried = matches!(gate.state, State::Checking(_));
@@ -751,7 +792,7 @@ impl Rune {
     fn gate_opens(&mut self) {
         match self.lock.gate.as_ref().map(|g| g.why) {
             Some(Why::Lock) => self.unlock_own(),
-            Some(Why::Login) => {}
+            Some(Why::Login) => self.come_in(),
             None => {}
         }
     }
@@ -861,6 +902,9 @@ impl Rune {
         gate.open = None;
         let choice = if spot == Spot::Desktop { &mut gate.desktops } else { &mut gate.modes };
         choice.at = at.min(choice.all.len().saturating_sub(1));
+        if let (Spot::Mode, Some(line)) = (spot, &self.lines.profiles) {
+            line.ask(choice.id().to_string());
+        }
         self.queue_redraw();
     }
 
@@ -870,6 +914,7 @@ impl Rune {
         gate.forget();
         gate.dice.clear();
         (gate.state, gate.says, gate.asks, gate.secret, gate.eager) = (State::Waiting, Default::default(), "Password".into(), true, false);
+        self.usual_desktop();
         self.ask_guard();
         self.queue_redraw();
     }
@@ -895,8 +940,8 @@ impl Rune {
             Spot::Line(at) => if let Some((spot, _)) = gate.open { return self.gate_picks(spot, at) },
             Spot::Power(power) => {
                 (gate.focus, gate.open) = (spot, None);
-                // before anybody has logged in there is nothing to lose
-                if gate.why == Why::Lock && power != Power::Suspend && sure != Some(power) {
+                // at the login too: somebody else's desktop may still be open behind it
+                if power != Power::Suspend && sure != Some(power) {
                     gate.sure = Some(power);
                 } else {
                     self.last_touch = now;
@@ -937,8 +982,30 @@ impl Rune {
         }
         let whole = Rectangle::from_size(screen);
         let (dim, stamp) = (self.config.look.gate.dim, self.config.look.stamp);
-        if dim > 0 {
-            scene.push(solid(&gate.shade, whole, self.config.look.theme.background, dim as f32 / 100.0, stamp as usize));
+        let login = gate.why == Why::Login;
+        if login && std::mem::take(&mut gate.fresh) {
+            gate.came = Run::new(now, self.config.look.gate.time as u32, &self.config.look);
+        }
+        let away = going.or(gate.leaves);
+        let there = away.map_or(gate.came.at(now), |run| 1.0 - run.at(now));
+        let effect = {
+            let look = &self.config.look;
+            look.calmed(if away.is_some() { look.gate.close.unwrap_or(look.close) } else { look.gate.open.unwrap_or(look.open) })
+        };
+        if login {
+            // the wallpaper stays, because the desktop that comes next begins with it; only what stands in front of it comes and goes
+            let front = std::mem::take(&mut scene);
+            let still = there >= 1.0 || effect == Effect::Off;
+            if still && away.is_none() {
+                scene = front;
+            } else if there > 0.0 && !still && let Some(fx) = &self.fx && let Some(shot) = fx.shoot(renderer, screen, front, None, None) {
+                scene.push(self.screen_moves(fx, effect, self.config.look.gate.from, away.unwrap_or(gate.came), away.is_some(), &shot, whole, there, now));
+            }
+            self.moving |= !still && (there > 0.0 || away.is_none());
+        }
+        let shade = dim as f32 / 100.0 * if login { there } else { 1.0 };
+        if shade > 0.0 {
+            scene.push(solid(&gate.shade, whole, self.config.look.theme.background, shade, stamp as usize));
         }
         let own = self.config.look.gate.wallpaper.clone();
         if own == "same" {
@@ -956,22 +1023,16 @@ impl Rune {
             let size = Size::from(((cells.0 * CW) as f64 / zoom, (cells.1 * CH) as f64 / zoom)).to_i32_round();
             picture(renderer, &gate.paper.buffer, (0, 0).into(), Some(size), 1.0, &mut scene);
         }
-        let look = &self.config.look;
-        let there = going.map_or(gate.came.at(now), |run| 1.0 - run.at(now));
-        let effect = look.calmed(if going.is_some() { look.gate.close.unwrap_or(look.close) } else { look.gate.open.unwrap_or(look.open) });
+        if login {
+            out.append(&mut scene);
+            self.lock.gate = Some(gate);
+            return true;
+        }
         let shot = if there >= 1.0 || effect == Effect::Off { None } else { self.fx.as_ref().and_then(|fx| fx.shoot(renderer, screen, std::mem::take(&mut scene), None, None)) };
         let covers = shot.is_none() && going.is_none();
         if let (Some(shot), Some(fx)) = (shot, &self.fx) {
             self.moving = true;
-            let run = going.unwrap_or(gate.came);
-            let course = look.gate.from.course(&crate::ways::Place { area: whole, room: whole, button: None, pointer: self.pointer.current_location().to_i32_floor(), dice: run.dice() });
-            out.push(if effect.magic() {
-                fx.magic(effect, course, going.is_some(), &shot, whole, there, 1.0, look, now)
-            } else {
-                let far = Look { slide_by: if course.slides().0 == 0.0 { screen.h } else { screen.w }, ..look.clone() };
-                let (at, alpha) = pose(effect, course, whole, look.curve.at(there), &far);
-                fx.plain(&shot, at, alpha, None)
-            });
+            out.push(self.screen_moves(fx, effect, self.config.look.gate.from, going.unwrap_or(gate.came), going.is_some(), &shot, whole, there, now));
         } else if covers {
             out.append(&mut scene);
         }
@@ -980,6 +1041,19 @@ impl Rune {
             None => self.lock.gate = Some(gate),
         }
         covers
+    }
+
+    /// A picture as big as the screen on its way in or out.
+    #[allow(clippy::too_many_arguments)]
+    pub fn screen_moves(&self, fx: &crate::motion::Fx, effect: Effect, from: crate::ways::Way, run: Run, away: bool, shot: &crate::motion::Shot, whole: Px, there: f32, now: Duration) -> Elem {
+        let look = &self.config.look;
+        let course = from.course(&crate::ways::Place { area: whole, room: whole, button: None, pointer: self.pointer.current_location().to_i32_floor(), dice: run.dice() });
+        if effect.magic() {
+            return fx.magic(effect, course, away, shot, whole, there, 1.0, look, now);
+        }
+        let far = Look { slide_by: if course.slides().0 == 0.0 { whole.size.h } else { whole.size.w }, ..look.clone() };
+        let (at, alpha) = pose(effect, course, whole, look.curve.at(there), &far);
+        fx.plain(shot, at, alpha, None)
     }
 
     /// Clicks anywhere else close what is open.

@@ -27,6 +27,8 @@ pub enum Session {
     Beside,
     /// The tests make their own surroundings.
     Test,
+    /// Nobody is logged in yet, so there are no programs.
+    Login,
 }
 
 /// What systemd tells the programs it starts, `NAME=value` in each line.
@@ -52,6 +54,9 @@ pub fn begin(state: &mut Rune, session: Session) -> Option<Child> {
         return None;
     }
     state.session = session;
+    if session == Session::Login {
+        return None;
+    }
     // installed properly, the usual places say it all, and no other desktop hears of it
     if session != Session::Alone || !Path::new("/usr/share/xdg-desktop-portal/portals/runewm.portal").exists() {
         match crate::share::describe(runtime().join(format!("runewm-{}.portals", state.socket))) {

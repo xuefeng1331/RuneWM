@@ -1,0 +1,11 @@
+#%PAM-1.0
+# The login screen of RuneWM: whoever could log in on a text console. The lines with a dash count only if the file is there:
+# they open the password store of GNOME or KDE with the same password, so nobody is asked twice.
+auth       include    login
+-auth      optional   pam_gnome_keyring.so
+-auth      optional   pam_kwallet5.so
+account    include    login
+password   include    login
+session    include    login
+-session   optional   pam_gnome_keyring.so auto_start
+-session   optional   pam_kwallet5.so auto_start

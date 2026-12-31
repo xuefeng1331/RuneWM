@@ -1,6 +1,6 @@
 //! The real screen, straight from the kernel, with the keyboard and mouse next to it.
 
-use std::{error::Error, io::ErrorKind, path::Path, time::Duration};
+use std::{error::Error, io::ErrorKind, os::fd::{AsFd, AsRawFd}, path::Path, time::Duration};
 
 use smithay::{
     backend::{
@@ -66,6 +66,8 @@ pub struct Drm {
     mice: Vec<InputDevice>,
     /// The last frame didn't make it to the screen.
     failed: bool,
+    /// Nothing of ours has been on the screen yet.
+    fresh: bool,
     /// so a problem that comes back every frame is logged once
     last_error: String,
 }
@@ -114,12 +116,42 @@ fn has_monitor(all: &Path, card: &Path) -> bool {
     })
 }
 
+/// How many monitors on this card are on.
+fn lit_monitors(all: &Path, card: &Path) -> usize {
+    let Some(card) = card.file_name().map(|n| format!("{}-", n.to_string_lossy())) else { return 0 };
+    std::fs::read_dir(all).into_iter().flatten().flatten().filter(|e| {
+        e.file_name().to_string_lossy().starts_with(&card) && std::fs::read_to_string(e.path().join("enabled")).is_ok_and(|s| s.trim() == "enabled")
+    }).count()
+}
+
+/// The desktop before may have left its pointer or a video on layers of their own, above everything we draw.
+fn clear_layers(device: &DrmDevice) {
+    let Ok(resources) = device.resource_handles() else { return };
+    for crtc in resources.crtcs() {
+        let Ok(planes) = device.planes(crtc) else { continue };
+        for plane in planes.cursor.iter().chain(&planes.overlay).map(|p| p.handle) {
+            let used = device.get_plane(plane).is_ok_and(|p| p.framebuffer().is_some());
+            if used && let Err(err) = device.set_plane(plane, *crtc, None, 0, (0, 0, 0, 0), (0, 0, 0, 0)) {
+                warn!("something of the desktop before stays on the screen: {err}");
+            }
+        }
+    }
+}
+
 /// Opens the card. Whoever opens it is asked only once whether it may be ours, so after a no it has to be given back and opened again.
 fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result<(DrmDeviceFd, (DrmDevice, DrmDeviceNotifier)), Box<dyn Error>> {
     let raw = DeviceFd::from(session.open(card, flags)?);
     let fd = DrmDeviceFd::new(raw.clone());
-    match DrmDevice::new(fd.clone(), true) {
-        Ok(device) => Ok((fd, device)),
+    // The monitor goes on showing what it shows until we have something, or it would be black for a moment.
+    // Only others have to go dark, as we use one.
+    let others = lit_monitors(Path::new("/sys/class/drm"), card) > 1;
+    match DrmDevice::new(fd.clone(), others) {
+        Ok(device) => {
+            if !others {
+                clear_layers(&device.0);
+            }
+            Ok((fd, device))
+        }
         Err(err) => {
             drop(fd);
             if let Ok(raw) = raw.try_into() {
@@ -281,6 +313,7 @@ impl Drm {
             keyboards: Vec::new(),
             mice: Vec::new(),
             failed: false,
+            fresh: true,
             last_error: String::new(),
         })
     }
@@ -346,11 +379,12 @@ impl Drm {
         self.screen = None;
         let device = self.manager.device();
         let resources = device.resource_handles()?;
+        // the one that drives it already, if there is one: changing it would make the monitor look for a signal again
         let crtc = monitor
-            .encoders()
-            .iter()
-            .filter_map(|e| device.get_encoder(*e).ok())
-            .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
+            .current_encoder()
+            .and_then(|e| device.get_encoder(e).ok()?.crtc())
+            .into_iter()
+            .chain(monitor.encoders().iter().filter_map(|e| device.get_encoder(*e).ok()).flat_map(|e| resources.filter_crtcs(e.possible_crtcs())))
             .next()
             .ok_or("nothing on the card can drive it")?;
         let mut planes = device.planes(&crtc)?;
@@ -409,6 +443,7 @@ impl Drm {
         match screen.output.queue_frame(Some(feedback)) {
             Ok(()) => {
                 self.last_error.clear();
+                self.fresh = false;
                 true
             }
             Err(err) => {
@@ -416,6 +451,12 @@ impl Drm {
                 let taken = matches!(&err, FrameError::DrmError(DrmError::Access(err)) if err.source.kind() == ErrorKind::PermissionDenied);
                 if !taken {
                     self.complain("the screen didn't take the frame", err);
+                    // what the one before left doesn't go together with ours, so everything off once, and again
+                    if std::mem::take(&mut self.fresh)
+                        && let Err(err) = self.manager.device_mut().reset_state()
+                    {
+                        warn!("could not reset the card: {err}");
+                    }
                 }
                 self.forget_frames();
                 false
@@ -520,6 +561,35 @@ impl Drm {
             }
             let _ = device.config_left_handed_set(mouse.left_handed);
         }
+    }
+
+    /// Goes to another console, and the monitor keeps our last picture until somebody else has one.
+    pub fn leave_picture(&mut self, vt: i32) {
+        // somebody else is in front, and doesn't have to notice
+        if !self.session.is_active() {
+            return;
+        }
+        let Some(screen) = &self.screen else { return };
+        let shown = self.manager.device().get_crtc(screen.output.crtc()).ok().and_then(|c| c.framebuffer());
+        if let Some(picture) = shown {
+            // struct drm_mode_closefb: its number, and room that isn't used
+            let mut close = [u32::from(picture), 0];
+            const CLOSE: u64 = 0xC008_64D0;
+            // SAFETY: the kernel reads these two numbers. Old kernels don't know it, and then it is black for a moment as it used to be
+            if unsafe { libc::ioctl(self.fd.as_fd().as_raw_fd(), CLOSE as _, close.as_mut_ptr()) } < 0 {
+                info!("the picture goes with us: {}", std::io::Error::last_os_error());
+            }
+        }
+        // from then on nothing here touches the monitor anymore
+        self.change_vt(vt);
+        for _ in 0..100 {
+            if std::fs::read_to_string("/sys/class/tty/tty0/active").is_ok_and(|front| front.trim() == format!("tty{vt}")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // so nothing is put back as it was before us
+        self.manager.pause();
     }
 
     pub fn change_vt(&mut self, vt: i32) {

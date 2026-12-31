@@ -37,12 +37,27 @@ unsafe extern "C" {
     fn pam_authenticate(pam: *mut c_void, flags: c_int) -> c_int;
     fn pam_setcred(pam: *mut c_void, flags: c_int) -> c_int;
     fn pam_strerror(pam: *mut c_void, status: c_int) -> *const c_char;
+    fn pam_acct_mgmt(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_chauthtok(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_open_session(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_close_session(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_putenv(pam: *mut c_void, line: *const c_char) -> c_int;
+    fn pam_getenvlist(pam: *mut c_void) -> *mut *mut c_char;
+    fn pam_set_item(pam: *mut c_void, kind: c_int, item: *const c_void) -> c_int;
+    fn pam_get_item(pam: *mut c_void, kind: c_int, item: *mut *const c_void) -> c_int;
 }
 
 const SUCCESS: c_int = 0;
 const BUFFER: c_int = 5;
 const TALK: c_int = 19;
 const REFRESH: c_int = 0x10;
+const ESTABLISH: c_int = 0x2;
+const DELETE: c_int = 0x4;
+/// the password is right, but too old
+const TOO_OLD: c_int = 12;
+const ONLY_IF_OLD: c_int = 0x20;
+const USER: c_int = 2;
+const TTY: c_int = 3;
 /// PAM never asks more than this at once
 const MOST: c_int = 32;
 
@@ -54,13 +69,14 @@ pub struct Talk {
 
 impl Talk {
     pub fn say(&mut self, word: &str, text: &str) -> bool {
-        // one line is one message
-        let text: String = text.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        // one line is one message, and nobody reads a novel before logging in
+        let text: String = text.trim().chars().take(1000).map(|c| if c.is_control() { ' ' } else { c }).collect();
         writeln!(self.says, "{word} {text}").and_then(|()| self.says.flush()).is_ok()
     }
 
     fn hear(&mut self) -> Option<Vec<u8>> {
-        let mut line = Vec::new();
+        // big enough not to move, or there would be copies of a password
+        let mut line = Vec::with_capacity(4200);
         self.hears.read_until(b'\n', &mut line).ok()?;
         // without its end it was cut off, and half a password is no answer
         (line.pop()? == b'\n').then_some(line)
@@ -143,10 +159,12 @@ impl Pam {
     pub fn new(service: &str, user: &str, talk: Talk) -> Result<Self, String> {
         let mut talk = Box::new(talk);
         let (service, user) = (CString::new(service).map_err(|e| e.to_string())?, CString::new(user).map_err(|e| e.to_string())?);
+        // without a name, PAM asks for it
+        let user = if user.is_empty() { ptr::null() } else { user.as_ptr() };
         let with = Conversation { ask: converse, with: (&raw mut *talk).cast() };
         let mut handle = ptr::null_mut();
         // SAFETY: all of it lives through the call; PAM copies the strings and the struct
-        let last = unsafe { pam_start(service.as_ptr(), user.as_ptr(), &with, &mut handle) };
+        let last = unsafe { pam_start(service.as_ptr(), user, &with, &mut handle) };
         if last != SUCCESS || handle.is_null() {
             return Err("PAM doesn't start".into());
         }
@@ -166,6 +184,77 @@ impl Pam {
         // SAFETY: a handle that pam_start gave us
         let status = unsafe { pam_authenticate(self.handle, 0) };
         self.result(status)
+    }
+
+    /// Whether they may come in at this hour, and with a password this old. An old one is changed on the spot.
+    pub fn may_enter(&mut self) -> Result<(), String> {
+        // SAFETY: as above
+        let status = unsafe { pam_acct_mgmt(self.handle, 0) };
+        if status != TOO_OLD {
+            return self.result(status);
+        }
+        let status = unsafe { pam_chauthtok(self.handle, ONLY_IF_OLD) };
+        self.result(status)
+    }
+
+    /// The name of the one who came in, which isn't always the one that was typed.
+    pub fn user(&mut self) -> Option<String> {
+        let mut name = ptr::null();
+        // SAFETY: PAM keeps the string, and it is copied right away
+        unsafe {
+            let status = pam_get_item(self.handle, USER, &mut name);
+            (status == SUCCESS && !name.is_null()).then(|| CStr::from_ptr(name.cast()).to_string_lossy().into_owned())
+        }
+    }
+
+    pub fn tty(&mut self, name: &str) {
+        if let Ok(name) = CString::new(name) {
+            // SAFETY: PAM copies it
+            unsafe { pam_set_item(self.handle, TTY, name.as_ptr().cast()) };
+        }
+    }
+
+    /// Something for the environment, which also tells pam_systemd what kind of session this is.
+    pub fn set(&mut self, name: &str, value: &str) {
+        if let Ok(line) = CString::new(format!("{name}={value}")) {
+            // SAFETY: PAM copies it
+            unsafe { pam_putenv(self.handle, line.as_ptr()) };
+        }
+    }
+
+    /// Everything PAM's modules want programs to know.
+    pub fn environment(&mut self) -> Vec<(String, String)> {
+        let mut all = Vec::new();
+        // SAFETY: a list that ends with null, and it is ours to free
+        unsafe {
+            let list = pam_getenvlist(self.handle);
+            let mut at = list;
+            while !at.is_null() && !(*at).is_null() {
+                if let Some((name, value)) = CStr::from_ptr(*at).to_string_lossy().split_once('=') {
+                    all.push((name.to_string(), value.to_string()));
+                }
+                libc::free((*at).cast());
+                at = at.add(1);
+            }
+            libc::free(list.cast());
+        }
+        all
+    }
+
+    pub fn open(&mut self) -> Result<(), String> {
+        // SAFETY: a handle that pam_start gave us
+        let status = unsafe { pam_setcred(self.handle, ESTABLISH) };
+        self.result(status)?;
+        let status = unsafe { pam_open_session(self.handle, 0) };
+        self.result(status)
+    }
+
+    pub fn close(&mut self) {
+        // SAFETY: as above
+        unsafe {
+            pam_close_session(self.handle, 0);
+            self.last = pam_setcred(self.handle, DELETE);
+        }
     }
 }
 

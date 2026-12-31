@@ -1,0 +1,27 @@
+[Unit]
+Description=Login screen of RuneWM
+Documentation=https://github.com/xuefeng1331/RuneWM
+After=systemd-user-sessions.service systemd-logind.service dbus.service plymouth-start.service getty@tty1.service
+Wants=systemd-logind.service
+# plymouth's last picture stays until the login screen has one, so it is told to go by us
+Conflicts=getty@tty1.service plymouth-quit.service
+# whatever happens, there is a way to log in
+OnFailure=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/bin/runewm-login
+Restart=on-failure
+# the text console only comes when it has given up, not in between
+RestartMode=direct
+RestartSec=1
+# it has given up by itself
+RestartPreventExitStatus=4
+KillMode=mixed
+TimeoutStopSec=20
+KeyringMode=shared
+StateDirectory=runewm-login
+
+[Install]
+Alias=display-manager.service

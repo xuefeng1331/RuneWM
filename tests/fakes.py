@@ -380,6 +380,12 @@ if "logind" in WHICH:
     logind_name = dbus.service.BusName(LOGIND, BUS)
     logind, seat = Logind(BUS, "/org/freedesktop/login1"), Seat(BUS, SEAT)
 
+if "power" in WHICH:
+    NAME = "org.freedesktop.UPower.PowerProfiles"
+    power_name = dbus.service.BusName(NAME, BUS)
+    modes = dbus.Array([dbus.Dictionary({"Profile": p, "Driver": "fake"}, signature="sv") for p in ("power-saver", "balanced", "performance")], signature="a{sv}")
+    power = Thing("/org/freedesktop/UPower/PowerProfiles", **{NAME.replace(".", "_"): {"ActiveProfile": "balanced", "Profiles": modes}})
+
 if "tray" in WHICH:
     size = 32
     # red on the left, green on the right

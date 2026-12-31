@@ -1,0 +1,266 @@
+"""The login manager, on a virtual PC with a real systemd. Tess and Ann have accounts there, and the password is "runes"."""
+import time
+
+
+def until(what, check, seconds=10):
+    end = time.time() + seconds
+    while not (got := check()):
+        assert time.time() < end, f"waited {seconds} s for {what}"
+        time.sleep(.05)
+    return got
+
+
+def front(v):
+    return v.run("cat /sys/class/tty/tty0/active").strip()
+
+
+def talk(v, who, *words):
+    """asks the RuneWM of this account"""
+    return v.run(f"D=/run/user/$(id -u {who}); env XDG_RUNTIME_DIR=$D WAYLAND_DISPLAY=$(ls $D 2>/dev/null | grep -m1 -x 'wayland-[0-9]') runewm msg {' '.join(words)} 2>/dev/null")
+
+
+def gate(v):
+    """the state of the login screen, how many letters there are, and what it says"""
+    line = next((l for l in talk(v, "runewm-login", "state").splitlines() if l.startswith("gate ")), "")
+    return line.split(" ", 3)[1:] if line else None
+
+
+def comes(v):
+    return next((l.split(" ")[1:] for l in talk(v, "runewm-login", "state").splitlines() if l.startswith("comes ")), None)
+
+
+def login_screen(v, seconds=15):
+    until("the login screen", lambda: front(v) == "tty1" and gate(v) and gate(v)[0] == "waiting", seconds)
+    time.sleep(.2)
+
+
+def inside(v, who, seconds=15):
+    until(f"the desktop of {who}", lambda: "screen" in talk(v, who, "state") and front(v) != "tty1", seconds)
+    # the login screen has done its job
+    until("the login screen to end", lambda: not v.run("pgrep -u runewm-login -x runewm"), 20)
+
+
+def bright(v):
+    v.qmp("screendump", filename=str(v.d / "s.ppm"))
+    dots = (v.d / "s.ppm").read_bytes().split(b"\n", 3)[3][::97]
+    return sum(dots) / max(1, len(dots))
+
+
+def film(v, seconds):
+    """how dark it gets meanwhile"""
+    end, least = time.time() + seconds, 255
+    while time.time() < end:
+        least = min(least, bright(v))
+    return least
+
+
+def said(v):
+    return v.run("journalctl -b -u runewm-login -o cat --no-pager")
+
+
+def click(v, name):
+    x, y, w, h = next(map(int, l.split()[1:]) for l in talk(v, "runewm-login", "state").splitlines() if l.startswith(name + " "))
+    v.qmp("input-send-event", events=[dict(type="abs", data=dict(axis=a, value=int(p * 32767 / s))) for a, p, s in (("x", x + w / 2, 1280), ("y", y + h / 2, 800))])
+    time.sleep(.2), v.button(True), v.button(False)
+
+
+def fine(v):
+    """nothing else on this PC has suffered"""
+    assert not v.run("systemctl --failed --no-legend"), v.run("systemctl --failed --no-legend; journalctl -b -p err --no-pager | tail")
+
+
+def test_login_and_logout(v):
+    login_screen(v)
+    assert comes(v)[:2] == ["tess", "runewm"], comes(v)
+    # it can do nothing, and nobody can see a password in the list of programs
+    who = v.run("ps -o user:20= -C runewm").split()
+    assert who == ["runewm-login"], who
+    v.type("wrong\n")
+    until("no", lambda: gate(v)[0] == "wrong")
+    v.type("runes")
+    until("five runes", lambda: gate(v)[1] == "5")
+    assert "runes" not in v.run("ps -eo args | grep -v grep | grep -i runes")
+    v.key("ret")
+    assert film(v, 3) > 5, "it was black for a moment"
+    inside(v, "tess")
+    env = dict(l.split("=", 1) for l in v.run("tr '\\0' '\\n' < /proc/$(pgrep -u tess -x runewm)/environ").splitlines() if "=" in l)
+    want = dict(USER="tess", LOGNAME="tess", HOME="/home/tess", SHELL="/bin/bash", XDG_SEAT="seat0", XDG_SESSION_TYPE="wayland", XDG_SESSION_CLASS="user",
+                XDG_CURRENT_DESKTOP="RuneWM", XDG_SESSION_DESKTOP="runewm", XDG_RUNTIME_DIR="/run/user/1000", XDG_VTNR=front(v)[3:], RUNEWM_LOGIN="1")
+    assert want.items() <= env.items() and env["LANG"], {k: env.get(k) for k in want}
+    ids = v.run("grep -E '^(Uid|Gid|Groups)' /proc/$(pgrep -u tess -x runewm)/status").split()
+    assert ids == ["Uid:", *["1000"] * 4, "Gid:", *["1000"] * 4, "Groups:", "1000"], ids
+    # nothing of ours came along: no socket of the service, no file of root
+    opened = v.run("ls -l /proc/$(pgrep -u tess -x runewm)/fd")
+    assert "shadow" not in opened and "/dev/tty1\n" not in opened, opened
+    assert v.run("cat /proc/$(pgrep -u tess -x runewm)/cmdline | tr '\\0' ' '").split() == ["runewm"]
+    assert "tess" in v.run("loginctl list-sessions --no-legend | grep ' user '")
+    time.sleep(5)
+    assert v.run("cat /var/lib/runewm-login/screen").splitlines()[0] == "resolution = 1280x800"
+    v.key("ctrl", "alt", "backspace")
+    assert film(v, 3) > 5, "it was black for a moment on the way back"
+    login_screen(v)
+    assert v.run("cat /var/lib/runewm-login/last").splitlines() == ["user tess", "desktop tess runewm"]
+    # and once more
+    v.type("runes\n")
+    inside(v, "tess")
+    fine(v)
+
+
+def test_broken_desktop(v):
+    """a desktop that ends right away: the login screen stays and says so"""
+    login_screen(v)
+    v.key("tab")
+    v.key("ret"), time.sleep(.3)
+    v.key("up"), v.key("ret")
+    until("the broken one", lambda: comes(v)[1] == "broken")
+    v.type("runes\n")
+    assert film(v, 2.5) > 5, "it was black for a moment"
+    until("the reason", lambda: gate(v) and len(gate(v)) > 2 and "closed right away" in gate(v)[2], 15)
+    login_screen(v)
+    # the other one still works
+    v.key("tab"), v.key("ret"), time.sleep(.3), v.key("down"), v.key("ret")
+    until("RuneWM", lambda: comes(v)[1] == "runewm")
+    v.type("runes\n")
+    inside(v, "tess")
+    fine(v)
+
+
+def test_two_people(v):
+    login_screen(v)
+    v.type("runes\n")
+    inside(v, "tess")
+    hers, pid = front(v), v.run("pgrep -u tess -x runewm")
+    talk(v, "tess", "do", "lock")
+    until("the lock", lambda: "gate" in talk(v, "tess", "state"))
+    v.key("ctrl", "alt", "f1")
+    login_screen(v)
+    click(v, "gate-person1")
+    until("Ann", lambda: comes(v)[0] == "ann")
+    v.type("runes\n")
+    inside(v, "ann")
+    assert front(v) not in ("tty1", hers) and v.run("pgrep -u tess -x runewm") == pid, "both are there"
+    # Tess comes back to what she left open, and the login screen was enough
+    v.key("ctrl", "alt", "f1")
+    login_screen(v)
+    assert comes(v)[0] == "ann"
+    click(v, "gate-person-1")
+    until("Tess", lambda: comes(v)[0] == "tess")
+    v.type("runes\n")
+    until("her console", lambda: front(v) == hers)
+    assert v.run("pgrep -u tess -x runewm") == pid
+    until("no second password", lambda: "gate" not in talk(v, "tess", "state"))
+    # the one who isn't in front ends: nobody notices
+    v.run("pkill -u ann -x runewm"), time.sleep(1)
+    assert front(v) == hers
+    fine(v)
+
+
+def test_crashes(v):
+    """whatever ends without being asked: there is always a way to log in"""
+    login_screen(v)
+    v.type("rune")
+    v.run("pkill -KILL -u runewm-login -x runewm")
+    until("a new one", lambda: gate(v) and gate(v)[:2] == ["waiting", "0"])
+    v.type("runes\n")
+    inside(v, "tess")
+    v.run("pkill -KILL -u tess -x runewm")
+    login_screen(v)
+    v.type("runes\n")
+    inside(v, "tess")
+    # the service itself: whoever is working doesn't notice
+    pid, vt = v.run("pgrep -u tess -x runewm"), front(v)
+    v.run("systemctl kill -s KILL runewm-login")
+    until("the service", lambda: "is on console" in said(v), 15)
+    time.sleep(1)
+    assert front(v) == vt and v.run("pgrep -u tess -x runewm") == pid
+    # the new one doesn't know her, and still brings her back
+    v.key("ctrl", "alt", "f1")
+    login_screen(v)
+    v.type("runes\n")
+    until("her console", lambda: front(v) == vt)
+    assert v.run("pgrep -u tess -x runewm") == pid
+    v.key("ctrl", "alt", "backspace")
+    login_screen(v)
+    v.type("runes\n")
+    inside(v, "tess")
+    # stopping it ends everything it has started
+    v.run("systemctl stop runewm-login")
+    until("the desktop to go with it", lambda: not v.run("pgrep -u tess -x runewm"))
+    v.run("systemctl start runewm-login")
+    login_screen(v)
+
+
+def test_hanging_desktop(v):
+    """a desktop that never shows anything: Ctrl+Alt+F1 still works"""
+    v.run("printf '[Desktop Entry]\\nName=Hangs\\nExec=/usr/bin/sleep 1000\\n' > /usr/share/wayland-sessions/broken.desktop")
+    v.run("systemctl restart runewm-login")
+    login_screen(v)
+    v.key("tab"), v.key("ret"), time.sleep(.3), v.key("up"), v.key("ret")
+    until("the one that hangs", lambda: comes(v)[1] == "broken")
+    v.type("runes\n")
+    until("its console", lambda: front(v) == "tty2")
+    time.sleep(1)
+    v.key("ctrl", "alt", "f1")
+    until("the way back", lambda: front(v) == "tty1", 15)
+    login_screen(v, 25)
+
+
+def test_gives_up(v):
+    """nothing works at all: then the text console is there"""
+    login_screen(v)
+    v.run("systemctl stop runewm-login; rm /usr/bin/runewm; ln -s /usr/bin/false /usr/bin/runewm; systemctl start runewm-login")
+    until("the text console", lambda: v.run("systemctl is-active getty@tty1") == "active", 30)
+    assert "again and again" in said(v)
+    until("a login on it", lambda: "login:" in v.run("cat /dev/vcs1"))
+
+
+def test_auto_login(v):
+    login_screen(v)
+    v.run("systemctl stop runewm-login; mkdir -p /etc/runewm; echo 'auto_login = ann' > /etc/runewm/login.conf; systemctl start runewm-login")
+    inside(v, "ann")
+    v.key("ctrl", "alt", "backspace")
+    # only at the start: whoever logs out wants to be out
+    login_screen(v)
+    time.sleep(1)
+    assert front(v) == "tty1"
+    # somebody who isn't there, or isn't allowed
+    for name, before in (("nobody-like-this", "true"), ("ann", "touch /run/nologin; usermod -e 1 ann"), ("../../etc", "true")):
+        v.run(f"systemctl stop runewm-login; {before}; echo 'auto_login = {name}' > /etc/runewm/login.conf; systemctl start runewm-login")
+        login_screen(v)
+        assert front(v) == "tty1" and not v.run("pgrep -u ann -x runewm"), name
+
+
+def test_use_and_leave(v):
+    """changing the login screen of a PC, and changing it back"""
+    link = lambda: v.run("readlink /etc/systemd/system/display-manager.service").rsplit("/", 1)[-1]
+    login_screen(v)
+    v.run("rm /etc/systemd/system/display-manager.service; systemctl daemon-reload; systemctl enable greetd")
+    assert link() == "greetd.service"
+    assert "greetd" in v.run("runewm-login use"), "it says how to go back"
+    assert link() == "runewm-login.service"
+    v.run("runewm-login use")
+    assert link() == "runewm-login.service" and v.run("cat /var/lib/runewm-login/before").split()[0] == "greetd.service", "twice doesn't forget the first"
+    v.run("runewm-login leave")
+    assert link() == "greetd.service"
+    v.run("systemctl disable greetd; systemctl set-default multi-user.target")
+    v.run("runewm-login use")
+    assert link() == "runewm-login.service" and v.run("systemctl get-default") == "graphical.target"
+    v.run("runewm-login leave")
+    assert not link() and v.run("systemctl get-default") == "multi-user.target"
+    assert "root" in v.run("setpriv --reuid 1000 --clear-groups runewm-login use; setpriv --reuid 1000 --clear-groups runewm-login"), "only root"
+
+
+def test_power_off(v):
+    """the button works without anybody being logged in"""
+    login_screen(v)
+    click(v, "gate-shut-down")
+    time.sleep(.3)
+    assert gate(v)[0] == "waiting"
+    v.button(True), v.button(False)
+    until("it to be off", lambda: v.p.poll() is not None, 25)
+    v.off = True
+
+
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        test.systemd = True

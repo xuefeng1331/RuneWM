@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import tempfile
 import time
@@ -46,6 +47,37 @@ esac
 """
 
 
+class Service:
+    """What runewm-login says and hears, played by a test."""
+    def __init__(self, line):
+        self.line, self.rest = line, ""
+        self.line.settimeout(8)
+
+    def hear(self, start=""):
+        """the next thing it wants, and which try that belongs to"""
+        while "\n" not in self.rest:
+            got = self.line.recv(4096).decode()
+            assert got, "the login screen is gone"
+            self.rest += got
+        line, self.rest = self.rest.split("\n", 1)
+        word, number, *more = line.split(" ", 2)
+        assert word == start or not start, f"{line!r} instead of {start}"
+        return int(number), more[0] if more else ""
+
+    def quiet(self, seconds=.3):
+        """nothing more comes"""
+        self.line.settimeout(seconds)
+        try:
+            self.rest += self.line.recv(4096).decode()
+        except TimeoutError:
+            pass
+        self.line.settimeout(8)
+        return not self.rest
+
+    def say(self, number, what):
+        self.line.sendall(f"{number} {what}\n".encode())
+
+
 class Window:
     def __init__(self, line):
         head, self.title = line.split(" title=", 1)
@@ -74,7 +106,7 @@ if os.environ.get("NEW_LOOK"):  # today's look instead, for the tests that don't
 
 
 class Nest:
-    def __init__(self, config=PLAIN, env={}, beside=False, before=None):
+    def __init__(self, config=PLAIN, env={}, beside=False, before=None, login=False):
         self.dir = Path(tempfile.mkdtemp(prefix="runewm-test-"))
         self.log = self.dir / "log"
         for name in ("home", "run", "bin", "home/.config/runewm"):
@@ -113,13 +145,21 @@ class Nest:
         }
         # rows the bar takes
         self.top = 1 if "slim" in config else 2
+        self.may_end = False  # it ends by itself in this test
         self.expected = []  # parts of error lines that are fine in this test
         self.kids, self.apps = [], {}
         self.spawn(["dbus-daemon", f"--config-file={self.dir}/bus.conf", "--nofork"])
         if before:
             self.until((self.dir / "run/bus").exists, "the bus")
             before(self)
-        self.wm = self.spawn([str(BINARY), "--headless", *(["--beside"] if beside else [])])
+        ours = theirs = None
+        if login:
+            # the test plays the service behind the login screen
+            ours, theirs = socket.socketpair()
+            self.service = Service(ours)
+        self.wm = self.spawn([str(BINARY), "--headless", *(["--beside"] if beside else ["--login"] if login else [])], stdin=theirs)
+        if theirs:
+            theirs.close()
         self.until(lambda: list((self.dir / "run").glob("runewm-*.sock")), "the WM to start", 20)
         self.env["WAYLAND_DISPLAY"] = next((self.dir / "run").glob("runewm-*.sock")).stem.removeprefix("runewm-")
 
@@ -145,9 +185,9 @@ class Nest:
                and not any(e in l for e in self.expected)]
         for line in sorted({l.split("Z", 1)[-1] for l in text.splitlines() if " WARN " in l and "Z" in l and "become drm master" not in l}):
             print("note:", line[:300])
-        if kind or not alive or bad:
+        if kind or not (alive or self.may_end) or bad:
             print(f"---- log: {self.log}\n" + "\n".join(text.splitlines()[-40:]))
-            assert kind or alive, "the WM died"
+            assert kind or alive or self.may_end, "the WM died"
             assert kind or not bad, bad
         else:
             left = [p.name for p in (self.dir / "run").iterdir() if p.name.startswith(("wayland-", "runewm-"))]
@@ -155,9 +195,9 @@ class Nest:
             # a stub that was called at the very end may still write its line in there
             shutil.rmtree(self.dir, ignore_errors=True)
 
-    def spawn(self, command, **env):
+    def spawn(self, command, stdin=None, **env):
         with open(self.log, "ab") as log:
-            kid = subprocess.Popen([*LEASH, *command], env=self.env | env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            kid = subprocess.Popen([*LEASH, *command], env=self.env | env, stdin=stdin or subprocess.DEVNULL, stdout=log, stderr=log,
                                    start_new_session=True, cwd=self.dir / "home")
         self.kids.append(kid)
         return kid

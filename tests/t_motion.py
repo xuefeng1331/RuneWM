@@ -181,3 +181,31 @@ def test_the_settings_show_it(n):
 
 
 test_the_settings_show_it.nest = dict(config=BASE + "repeat_delay = 2000\n")
+
+
+def test_goodbye(n):
+    """logging out isn't sudden, but whoever asks twice doesn't have to wait"""
+    n.app("one")
+    n.still()
+    n.may_end = True
+    n.keys("ctrl", "alt", "backspace")
+    time.sleep(.25)
+    assert n.wm.poll() is None and n.raw_line("moving")[1] == "true"
+    n.until(lambda: n.wm.poll() is not None, "it to end", 3)
+
+
+def test_goodbye_at_once(n):
+    n.still()
+    n.may_end = True
+    n.keys("ctrl", "alt", "backspace")
+    began = time.time()
+    try:
+        n.keys("ctrl", "alt", "backspace")
+    except AssertionError:
+        pass  # it was gone before the keys were released
+    n.until(lambda: n.wm.poll() is not None, "it to end", 2)
+    assert time.time() - began < 1.5
+
+
+test_goodbye.nest = dict(config="start =\nwelcome_time = 800\n")
+test_goodbye_at_once.nest = dict(config="start =\nwelcome_time = 3000\n")
