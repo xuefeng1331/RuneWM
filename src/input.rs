@@ -196,6 +196,8 @@ enum Held {
     Map(Keysym),
     /// for the bar
     Bar(Keysym),
+    /// those in the hand go back
+    Icons,
 }
 
 /// Adds up the parts of a notch that fine wheels report. Returns how many notches are full now.
@@ -598,9 +600,9 @@ impl Rune {
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
             Choice::Run(command) => self.spawn(&command),
             Choice::RunIn(command) => {
-                // what it says can still be read when it is done
-                let inside = quoted(&format!("{command}; exec \"${{SHELL:-sh}}\""));
-                self.spawn(&format!("{} -e sh -c {inside}", self.config.terminal));
+                // what it says can still be read when it is done, stopped with Ctrl+C, or nothing the shell understands
+                let stays = quoted("trap : INT; sh -c \"$1\"; exec \"${SHELL:-sh}\"");
+                self.spawn(&format!("{} -e sh -c {stays} sh {}", self.config.terminal, quoted(&command)));
             }
             Choice::App(id, command) => {
                 crate::launch::Used::note(&id);
@@ -663,7 +665,7 @@ impl Rune {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
                 Held::Bar(sym) => state.walk_key(sym),
-                Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) | Held::Map(_) => {}
+                Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) | Held::Map(_) | Held::Icons => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
         });
@@ -836,6 +838,10 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
             }
+            // a film may have started meanwhile
+            if this.ui.walk.is_some() && this.bar_covered() {
+                this.leave_bar();
+            }
             if this.ui.walk.is_some() && !this.lock.on && action != Some(Action::WalkBar) && let Some(sym) = sym.filter(|s| !s.is_modifier_key()) {
                 if action.is_none() && !mods.ctrl && !mods.alt && this.walk_wants(sym) {
                     this.held_keys.insert(code);
@@ -844,9 +850,9 @@ impl Rune {
                 // somebody goes on typing, or uses a shortcut
                 this.leave_bar();
             }
-            if sym == Some(Keysym::Escape) && this.put_back() {
+            if sym == Some(Keysym::Escape) && this.carries() {
                 this.held_keys.insert(code);
-                return FilterResult::Intercept(None);
+                return FilterResult::Intercept(Some(Held::Icons));
             }
             if this.lens.picking.is_some() && sym == Some(Keysym::Escape) {
                 this.held_keys.insert(code);
@@ -908,6 +914,10 @@ impl Rune {
             Some(Held::Release(action)) => self.run(action),
             Some(Held::Desk(sym)) => self.desk_key(sym),
             Some(Held::Map(sym)) => self.map_key(sym),
+            Some(Held::Icons) => {
+                self.put_back();
+                self.pointer_moved();
+            }
             Some(Held::Bar(sym)) => {
                 // held down, only the arrows go on
                 if matches!(sym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down) {
@@ -1155,8 +1165,9 @@ impl Rune {
             self.pull_desk(at.to_i32_floor());
         }
         let below = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
-        if !self.lock.on && self.ui.map.is_none() {
-            self.feel_files(&below, at.to_i32_floor());
+        let free = !self.lock.on && self.ui.map.is_none();
+        self.feel_files(if free { &below } else { &Hit::Bar(None) }, at.to_i32_floor());
+        if free {
             self.rest_with_files(&below);
             self.gather_icons(&below);
         }
@@ -1534,6 +1545,8 @@ impl Rune {
             return;
         }
         if let Hit::Bar(part) = hit && notches != 0.0 && !self.lock.on {
+            // it is about the part below the pointer
+            self.leave_bar();
             return self.wheel_on_bar(part, notches);
         }
         if notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {

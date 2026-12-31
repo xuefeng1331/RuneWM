@@ -572,7 +572,8 @@ impl Menu {
         }
         // a program without an entry of its own
         if set.apps_commands && asked.is_none() && unknown() && query.split_whitespace().next().is_some_and(apps::in_path) {
-            out.splice(0..0, run(query));
+            // after the web, as many a word is a program, too: "kill bill"
+            out.extend(run(query));
         }
         out
     }

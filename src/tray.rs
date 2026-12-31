@@ -393,7 +393,7 @@ impl Rune {
 
     pub fn press_tray(&mut self, id: u32, left: bool, middle: bool) {
         let (Some(icon), Some(line)) = (self.icon(id).cloned(), &self.lines.tray) else { return };
-        let at = self.pointer.current_location().to_i32_floor::<i32>();
+        let at = self.bar_point();
         if middle || (!left && icon.menu.is_none()) {
             line.ask(Wish::Second(icon, at.x, at.y));
         } else if left && !icon.only_menu {

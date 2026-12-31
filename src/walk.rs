@@ -43,9 +43,13 @@ impl Rune {
         }
     }
 
+    /// Whether a window fills the screen, and the bar can't be seen.
+    pub fn bar_covered(&self) -> bool {
+        self.wm.visible().iter().any(|w| w.fullscreen)
+    }
+
     pub fn walk_bar(&mut self) {
-        let covered = self.wm.visible().iter().any(|w| w.fullscreen);
-        if self.ui.walk.is_some() || self.lock.on || covered || self.config.look.bar == Bar::Off {
+        if self.ui.walk.is_some() || self.lock.on || self.bar_covered() || self.config.look.bar == Bar::Off {
             return self.leave_bar();
         }
         self.close_menu();
@@ -84,7 +88,7 @@ impl Rune {
             K::Escape => self.leave_bar(),
             K::Home => self.walk_to(all, 0),
             K::End => self.walk_to(all, last),
-            _ if sym == back || sym == K::ISO_Left_Tab => self.walk_to(all, at.checked_sub(1).unwrap_or(last)),
+            _ if sym == back || sym == K::ISO_Left_Tab || sym == K::Tab && shift => self.walk_to(all, at.checked_sub(1).unwrap_or(last)),
             _ if sym == forth || sym == K::Tab => self.walk_to(all, if at == last { 0 } else { at + 1 }),
             _ if sym == up || sym == down => self.wheel_on_bar(Some(on), if sym == up { -1.0 } else { 1.0 }),
             _ => {

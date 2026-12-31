@@ -441,7 +441,8 @@ impl ClientDndGrabHandler for Rune {
         self.queue_redraw();
     }
     fn takes(&mut self) -> bool {
-        self.desk.takes.is_some()
+        // nobody moved the mouse, but something else may be in front by now
+        self.desk.takes.is_some() && self.desk.open && self.ui.map.is_none() && !self.lock.on
     }
     fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _: Seat<Self>) {
         self.dnd_icon = None;
@@ -455,11 +456,16 @@ impl ClientDndGrabHandler for Rune {
 /// Icons of the desktop on their way into an app.
 impl ServerDndGrabHandler for Rune {
     fn accept(&mut self, kind: Option<String>, _: Seat<Self>) {
+        // an app that answers late has no say in what the pointer looks like
+        if !self.desk.offers {
+            return;
+        }
         self.cursor_status = CursorImageStatus::Named(if kind.is_some() { smithay::input::pointer::CursorIcon::Copy } else { smithay::input::pointer::CursorIcon::NoDrop });
         self.queue_redraw();
     }
-    fn send(&mut self, kind: String, fd: OwnedFd, _: Seat<Self>) {
-        crate::clips::hand_over(self.desk.given(&kind).into(), fd);
+    fn send(&mut self, kind: String, fd: OwnedFd, _: Seat<Self>, own: Option<&std::sync::Arc<dyn std::any::Any + Send + Sync>>) {
+        let Some(given) = own.and_then(|own| own.downcast_ref::<Vec<std::path::PathBuf>>()) else { return };
+        crate::clips::hand_over(crate::files::as_text(given, &kind).into(), fd);
     }
 }
 delegate_data_device!(Rune);

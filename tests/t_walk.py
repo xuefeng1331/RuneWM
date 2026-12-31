@@ -1,7 +1,7 @@
 """The bar without a mouse, programs without an entry of their own, and standing still to save power."""
 import time
 
-from t_bar import WPCTL, has
+from t_bar import ALL, WPCTL, has
 from t_overview import NEW, do
 
 PARTS = NEW + "repeat_delay = 1000\nbar_left = apps workspaces windows\nbar_center = clock\nbar_right = volume window_mode notifications power\n"
@@ -27,10 +27,12 @@ def test_along_the_bar(n):
     assert walk(n, "right") == "workspace0" and walk(n, "right") == "workspace1" and walk(n, "left") == "workspace0"
     assert walk(n, "end") == "power" and walk(n, "right") == "apps" and walk(n, "left") == "power" and walk(n, "home") == "apps"
     assert walk(n, "tab") == "workspace0" and walk(n, "tab") == "workspace1"
+    n.keys("shift", "tab")
+    assert on(n) == "workspace0"
     # the tip says what it is without waiting, and none of the keys went to the app
     walk(n, "home"), n.still(), n.state()
     assert "apps" in n.raw_line("tip")[-1].lower() or "app" in " ".join(n.raw_line("tip")).lower(), n.raw_line("tip")
-    assert {line for line in n.heard("one") if "down" in line} == {"down Super_L"}
+    assert {line for line in n.heard("one") if "down" in line} == {"down Super_L", "down Shift_L"}
     # Enter goes to a workspace, and the keys go along
     walk(n, "right", "right", "enter")
     assert on(n) is None and n.ws == 2
@@ -89,6 +91,55 @@ def test_other_ways_out(n):
     assert on(n) is None or n.state() == []
 
 
+def test_keys_and_mouse_at_once(n):
+    # the wheel is about what is below the pointer, not about where the ring is
+    (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir)), has(n, "volume")
+    do(n, "set part_click", f"clock down exec touch {n.dir}/wrong"), n.still()
+    n.keys("super", "b")
+    while on(n) != "clock":
+        n.keys("right")
+    n.go(*n.bar("volume")), n.msg("axis", 1), n.until(lambda: "set-volume" in calls(n), "the volume")
+    assert on(n) is None and not (n.dir / "wrong").exists()
+
+
+def test_a_film_starts(n):
+    """The keys are for what is on the screen, not for a bar behind it."""
+    do(n, "set bar_wheel workspaces")
+    n.app("film", "--fullscreen"), n.until(lambda: n.heard("film") and any("fullscreen 1" in l for l in n.heard("film")), "the film"), n.keys("super", "2"), n.still()
+    n.keys("super", "b"), n.keys("up"), n.still()
+    assert n.ws == 1
+    n.keys("space"), n.hears("film", "down space")
+    assert on(n) is None
+
+
+def test_tray_from_the_keys(n):
+    """The app hears where its icon is, for a window beside it."""
+    x, y, *_ = [has(n, "tray"), n.raw][1][next(k for k in n.raw if k.startswith("bar-tray"))]
+    n.go(900, 700), n.keys("super", "b")
+    while not on(n).startswith("tray"):
+        n.keys("right")
+    n.keys("enter"), n.until(lambda: any("clicked" in a for a in n.asked()), "the click")
+    line = next(a for a in n.asked() if "clicked" in a).split()
+    assert abs(int(line[-2]) - int(x)) < 60 and int(line[-1]) < 60, line
+
+
+def test_in_a_terminal(n):
+    """It stays open to be read, also after something that makes no sense."""
+    term = n.dir / "bin/term"
+    term.write_text(f'#!/bin/sh\nshift\nSHELL={n.dir}/bin/shell "$@" >> {n.dir}/said 2>&1\n'), term.chmod(0o755)
+    shell = n.dir / "bin/shell"
+    shell.write_text("#!/bin/sh\necho it stays\n"), shell.chmod(0o755)
+    do(n, "set terminal", str(term))
+    said = lambda: (n.dir / "said").read_text() if (n.dir / "said").exists() else ""
+    for i, keys in enumerate([[*"echo", "space", *"one", "space", ("shift", "7")], [*"echo", "space", *"two", "space", ("shift", "3"), "x"], [*"echo", "space", *"three", ("shift", "9")]]):
+        n.keys("super", "space"), n.keys("shift", "dot")
+        for key in keys:
+            n.keys(*key) if isinstance(key, tuple) else n.keys(key)
+        n.still(), n.keys("down"), n.keys("enter")
+        n.until(lambda: said().count("it stays") == i + 1, f"the shell after {keys}, there is {said()}")
+    assert "one\n" in said() and "two\n" in said(), said()
+
+
 def test_beside_and_hidden(n):
     do(n, "set bar left"), do(n, "set bar_hide on"), n.go(900, 600), n.still()
     n.keys("super", "b"), n.still()
@@ -121,6 +172,7 @@ def test_save_power(n):
     assert moving()
 
 
-for test in [test_along_the_bar, test_menus_and_back, test_other_ways_out, test_beside_and_hidden, test_programs]:
+for test in [test_along_the_bar, test_menus_and_back, test_other_ways_out, test_beside_and_hidden, test_programs, test_keys_and_mouse_at_once, test_a_film_starts, test_in_a_terminal]:
     test.nest = dict(config=PARTS)
+test_tray_from_the_keys.nest = dict(config=PARTS.replace("volume", "tray volume"), before=ALL)
 test_save_power.nest = dict(config=NEW.replace("snow = off", "snow = on"))

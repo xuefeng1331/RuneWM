@@ -170,8 +170,7 @@ fn work(asks: &mpsc::Receiver<Ask>, say: impl Fn(News) -> bool) {
             Ok(Ask::Want(new)) => (look, wanted) = (true, Some(new)),
             Ok(Ask::Do(job)) => {
                 look = true;
-                match job.run(wanted.as_ref().and_then(|w| w.folder.as_deref())) {
-                    Ok(Some(early @ News::Landed(..))) => if !say(early) { return },
+                match job.run(wanted.as_ref().and_then(|w| w.folder.as_deref()), &say) {
                     Ok(new) => made = new,
                     Err(why) => if !say(News::Trouble(why)) { return },
                 }
@@ -325,15 +324,37 @@ fn free(folder: &Path, name: &str) -> PathBuf {
     std::iter::once(folder.join(name)).chain((2..).map(|n| folder.join(format!("{stem} {n}{end}")))).find(|p| !taken(p)).unwrap()
 }
 
-/// Copies files into a folder, next to what is there. Returns the names they have now.
-fn copy(paths: Vec<PathBuf>, folder: &Path) -> Result<Vec<String>, String> {
-    let mut names = Vec::new();
+/// Copies files into a folder, next to what is there, and notes the names they have now. One that can't be copied doesn't stop the others.
+fn copy(paths: Vec<PathBuf>, folder: &Path, names: &mut Vec<String>) -> Result<(), String> {
+    let tell = |err: std::io::Error| err.to_string();
+    fs::create_dir_all(folder).map_err(tell)?;
+    let (real, mut done) = (fs::canonicalize(folder).map_err(tell)?, Ok(()));
     for path in paths {
-        let to = free(folder, &path.file_name().unwrap_or_default().to_string_lossy());
-        run("cp", &["-aT"], &[path, to.clone()])?;
-        names.push(to.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        // or it would never end, with the whole disk if that is what it is
+        let around = !path.is_symlink() && fs::canonicalize(&path).is_ok_and(|p| real.starts_with(p));
+        let why = match path.file_name() {
+            Some(name) if !around => {
+                let to = free(folder, &name.to_string_lossy());
+                let why = run("cp", &["-aT"], &[path, to.clone()]);
+                // a folder may be there with all but one of its files
+                if fs::symlink_metadata(&to).is_ok() {
+                    names.push(to.file_name().unwrap_or_default().to_string_lossy().into_owned());
+                }
+                why
+            }
+            _ => Err(format!("{} can't go into itself", path.display())),
+        };
+        done = done.and(why);
     }
-    Ok(names)
+    done
+}
+
+/// Paths the way an app asked for them.
+pub fn as_text(paths: &[PathBuf], kind: &str) -> String {
+    if kind == URIS {
+        return paths.iter().map(|p| uri(p) + "\r\n").collect();
+    }
+    paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n")
 }
 
 /// Runs a program to its end, with what it has to say if it didn't work.
@@ -379,7 +400,7 @@ pub fn uri(path: &Path) -> String {
 }
 
 impl Job {
-    fn run(self, folder: Option<&Path>) -> Result<Option<News>, String> {
+    fn run(self, folder: Option<&Path>, say: &impl Fn(News) -> bool) -> Result<Option<News>, String> {
         let tell = |err: std::io::Error| err.to_string();
         let folder = folder.ok_or("there are no icons");
         match self {
@@ -426,10 +447,11 @@ impl Job {
                 if paths.is_empty() {
                     return Err("no files were copied".into());
                 }
-                copy(paths, folder?)?;
+                copy(paths, folder?, &mut Vec::new())?;
             }
             Self::Take { list, source, to, at } => {
                 let said = clips::drain(list, clips::LONGEST, Duration::from_secs(5)).ok_or("the app didn't say which files".into());
+                let mut names = Vec::new();
                 let done = said.and_then(|said| {
                     let paths = listed(&String::from_utf8_lossy(&said));
                     if paths.is_empty() {
@@ -438,16 +460,19 @@ impl Job {
                     let to = to.as_deref().map_or(folder, Ok)?;
                     // whoever drops a file where it is doesn't want a second one
                     let there = |p: &PathBuf| p.parent().is_some_and(|a| fs::canonicalize(a).is_ok_and(|a| fs::canonicalize(to).is_ok_and(|b| a == b)));
-                    copy(paths.into_iter().filter(|p| !there(p)).collect(), to)
+                    copy(paths.into_iter().filter(|p| !there(p)).collect(), to, &mut names)
                 });
                 // the app may throw away what it had unpacked for this
                 match &done {
-                    Err(_) => source.cancelled(),
-                    Ok(_) if source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE => source.dnd_finished(),
-                    Ok(_) => {}
+                    Err(_) if names.is_empty() => source.cancelled(),
+                    _ if source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE => source.dnd_finished(),
+                    _ => {}
                 }
-                let names = done?;
-                return Ok(to.is_none().then_some(News::Landed(names, at)));
+                // before they are found, or they would get a place like any other
+                if to.is_none() {
+                    say(News::Landed(names, at));
+                }
+                done?;
             }
         }
         Ok(None)
@@ -476,7 +501,7 @@ mod tests {
     fn work_in_the_folder() {
         let dir = std::env::temp_dir().join(format!("runewm-files-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let go = |job: Job| job.run(Some(&dir)).map(|news| match news {
+        let go = |job: Job| job.run(Some(&dir), &|_| true).map(|news| match news {
             Some(News::Made(path)) => Some(path),
             _ => None,
         });
@@ -495,7 +520,25 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.join("New folder/-n *.txt")).unwrap(), "old");
         assert!(dir.join("New folder/-n * 2.txt").exists() && !dir.join("-n *.txt").exists());
         // and files that are dropped here are copies
-        assert_eq!(copy(vec![dir.join("New folder/-n *.txt"), dir.join("New text 2.txt")], &dir).unwrap(), ["-n *.txt", "New text 2 2.txt"]);
+        let into = |paths: &[&str], to: &str| {
+            let mut names = Vec::new();
+            let done = copy(paths.iter().map(|p| dir.join(p)).collect(), &dir.join(to), &mut names);
+            (names, done.is_ok())
+        };
+        // one that is missing doesn't stop the others
+        assert_eq!(into(&["New folder/-n *.txt", "missing", "New text 2.txt"], ""), (vec!["-n *.txt".into(), "New text 2 2.txt".into()], false));
+        // nor does a folder go into itself or into one of its own, least of all the whole disk
+        for (what, to) in [("New folder", "New folder"), ("New folder", "New folder/deep"), ("/", ""), ("New folder/..", "New folder")] {
+            assert_eq!(into(&[what], to), (Vec::new(), false), "{what} {to}");
+        }
+        assert!(!dir.join("New folder/New folder").exists());
+        fs::remove_dir(dir.join("New folder/deep")).unwrap();
+        // a link to the folder is only a link, and a folder that isn't there yet is made
+        std::os::unix::fs::symlink(&dir, dir.join("up")).unwrap();
+        assert_eq!(into(&["up"], "made/new"), (vec!["up".into()], true));
+        assert!(dir.join("made/new/up").is_symlink());
+        fs::remove_file(dir.join("up")).unwrap();
+        fs::remove_dir_all(dir.join("made")).unwrap();
         assert_eq!(fs::read_to_string(dir.join("-n *.txt")).unwrap(), "old");
         assert!(dir.join("New folder/-n *.txt").exists());
         fs::remove_file(dir.join("-n *.txt")).unwrap();

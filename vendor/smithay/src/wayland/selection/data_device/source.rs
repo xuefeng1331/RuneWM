@@ -19,6 +19,9 @@ pub struct SourceMetadata {
     pub mime_types: Vec<String>,
     /// The Drag'n'Drop actions supported by this source
     pub dnd_action: DndAction,
+    /// runewm: comes back with [`ServerDndGrabHandler::send`](super::ServerDndGrabHandler::send), as an app may still
+    /// ask for what was dropped when the next drag has already started
+    pub own: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
 }
 
 impl Default for SourceMetadata {
@@ -26,6 +29,7 @@ impl Default for SourceMetadata {
         Self {
             mime_types: Vec::new(),
             dnd_action: DndAction::None,
+            own: None,
         }
     }
 }

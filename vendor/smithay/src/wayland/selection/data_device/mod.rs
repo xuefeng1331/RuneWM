@@ -190,7 +190,8 @@ pub trait ServerDndGrabHandler: SeatHandler {
     /// * `mime_type` - The requested mime type
     /// * `fd` - The FD to write into
     /// * `seat` - The seat on which the DnD data is to be sent.
-    fn send(&mut self, mime_type: String, fd: OwnedFd, seat: Seat<Self>) {}
+    /// * `own` - runewm: what the metadata of the drag had with it
+    fn send(&mut self, mime_type: String, fd: OwnedFd, seat: Seat<Self>, own: Option<&std::sync::Arc<dyn std::any::Any + Send + Sync>>) {}
 
     /// The client has finished interacting with the resource
     ///

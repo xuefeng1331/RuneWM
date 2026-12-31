@@ -551,7 +551,7 @@ fn handle_server_dnd<D>(
         Request::Receive { mime_type, fd } => {
             // check if the source and associated mime type is still valid
             if metadata.mime_types.contains(&mime_type) && data.active {
-                handler.send(mime_type, fd, seat);
+                handler.send(mime_type, fd, seat, metadata.own.as_ref());
             }
         }
         Request::Destroy => {}

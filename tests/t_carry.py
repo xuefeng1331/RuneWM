@@ -76,6 +76,8 @@ def test_changed_my_mind(n):
     old = at(n, "a.txt")
     hold(n, old, middle(n, "box")), hear(n, "box", "files come")
     n.keys("esc"), let_go(n)
+    # the mouse is an ordinary one again, even if it hasn't moved since
+    n.msg("button", LEFT, 1), n.msg("button", LEFT, 0), hear(n, "box", "pressed 1")
     assert at(n, "a.txt") == old and not said(n, "box", "got") and not said(n, "box", "down Escape")
     # the next one works
     n.drag(at(n, "a.txt"), middle(n, "box"), pause=.03), hear(n, "box", f"got {desk(n)}/a.txt")
@@ -153,6 +155,50 @@ def test_silent_app(n):
     n.until(lambda: "log" in names(n), "the file")
 
 
+def test_late_app(n):
+    """An app that asks late gets what was dropped on it, not what is in the hand by now."""
+    n.app("box", "--take"), n.still()
+    hold(n, at(n, "a.txt"), middle(n, "box")), hear(n, "box", "files come")
+    time.sleep(.3)  # it says yes a moment later
+    n.apps["box"].send_signal(signal.SIGSTOP), let_go(n)
+    x, y = at(n, "b.png")
+    hold(n, (x, y), (x + 40, y + 60))
+    n.apps["box"].send_signal(signal.SIGCONT)
+    hear(n, "box", f"got {desk(n)}/a.txt"), let_go(n)
+    assert not said(n, "box", "b.png")
+
+
+def test_odd_drops(n):
+    uri = lambda path: f"file://{path}\r\n"
+    # one of three can't be read, and the others come
+    for name in "one.txt", "two.txt", "three.txt":
+        (n.dir / name).write_text(name)
+    (n.dir / "two.txt").chmod(0)
+    n.app("files", "--give", "".join(uri(n.dir / name) for name in ("one.txt", "two.txt", "three.txt"))), n.still()
+    n.drag(middle(n, "files"), beside(n, "files"), pause=.03)
+    n.until(lambda: {"one.txt", "three.txt"} <= set(names(n)), "those that can be read")
+    n.until(lambda: any("That didn't work" in line for line in notes(n)), "a word about the other")
+    hear(n, "files", "drag ends ['none', 'copy']")
+    assert "two.txt" not in names(n)
+    # the overview is in front by now
+    count = len(names(n))
+    hold(n, middle(n, "files"), beside(n, "files")), n.keys("super", "o"), let_go(n)
+    hear(n, "files", "drag cancelled"), time.sleep(.5)
+    assert len(names(n)) == count
+    n.keys("esc"), n.still(), n.msg("do", "close"), n.until(lambda: not n.state(), "it to close")
+    # a folder on itself, and the whole disk
+    for title, path, to in [("itself", desk(n) / "Box", "Box"), ("disk", "/", None)]:
+        n.app(title, "--give", uri(path)), n.still()
+        n.drag(middle(n, title), at(n, to) if to else beside(n, title), pause=.03), hear(n, title, "drag cancelled")
+        n.msg("do", "close"), n.until(lambda: not n.state(), "it to close")
+    assert len(names(n)) == count and not list((desk(n) / "Box").iterdir())
+    # a new account has no folder for the desktop yet
+    desk(n).rename(n.dir / "gone"), time.sleep(1.5)
+    n.app("first", "--give", uri(n.dir / "one.txt")), n.still()
+    n.drag(middle(n, "first"), beside(n, "first"), pause=.03)
+    n.until(lambda: desk(n).is_dir() and names(n) == ["one.txt"], "a folder with the file")
+
+
 def test_over_the_bar(n):
     """Resting on a workspace or a window in the bar brings it up, with the files still in the hand."""
     n.app("box", "--take"), n.still(), n.keys("super", "2"), n.still()
@@ -166,5 +212,5 @@ def test_over_the_bar(n):
     assert (n.state(), n.ws)[1] == 2
 
 
-for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_what_does_not_fit, test_silent_app, test_over_the_bar]:
+for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_what_does_not_fit, test_silent_app, test_late_app, test_odd_drops, test_over_the_bar]:
     test.nest = dict(config=FREE, before=before)

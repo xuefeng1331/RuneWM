@@ -70,9 +70,7 @@ pub struct Desk {
     pub picked: HashSet<PathBuf>,
     held: Option<Held>,
     /// the icons in the hand can also go into an app
-    offers: bool,
-    /// the files an app may ask for, also after the drop
-    given: Vec<PathBuf>,
+    pub offers: bool,
     pub takes: Option<Landing>,
     /// they are away from the desktop, close together, and since when that is so
     away: (bool, Option<Run>),
@@ -438,20 +436,20 @@ impl Rune {
     }
 
     /// Whether icons hang on the pointer.
-    fn carries(&self) -> bool {
+    pub fn carries(&self) -> bool {
         matches!(self.desk.held, Some(Held::Icons { moved: true, .. }))
     }
 
     /// From now on apps hear of the icons in the hand when the pointer is over them.
     fn offer_icons(&mut self) {
-        self.desk.given = self.picked().into_iter().filter(|f| f.real()).map(|f| f.path.clone()).collect();
-        if self.desk.given.is_empty() || self.pointer.is_grabbed() {
+        let given: Vec<PathBuf> = self.picked().into_iter().filter(|f| f.real()).map(|f| f.path.clone()).collect();
+        if given.is_empty() || self.pointer.is_grabbed() {
             return;
         }
         let start = GrabStartData { focus: None, button: crate::input::LEFT, location: self.pointer.current_location() };
         let kinds = std::iter::once(files::URIS).chain(crate::clips::TEXT).map(String::from).collect();
         let (dh, seat) = (self.dh.clone(), self.seat.clone());
-        start_dnd(&dh, &seat, self, SERIAL_COUNTER.next_serial(), Some(start), None, SourceMetadata { mime_types: kinds, dnd_action: DndAction::Copy | DndAction::Move });
+        start_dnd(&dh, &seat, self, SERIAL_COUNTER.next_serial(), Some(start), None, SourceMetadata { mime_types: kinds, dnd_action: DndAction::Copy | DndAction::Move, own: Some(std::sync::Arc::new(given)) });
         self.desk.offers = true;
         self.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
     }
@@ -464,10 +462,10 @@ impl Rune {
         }
     }
 
-    /// Changed their mind: the icons are where they were, and no app gets them. Returns whether there were any.
-    pub fn put_back(&mut self) -> bool {
+    /// Changed their mind: the icons are where they were, and no app gets them.
+    pub fn put_back(&mut self) {
         if !self.carries() {
-            return false;
+            return;
         }
         self.desk.held = None;
         if self.desk.offers {
@@ -478,7 +476,6 @@ impl Rune {
             self.end_offer();
         }
         self.queue_redraw();
-        true
     }
 
     /// What of all that is below the pointer has a use for the icons in the hand.
@@ -950,14 +947,6 @@ impl Desk {
                 render::picture(renderer, &picture.buffer, at, (away != 0.0).then_some(small), alpha, out);
             }
         }
-    }
-
-    /// The text for an app that wants the icons it got.
-    pub fn given(&self, kind: &str) -> String {
-        if kind == files::URIS {
-            return self.given.iter().map(|p| files::uri(p) + "\r\n").collect();
-        }
-        self.given.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n")
     }
 
     /// For tests and scripts.

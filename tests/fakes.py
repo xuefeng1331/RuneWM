@@ -291,7 +291,7 @@ SNI, MENU = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
 class Icon(Thing):
     @dbus.service.method(SNI, in_signature="ii")
     def Activate(self, x, y):
-        log("clicked", self.path)
+        log("clicked", self.path, "at", x, y)
 
     @dbus.service.method(SNI, in_signature="ii")
     def SecondaryActivate(self, x, y):

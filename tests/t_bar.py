@@ -315,7 +315,7 @@ def test_tray(n):
     n.until(lambda: sum(k.startswith("bar-tray") for k in (n.state(), n.raw)[1]) == 2, "both icons")
     first, second = [k.removeprefix("bar-") for k in n.raw if k.startswith("bar-tray")]
     n.click(*n.bar(first))
-    asked(n, "clicked /StatusNotifierItem")
+    n.until(lambda: any(a.startswith("clicked /StatusNotifierItem at") for a in n.asked()), "the click")
     n.click(*n.bar(first), MIDDLE)
     asked(n, "second /StatusNotifierItem")
     n.go(*n.bar(first)), n.msg("axis", -1)

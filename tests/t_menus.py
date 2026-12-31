@@ -103,7 +103,10 @@ def test_typing(n):
     assert names(n)[0] == ["a/b c search the web"]
     n.keys("enter")
     n.until(lambda: "xdg-open https://example.org/?q=a%2Fb%20c" in stubs(), "the browser")
-    n.keys("super", "space"), typed(n, "?golf"), n.still()
+    # many a word is a program, too, and Enter would start it
+    n.keys("super", "space"), typed(n, "kill bill"), n.still()
+    assert names(n)[0] == ["kill bill search the web", "kill bill run", "kill bill run in a terminal"]
+    n.keys("esc"), n.still(), n.keys("super", "space"), typed(n, "?golf"), n.still()
     assert names(n)[0] == ["golf search the web"]
     n.keys("esc"), do(n, "set apps_sums off"), do(n, "set apps_commands off"), do(n, "set apps_web")
     for text in "1+1", ">ls", "?x":

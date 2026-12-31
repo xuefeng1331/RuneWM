@@ -109,9 +109,11 @@ pub fn cell_at(at: Point<f64, Logical>) -> (i32, i32) {
 impl Ui {
     /// Paints the name on the wallpaper, and tells where it goes in this room.
     pub fn sigil(&mut self, look: &Look, room: Px, fonts: &mut Fonts) -> Point<i32, Logical> {
-        let (text, size) = (&look.signature, look.signature_size);
-        let cols = text_cols(text).max(1);
-        self.sigil.show(look.stamp, || {
+        let size = look.signature_size;
+        // never wider than the screen
+        let text = crate::text::fit(&look.signature, (((room.size.w - 60) as f32 / (CW as f32 * size)) as i32).max(1));
+        let cols = text_cols(&text).max(1);
+        self.sigil.show((look.stamp, &text), || {
             let mut c = Canvas::zoomed(cols * CW + 1, CH + 1, crate::canvas::zoom() * size);
             let mut x = 0;
             for ch in text.chars() {
