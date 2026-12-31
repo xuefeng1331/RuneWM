@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from nest import BINARY, Nest
-from t_stress import files, memory, quick
+from t_stress import files, memory, quick, settled
 
 HERE = Path(__file__).parent
 STILL = "start =\nanimations = off\nsnow = off\n"
@@ -19,7 +19,7 @@ STILL = "start =\nanimations = off\nsnow = off\n"
 def fuzz(n, seed):
     n.expected += ["Unknown dnd_action"]
     n.app("bystander", "--entry")
-    before = files(n)
+    before = settled(n)
     kid = subprocess.run([sys.executable, str(HERE / "fuzz.py"), str(seed), "25"], env=n.env | {"HOME": str(Path.home())}, capture_output=True, text=True, timeout=70)
     assert n.wm.poll() is None, "RuneWM died"
     assert not kid.returncode, kid.stderr[-1500:]

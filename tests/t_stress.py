@@ -30,6 +30,16 @@ def files(n):
     return len(os.listdir(f"/proc/{n.wm.pid}/fd"))
 
 
+def settled(n):
+    """how many files are open once everything has started, which goes on for a moment after the first picture"""
+    count, since = files(n), time.time()
+    while time.time() - since < 1:
+        time.sleep(.05)
+        if (now := files(n)) != count:
+            count, since = now, time.time()
+    return count
+
+
 def quick(n):
     """the WM still answers at once"""
     start = time.time()
@@ -113,7 +123,7 @@ def test_garbage(n):
     """Nonsense on the Wayland socket and on ours."""
     run = n.dir / "run"
     paths = [run / n.env["WAYLAND_DISPLAY"], next(run.glob("runewm-*.sock"))]
-    before = files(n)
+    before = settled(n)
     rng = random.Random(1)
     for path in paths:
         for i in range(200):
