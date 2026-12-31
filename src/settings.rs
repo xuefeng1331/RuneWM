@@ -245,7 +245,7 @@ pub const PAGES: &[Page] = &[
             s("icons", "Icons", What::Switch, "Your files, folders and apps on the wallpaper"),
             s("icons_look", "Look", Names(IconLook::NAMES), "Drawn with letters, simple symbols, or the usual pictures").when("icons=on")
                 .note("pictures need ImageMagick and an icon theme"),
-            s("icons_size", "Size", n(24.0, 256.0, 8.0, "pixels"), "How big each icon is").when("icons=on"),
+            s("icons_size", "Size", n(24.0, 256.0, 8.0, "px"), "How big each icon is").when("icons=on"),
             s("icons_colors", "Colors", Text, "One or more, from the top of an icon to its bottom").empty("the colors of the theme").when("icons=on&icons_look!=pictures"),
             s("icons_plate", "Behind each icon", Names(Plate::NAMES), "A panel or a frame of its own for every icon").when("icons=on"),
             s("icons_mark", "Picked icons get", Names(Mark::NAMES), "Also the one under the pointer, only quieter").when("icons=on"),
@@ -262,8 +262,8 @@ pub const PAGES: &[Page] = &[
             s("icons_side", "Begin at", Names(Side::NAMES), "The side of the screen where the icons start").when("icons=on"),
             s("icons_bottom", "Begin at the bottom", ON, "They grow upwards from the lower corner").when("icons=on"),
             s("icons_rows", "Fill rows first", ON, "Side by side first, and only then below each other").when("icons=on"),
-            s("icons_gap", "Space between them", n(0.0, 120.0, 4.0, "pixels"), "0 is as close as their names allow").when("icons=on"),
-            s("icons_margin", "Space to the edge", n(0.0, 400.0, 10.0, "pixels"), "How far they stay away from the edge of the screen").when("icons=on"),
+            s("icons_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "0 is as close as their names allow").when("icons=on"),
+            s("icons_margin", "Space to the edge", n(0.0, 400.0, 10.0, "px"), "How far they stay away from the edge of the screen").when("icons=on"),
         ]),
         g("Names of the icons", &[
             s("icons_names", "Names", ON, "Write the name of each icon").when("icons=on"),
@@ -299,8 +299,8 @@ pub const PAGES: &[Page] = &[
             s("widget_size", "Size of all", n(0.5, 4.0, 0.25, "x"), "1 is as big as normal text"),
             s("widget_colors", "Colors", Text, "Two or more, instead of the accents of your theme").empty("the colors of the theme"),
             s("widget_titles", "Titles", ON, "The name of a widget in its frame").when("widget_frame=frame"),
-            s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "pixels"), "For those that share a corner"),
-            s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "pixels"), "How far they stay away from the edge of the screen"),
+            s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "px"), "For those that share a corner"),
+            s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "px"), "How far they stay away from the edge of the screen"),
             s("widget_fixed", "Lock their places", What::Switch, "Widgets can't be dragged by accident"),
         ]),
         g("Size of a single widget", &[
@@ -1016,6 +1016,13 @@ pub fn template(value: impl Fn(&str) -> Vec<String>) -> String {
     out
 }
 
+/// The page and the group a setting is in, as many are just called "Size" or "Place".
+pub fn lives(key: &str) -> String {
+    let all = PAGES.iter().flat_map(|p| p.groups.iter().map(move |g| (p, g)));
+    let found = all.into_iter().find(|(_, g)| g.all.iter().any(|s| s.key == key));
+    found.map_or(String::new(), |(p, g)| if p.name == g.name { p.name.into() } else { format!("{} › {}", p.name, g.name) })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1041,6 +1048,17 @@ mod tests {
                 assert!(other.is_empty() || find(other).is_some(), "{} waits for {other:?}", s.key);
             }
         }
+    }
+
+    #[test]
+    fn where_they_live() {
+        assert_eq!(["theme", "widget_clock_zoom", "nothing"].map(lives), ["Theme", "Desktop › Size of a single widget", ""]);
+        // so two hits of a search never look the same
+        let mut names: Vec<_> = all().map(|s| (s.name, lives(s.key))).collect();
+        let many = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), many);
     }
 
     #[test]

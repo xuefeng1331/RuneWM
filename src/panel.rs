@@ -1600,8 +1600,8 @@ impl Panel {
                 let room = if changed { room - 4 } else { room };
                 let x = pen.say(left, y, &fit(s.name, room), t.text, on);
                 if !self.query.is_empty() && self.mixing.is_none() {
-                    let page = PAGES.iter().find(|p| p.groups.iter().any(|g| g.all.iter().any(|o| o.key == s.key))).map_or("", |p| p.name);
-                    pen.c.text(pen.fonts, x + 2 * CW, y, &fit(page, room - (x - left) / CW - 2), quiet(&t), false);
+                    let page = crate::settings::lives(s.key);
+                    pen.c.text(pen.fonts, x + 2 * CW, y, &fit(&page, room - (x - left) / CW - 2), quiet(&t), false);
                 }
                 for (n, line) in about.iter().enumerate() {
                     pen.say(left, r.loc.y + ROW - 5 + n as i32 * CH, line, quiet(&t), false);
