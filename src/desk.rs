@@ -308,7 +308,7 @@ impl Rune {
     }
 
     fn slots(&self) -> Slots {
-        Slots::new(&self.config.icons, self.menu_room())
+        Slots::new(&self.config.icons, self.desk_room())
     }
 
     fn place_icons(&mut self) {
@@ -406,7 +406,7 @@ impl Rune {
     pub fn pull_desk(&mut self, at: Point<i32, Logical>) {
         let before = self.carries();
         let far = |a: Point<i32, Logical>| (at.x - a.x).abs().max((at.y - a.y).abs()) > 5;
-        let (slots, room) = (self.slots(), widget_room(self.menu_room(), &self.config));
+        let (slots, room) = (self.slots(), widget_room(self.desk_room(), &self.config));
         match &mut self.desk.held {
             Some(Held::Icons { from, moved }) => if far(*from) {
                 *moved = true;
@@ -437,7 +437,7 @@ impl Rune {
 
     /// Whether icons hang on the pointer.
     pub fn carries(&self) -> bool {
-        matches!(self.desk.held, Some(Held::Icons { moved: true, .. }))
+        matches!(self.desk.held, Some(Held::Icons { moved: true, .. })) || self.dock.carries()
     }
 
     /// From now on apps hear of the icons in the hand when the pointer is over them.
@@ -468,6 +468,7 @@ impl Rune {
             return;
         }
         self.desk.held = None;
+        self.dock.let_go();
         if self.desk.offers {
             // over nothing there is nobody to take them
             let (pointer, time) = (self.pointer.clone(), self.time().as_millis() as u32);
@@ -581,7 +582,7 @@ impl Rune {
                     self.open_icon(&file);
                 }
             }
-            Some(Held::Widget { which, at: place, moved: true, .. }) => self.put_widget(which, widgets::place_at(place, widget_room(self.menu_room(), &self.config))),
+            Some(Held::Widget { which, at: place, moved: true, .. }) => self.put_widget(which, widgets::place_at(place, widget_room(self.desk_room(), &self.config))),
             Some(Held::Widget { which, .. }) => self.use_widget(which),
             Some(Held::Box { .. }) if !self.desk.picked.is_empty() => self.set_focus(None),
             _ => {}
@@ -807,7 +808,7 @@ impl Rune {
         if !self.desk.open && self.desk.faded.is_none() {
             return false;
         }
-        let room = self.menu_room();
+        let room = self.desk_room();
         let dress = self.desk.dress.as_deref().unwrap_or(&self.config);
         let facts = Facts {
             config: dress, stats: &self.ui.stats, player: self.player.as_ref(), notes: &self.desk.found.notes, art: self.desk.found.art.as_ref(), own: &self.widgets,

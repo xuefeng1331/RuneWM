@@ -70,6 +70,15 @@ super+8 = workspace 8
 super+9 = workspace 9
 super+0 = workspace 10
 super+tab = workspace back
+super+ctrl+1 = dock 1
+super+ctrl+2 = dock 2
+super+ctrl+3 = dock 3
+super+ctrl+4 = dock 4
+super+ctrl+5 = dock 5
+super+ctrl+6 = dock 6
+super+ctrl+7 = dock 7
+super+ctrl+8 = dock 8
+super+ctrl+9 = dock 9
 super+shift+1 = take 1
 super+shift+2 = take 2
 super+shift+3 = take 3
@@ -128,6 +137,7 @@ const WORDS: &[(&str, &str)] = &[
     ("settings looks", "Choose a look"),
     ("control", "Open the control center"),
     ("awake", "Stay awake: no lock and no dark screen, on or off"),
+    ("dock", "Show the dock if it hides, or hide it again"),
     ("bar", "Walk along the bar with the arrow keys"),
     ("power", "Lock, sleep or shut down"),
     ("lock", "Lock the screen"),
@@ -206,6 +216,7 @@ pub fn words(action: &str) -> String {
         "focus" => format!("Go to the window {}", side(rest)),
         "push" => format!("Move the window {}", side(rest)),
         "snap" => format!("Snap the window to the {}", rest.replace("top", "top ").replace("bottom", "bottom ").trim()),
+        "dock" => format!("Click on number {rest} in the dock"),
         "workspace" => format!("Go to workspace {rest}"),
         "take" => format!("Take the window to workspace {rest}"),
         "send" => format!("Send the window to workspace {rest}"),
@@ -561,6 +572,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "overview" => A::Overview,
         "bar" => A::WalkBar,
         "control" => A::Control,
+        "dock" if !rest.is_empty() => return rest.parse().ok().filter(|n| (1..=99).contains(n)).map(A::Dock).ok_or(format!("dock needs nothing, or a number from 1, got {rest:?}")),
+        "dock" => A::Dock(0),
         "awake" => A::Awake,
         "pick" if rest == "color" => return Ok(A::Pick),
         "zoom" => return match rest {

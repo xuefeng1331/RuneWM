@@ -999,10 +999,7 @@ impl Menu {
             (AppIcons::Signs, _) => c.icon(fonts, tile.sign, middle, size * 4 / 5, front),
             // it is on its way: something is there already, so that nothing moves when it comes
             (AppIcons::Pictures, None) if !tile.icon.is_empty() => c.round(px(x, y, size, size), self.round(size / 5), back),
-            _ => {
-                c.round(px(x, y, size, size), self.round(size / 5), back);
-                c.icon(fonts, launch::rune_of(&tile.name), middle, size * 3 / 5, front);
-            }
+            _ => launch::rune_tile(c, &tile.name, (x, y), size, self.round(size / 5), &look.theme, fonts),
         }
     }
 

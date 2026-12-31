@@ -219,7 +219,10 @@ impl Rune {
         if let Some(gauge) = &self.ui.gauge {
             let _ = writeln!(out, "quick {} {}", rect(gauge.rect), gauge.words);
         }
-        for line in self.desk.says(&self.config, self.menu_room()) {
+        for line in self.desk.says(&self.config, self.desk_room()) {
+            let _ = writeln!(out, "{line}");
+        }
+        for line in self.dock.tell() {
             let _ = writeln!(out, "{line}");
         }
         if let Some(hand) = self.wm.hand {

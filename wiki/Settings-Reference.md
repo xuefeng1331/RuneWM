@@ -603,6 +603,43 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `module` 🔨 | **Your own parts.** A name, a number of seconds, and a command whose output is shown. | can be there many times | *nothing* |
 | `module_click` 🔨 | **A click on your own parts.** The name of a part, and a command. Such as `module_click = disk dolphin /`. | can be there many times | *nothing* |
 
+## Dock
+
+
+### Dock
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `dock` | **Dock.** The apps you need, along one side of the screen. | `on` or `off` | `off` |
+| `dock_items` | **What is in it.** Or drag things there, and pull out what you don't want. | text | `menu, terminal, files, browser, open, trash` |
+| `dock_windows` | **Apps that are open.** Those that aren't always in the dock. | `all`, `here`, `off` | `all` |
+| `dock_at` | **Side of the screen.** The bar can be on the same side. | `bottom`, `left`, `right`, `top` | `bottom` |
+| `dock_align` | **Place on that side.** At one of its ends, or in the middle. | `start`, `middle`, `end` | `middle` |
+| `dock_hide` | **Hide it.** It comes back when the mouse touches that side. | `never`, `windows`, `always` | `never` |
+| `dock_hide_after` 🔨 | **Hide it after.** How long the mouse may be away. Only counts while `dock_hide` is not `never`. | 0 to 3000 milliseconds; 0 means at once | `300` |
+
+### Look of the dock
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `dock_icons` | **Icons.** Typed in colored letters, or as the apps drew them. | `letters`, `pictures`, `runes`, `signs` | `letters` |
+| `dock_size` | **Size of the icons.** Smaller by themselves if there are too many. | 24 to 128 pixels | `48` |
+| `dock_grow` | **Grow under the mouse.** 100% doesn't move at all. | 100 to 250 percent | `140` |
+| `dock_look` | **Box around them.** The frame is the one your menus have. | `frame`, `plain`, `line`, `nothing` | `frame` |
+| `dock_marks` | **Open apps have.** The app you are using gets the brighter one. | `dots`, `line`, `number`, `tile`, `off` | `dots` |
+| `dock_names` | **Names.** Shown for what is under the mouse. | `on` or `off` | `on` |
+| `dock_counts` | **Unread notifications.** How many you missed, in the corner of the icon. | `on` or `off` | `on` |
+| `dock_space` 🔨 | **Room between icons.** From one to the next. | 0 to 40 pixels | `8` |
+| `dock_gap` 🔨 | **Room to the edge.** Between the dock and the side of the screen. | 0 to 80 pixels | `6` |
+| `dock_icon` 🔨 | **Your own icons.** The name of an app, letters, and colors if you like. Such as `dock_icon = Firefox ᚠ #ff8800`. | can be there many times | *nothing* |
+
+### Using it
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `dock_start` | **While an app starts.** Until its window is there. | `hop`, `runes`, `off` | `hop` |
+| `dock_again` | **Click on the app in front.** The first click always brings it to the front. | `next`, `hide`, `nothing` | `next` |
+
 ## Menus
 
 

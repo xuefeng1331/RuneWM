@@ -23,6 +23,7 @@ Every shortcut can be changed, on the page **Shortcuts** of the settings or in t
 | `Super+O` | all workspaces at once, see [Overview and Gestures](Overview-and-Gestures.md) |
 | `Ctrl+Alt+Delete` | power menu |
 | `Ctrl+Alt+Backspace` | leave RuneWM at once |
+| `Super+Ctrl+1` to `9` | what is in the [Dock](Dock.md), from the left |
 
 ### Windows
 
@@ -173,6 +174,7 @@ The first line makes the Super key open the app menu, like on other desktops.
 | `settings looks` | Choose a look |
 | `control` | Open the control center |
 | `awake` | Stay awake: no lock and no dark screen, on or off |
+| `dock` | Show the dock if it hides, or hide it again |
 | `bar` | Walk along the bar with the arrow keys |
 | `power` | Lock, sleep or shut down |
 | `lock` | Lock the screen |

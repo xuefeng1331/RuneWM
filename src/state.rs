@@ -240,6 +240,7 @@ pub struct Rune {
     pub cursor_away: bool,
     pub last_move: Duration,
     pub desk: crate::desk::Desk,
+    pub dock: crate::dock::Dock,
     /// the user's own widgets
     pub widgets: Vec<crate::modules::Module>,
     /// the pointer is in a corner that does something
@@ -398,6 +399,7 @@ impl Rune {
             hover: Hit::Nothing,
             timers: [false; 6],
             desk: Default::default(),
+            dock: Default::default(),
             widgets: Vec::new(),
             corner: false,
             swipe: None,

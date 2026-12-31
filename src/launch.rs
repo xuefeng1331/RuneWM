@@ -13,10 +13,10 @@ use smithay::reexports::calloop::channel;
 use crate::{
     apps::App,
     art,
-    canvas::{Canvas, zoom},
+    canvas::{Canvas, px, zoom},
     config::{AppOrder, Look},
     state::Rune,
-    text::Rgb,
+    text::{Fonts, Rgb},
     theme::{Theme, from_oklch, light},
     tray,
 };
@@ -62,6 +62,13 @@ pub fn tile(name: &str, theme: &Theme) -> (Rgb, Rgb) {
     name.hash(&mut hash);
     let hue = (hash.finish() % 24) as f32 * 15.0;
     if light(theme.background) > 0.5 { (from_oklch(0.88, 0.05, hue), from_oklch(0.42, 0.11, hue)) } else { (from_oklch(0.33, 0.055, hue), from_oklch(0.84, 0.1, hue)) }
+}
+
+/// The first letter of an app as a rune, on a tile of its own colour.
+pub fn rune_tile(c: &mut Canvas, name: &str, (x, y): (i32, i32), size: i32, radius: i32, theme: &Theme, fonts: &mut Fonts) {
+    let (back, front) = tile(name, theme);
+    c.round(px(x, y, size, size), radius, back);
+    c.icon(fonts, rune_of(name), (x + size / 2, y + size / 2), size * 3 / 5, front);
 }
 
 /// Which apps were opened how often, and when for the last time.
@@ -121,7 +128,7 @@ fn named(list: &str) -> impl Iterator<Item = String> {
     list.split(',').map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty())
 }
 
-fn is(app: &App, name: &str) -> bool {
+pub fn is(app: &App, name: &str) -> bool {
     app.name.to_lowercase() == name || app.id.to_lowercase() == name || app.id.to_lowercase().rsplit('.').next() == Some(name)
 }
 
@@ -301,14 +308,23 @@ impl Rune {
     /// Looks for the icons of the apps in the menu, the first ones first. They come one by one.
     pub fn fetch_icons(&self, names: Vec<String>, size: i32) {
         let real = (size as f32 * zoom()).ceil() as i32;
-        let (out, news) = channel::channel::<(String, Option<Vec<u8>>)>();
-        let added = self.handle.insert_source(news, move |event, _, state| {
+        self.icons_for(names, real, move |state, name, data| {
             // it may be closed again, or another size
-            if let (channel::Event::Msg((name, data)), Some(menu)) = (event, state.ui.menu.as_mut().filter(|m| m.kind == crate::menu::Kind::Apps && m.tile_size() == size)) {
+            if let Some(menu) = state.ui.menu.as_mut().filter(|m| m.kind == crate::menu::Kind::Apps && m.tile_size() == size) {
                 let mut canvas = Canvas::new(size, size);
                 let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d));
                 menu.icons.insert(name, fits.map(|()| canvas));
                 state.queue_redraw();
+            }
+        });
+    }
+
+    /// The pixels of these icons, that many real ones on each side.
+    pub fn icons_for(&self, names: Vec<String>, real: i32, mut then: impl FnMut(&mut Rune, String, Option<Vec<u8>>) + 'static) {
+        let (out, news) = channel::channel::<(String, Option<Vec<u8>>)>();
+        let added = self.handle.insert_source(news, move |event, _, state| {
+            if let channel::Event::Msg((name, data)) = event {
+                then(state, name, data);
             }
         });
         if added.is_err() || names.is_empty() {

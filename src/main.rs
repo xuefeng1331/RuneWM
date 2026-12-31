@@ -13,6 +13,7 @@ mod config;
 mod control;
 mod cursor;
 mod desk;
+mod dock;
 mod display;
 mod drops;
 mod files;

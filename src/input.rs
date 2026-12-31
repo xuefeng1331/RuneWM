@@ -109,6 +109,8 @@ pub enum Action {
     WalkBar,
     /// tiles, sliders and more in one menu
     Control,
+    /// brings the dock, or uses what is at that place in it, counted from 1
+    Dock(usize),
     /// the screen stays on and nothing locks, or no longer
     Awake,
     Zoom(Zoom),
@@ -280,6 +282,8 @@ pub enum Hit {
     /// Over an open menu, or anywhere else while one is open (no line).
     Menu(Option<usize>),
     Note(u32, NotePart),
+    /// the dock, or something in it
+    Dock(Option<u64>),
     /// on the desktop, by its place in the list
     Icon(usize),
     /// and one of its buttons
@@ -306,6 +310,7 @@ impl Rune {
             (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),
             (Action::WalkBar, _) => self.walk_bar(),
+            (Action::Dock(which), _) => self.dock_key(which),
             (Action::Control, _) => self.open_menu(Kind::Drop(BarPart::Control)),
             (Action::Awake, _) => self.toggle_awake(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
@@ -439,6 +444,12 @@ impl Rune {
         crate::bar::free_of_bar(&self.config.look, (size.w, size.h))
     }
 
+    /// Where the menu of this part may be.
+    pub fn drop_room(&self, part: BarPart) -> crate::canvas::Px {
+        let room = self.menu_room();
+        if matches!(part, BarPart::Dock(_)) { crate::dock::next_to(&self.config, room) } else { room }
+    }
+
     /// Opens a page of the settings; the same one again closes them.
     pub fn open_page(&mut self, name: &str) {
         if !self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.page_name() != name) {
@@ -465,7 +476,13 @@ impl Rune {
             let there = self.ui.menu_gone.take_if(|(m, _)| m.kind == kind).map_or(0.0, |(_, run)| 1.0 - run.at(self.time()));
             let run = Run::new(self.time(), if kind == Kind::Windows { time / 2 } else { time }, look).after(1.0 - there);
             let mut menu = match kind {
-                Kind::Apps => Menu::apps(installed(&self.config.terminal), look, screen, run),
+                Kind::Apps => {
+                    let apps = installed(&self.config.terminal);
+                    if self.config.dock.on {
+                        self.dock.learn(apps.clone());
+                    }
+                    Menu::apps(apps, look, screen, run)
+                }
                 Kind::Windows => Menu::windows(&self.wm, look, screen, run),
                 Kind::Clips => Menu::clips(self.clips.items(look.lists.clips as usize), look, screen, run),
                 Kind::Settings => {
@@ -482,6 +499,7 @@ impl Rune {
                 }
                 Kind::Drop(part) => {
                     self.before_drop(part);
+                    let screen = self.drop_room(part);
                     let at = self.pointer.current_location().to_i32_floor::<i32>();
                     let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Title(_) | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
                         // without a button of its own the control center is in the corner where the bar ends
@@ -489,7 +507,8 @@ impl Rune {
                             BarPart::Control => crate::canvas::px(screen.loc.x + screen.size.w, if look.bar == crate::config::Bar::Bottom { screen.loc.y + screen.size.h } else { screen.loc.y }, 0, 0),
                             _ => screen,
                         };
-                        self.ui.place_of(part, (at.x, at.y)).unwrap_or_else(corner)
+                        let there = if let BarPart::Dock(id) = part { self.dock.place_of(id) } else { self.ui.place_of(part, (at.x, at.y)) };
+                        there.unwrap_or_else(corner)
                     };
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
@@ -1153,6 +1172,9 @@ impl Rune {
             if self.bar_there() && bar_strip(&self.config.look, (screen.w, screen.h)).contains((x, y)) {
                 return Hit::Bar(self.ui.bar_part((x, y)));
             }
+            if let Some(thing) = self.dock.at(x, y) {
+                return Hit::Dock(thing);
+            }
         }
         for win in windows {
             if win.fullscreen {
@@ -1240,6 +1262,7 @@ impl Rune {
         if self.holds_desk() {
             self.pull_desk(at.to_i32_floor());
         }
+        self.pull_dock(at.to_i32_floor());
         let below = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
         let free = !self.lock.on && self.ui.map.is_none();
         self.feel_files(if free { &below } else { &Hit::Bar(None) }, at.to_i32_floor());
@@ -1310,7 +1333,7 @@ impl Rune {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize | Part::Tab(_)))) => return CursorIcon::Pointer,
-            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_)) | Hit::Gate(Some(_))) => return CursorIcon::Pointer,
+            (None, Hit::Bar(Some(_)) | Hit::Dock(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_)) | Hit::Gate(Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
         match (edges.left || edges.right, edges.top || edges.bottom) {
@@ -1338,6 +1361,10 @@ impl Rune {
                 self.end_offer();
                 self.pointer_moved();
             }
+            if button == LEFT && self.dock.held() {
+                self.drop_dock();
+                self.pointer_moved();
+            }
             if button == LEFT {
                 self.release_map(self.pointer.current_location().to_i32_floor());
             }
@@ -1350,7 +1377,7 @@ impl Rune {
             if self.held_buttons.remove(&button) {
                 return;
             }
-        } else if self.drag.is_some() || self.holds_desk() {
+        } else if self.drag.is_some() || self.holds_desk() || self.dock.held() {
             // a second button during a drag means nothing
             self.held_buttons.insert(button);
             return;
@@ -1436,6 +1463,7 @@ impl Rune {
                 BarPart::Tray(_) => {}
                 part => self.open_menu(Kind::Drop(*part)),
             },
+            (Hit::Dock(thing), _) => self.press_dock(*thing, (button == LEFT, button == MIDDLE)),
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
             }
@@ -1633,6 +1661,9 @@ impl Rune {
                 }
             }
             return;
+        }
+        if let Hit::Dock(thing) = hit && notches != 0.0 {
+            return self.wheel_dock(thing, notches.signum() as i32);
         }
         if let Hit::Bar(part) = hit && notches != 0.0 && !self.lock.on {
             // it is about the part below the pointer

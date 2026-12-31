@@ -51,6 +51,8 @@ pub enum BarPart {
     /// these have a menu, too, but are on the desktop
     Desktop,
     Icon,
+    /// something in the dock
+    Dock(u64),
     /// the title of a window
     Title(u64),
     Widget(crate::widgets::Which),

@@ -680,6 +680,7 @@ impl Rune {
 
         let fading = !self.lock.on && self.ready_desk(now);
         self.moving |= fading | self.gathers(now);
+        self.moving |= !self.lock.on && self.ui.map.is_none() && self.ready_dock(now);
 
         let mut out = Vec::new();
         if with_cursor {
@@ -691,7 +692,7 @@ impl Rune {
         }
         self.pointer_parts = out.len();
         if !self.lock.on {
-            let (room, pointer) = (self.menu_room(), self.pointer.current_location().to_i32_floor());
+            let (room, pointer) = (self.desk_room(), self.pointer.current_location().to_i32_floor());
             self.desk.draw_carried(renderer, &self.config, room, pointer, now, &mut self.fonts, &mut out);
         }
         if self.lock.on && self.lock.gate.is_none() {
@@ -731,7 +732,7 @@ impl Rune {
         let focused = self.wm.focused();
         let (scene, changing) = (self.wm.scene(now, screen, self.config.look.downwards()), self.wm.changing(now));
         let pointer = self.pointer.current_location().to_i32_floor();
-        let Self { desk, ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
+        let Self { desk, dock, ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
         let look = &config.look;
         *moving |= changing || !ghosts.is_empty() || !ui.notes_gone.is_empty() || ui.menu_gone.is_some();
         ui.sharing = share.active();
@@ -740,7 +741,7 @@ impl Rune {
         ui.mode.clone_from(mode);
         ui.set_says(modules.iter().map(|m| m.says.clone()).collect());
         *moving |= ui.draw_bar(wm, look, size, hot_bar, carrying, fonts, now);
-        let (bar, room) = (bar_strip(look, size), beside_bar(look, size));
+        let (bar, room) = (bar_strip(look, size), crate::dock::beside(config, beside_bar(look, size), false));
         *moving |= ui.draw_quick(config, size, wm.ws, fonts, now);
         let tip = ui.draw_tip(wm, look, bar, screen, fonts, now);
         let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
@@ -955,11 +956,12 @@ impl Rune {
             let aside = crate::bar::aside(look, bar, out_by);
             picture(pen.renderer, &ui.bar.buffer, bar.loc + smithay::utils::Point::from(aside), None, 1.0, &mut chrome);
         }
+        dock.draw(pen.renderer, &mut chrome);
         let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
         out.extend(first);
         out.extend(second);
         layers(pen.renderer, Layer::Bottom, &mut out);
-        desk.draw(pen.renderer, config, crate::bar::free_of_bar(look, size), pointer, now, &mut out);
+        desk.draw(pen.renderer, config, crate::dock::beside(config, crate::bar::free_of_bar(look, size), true), pointer, now, &mut out);
         layers(pen.renderer, Layer::Background, &mut out);
 
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();

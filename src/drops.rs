@@ -73,6 +73,10 @@ pub enum Act {
     Night,
     /// a power mode
     Profile(String),
+    /// something in the dock: another window of it, whether it stays there, and none of its windows
+    Start(u64),
+    Keep(u64),
+    CloseAll(u64),
     /// something with this window
     Win(u64, Action),
     /// how much can be seen through it
@@ -193,6 +197,7 @@ impl Rune {
             BarPart::Control => self.control_items(),
             BarPart::Desktop => self.desktop_items(),
             BarPart::Icon => self.icon_items(),
+            BarPart::Dock(id) => self.dock_items(id),
             BarPart::Widget(which) => self.widget_items(which),
             BarPart::Window(id) | BarPart::Title(id) => self.window_items(id),
             BarPart::Sharing => ("Who can see your screen".into(), self.sharing_items()),
@@ -708,7 +713,7 @@ impl Rune {
         if new.1.is_empty() {
             return self.close_menu();
         }
-        let (room, now) = (self.menu_room(), self.time());
+        let (room, now) = (self.drop_room(part), self.time());
         if let Some(menu) = &mut self.ui.menu {
             menu.renew(new, room, now);
         }
@@ -829,6 +834,18 @@ impl Rune {
             Act::Seen(stamp) => self.go_to_seen(stamp),
             Act::ClearSeen => self.past.clear(),
             Act::Month(by) => self.opened.month += by,
+            Act::Start(id) => {
+                self.close_menu();
+                self.start_thing(id);
+            }
+            Act::Keep(id) => {
+                self.close_menu();
+                self.keep_thing(id);
+            }
+            Act::CloseAll(id) => {
+                self.close_menu();
+                self.close_things(id);
+            }
             Act::See(id, to) => if let Some(win) = self.wm.get_mut(id) {
                 win.opacity = Some(to);
             },

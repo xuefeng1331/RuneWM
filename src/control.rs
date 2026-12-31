@@ -236,7 +236,7 @@ impl Rune {
     }
 
     /// One of the tiles. Nothing if this computer has nothing for it.
-    fn knob(&self, name: &str) -> Option<Item> {
+    pub fn knob(&self, name: &str) -> Option<Item> {
         let (c, stats) = (&self.config, &self.ui.stats);
         let tile = |form, icon, label: &str, note: &str, act| Some(Item::act(form, icon, label, note, act));
         let set = |key: &'static str, on: bool, icon, label: &str| tile(Form::Tile(Some(on)), icon, label, on_off(on), Act::Set(key, on_off(!on).into()));

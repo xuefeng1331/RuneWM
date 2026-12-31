@@ -131,7 +131,7 @@ impl Ui {
         let inside = size(set, &says, upright);
         let rim = frame::rim(look);
         let whole = (inside.0 + 2 * rim.0, inside.1 + 2 * rim.1);
-        gauge.rect = place(set.at, whole, beside_bar(look, screen));
+        gauge.rect = place(set.at, whole, crate::dock::beside(config, beside_bar(look, screen), false));
         gauge.words.clone_from(&says.words);
         // so many steps are more than anybody can see
         let step = (shown * 240.0).round() as i32;

@@ -1325,6 +1325,11 @@ impl Panel {
                         ("Music ᛗ pocket music spotify".into(), "Music: take it out of its pocket".into()),
                         ("Good_night ᚾ screen off then lock".into(), "Good night: dark, and locked".into()),
                     ]),
+                    "dock_icon" => (String::new(), vec![
+                        (format!("{app} ᚱ"), format!("{app}: a rune")),
+                        (format!("{app} >_ #a6e3a1"), format!("{app}: two green letters")),
+                        ("Trash ᛏ #ff5555".into(), "Trash: a red rune".into()),
+                    ]),
                     "widget_click" => (self.config.widgets.own.first().map_or(String::new(), |o| format!("{} ", o.name)), Vec::new()),
                     "module_click" => (own.first().map_or(String::new(), |o| format!("{o} ")), Vec::new()),
                     "env" => ("NAME=value".into(), Vec::new()),
@@ -2002,6 +2007,7 @@ fn add(key: &str) -> &'static str {
         "tile" => "Add a tile",
         "module_click" | "widget_click" => "Add a click",
         "widget" => "Add a widget",
+        "dock_icon" => "Add an icon",
         "env" => "Add a variable",
         _ => "Add",
     }

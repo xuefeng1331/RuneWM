@@ -32,6 +32,17 @@ pub struct Tip {
     pub says: String,
 }
 
+/// A few words in a small box.
+pub fn note(says: &str, look: &Look, fonts: &mut Fonts) -> Canvas {
+    let (w, h, t) = ((text_cols(says) + 2) * CW, CH + 10, look.theme);
+    let mut c = Canvas::new(w, h);
+    let radius = if look.frame.written() { 0 } else { 6 };
+    c.round(px(0, 0, w, h), radius, t.surface);
+    c.ring(px(0, 0, w, h), radius, 1, |_, _| t.line);
+    c.text(fonts, CW, 5, says, t.text, false);
+    c
+}
+
 impl Ui {
     /// What there is to say about a part that it doesn't say itself.
     fn about(&self, part: BarPart, module: Option<Module>, wm: &Wm, look: &Look) -> String {
@@ -80,7 +91,7 @@ impl Ui {
             BarPart::Sharing => "Your screen is being shared".into(),
             BarPart::Mode => format!("Leave {}", self.mode),
             BarPart::Own(i) => self.says.get(i).zip(look.own.get(i)).map_or(String::new(), |(says, own)| format!("{}: {says}", own.name)),
-            BarPart::Desktop | BarPart::Icon | BarPart::Title(_) | BarPart::Widget(_) => String::new(),
+            BarPart::Desktop | BarPart::Icon | BarPart::Dock(_) | BarPart::Title(_) | BarPart::Widget(_) => String::new(),
         }
     }
 
@@ -104,15 +115,7 @@ impl Ui {
             _ => (middle.0, strip.loc.y + strip.size.h + 6),
         };
         tip.rect = px(x.min(screen.w - w - 4).max(4), y.min(screen.h - h - 4).max(4), w, h);
-        let t = look.theme;
-        tip.picture.show((look.stamp, &says), || {
-            let mut c = Canvas::new(w, h);
-            let radius = if look.frame.written() { 0 } else { 6 };
-            c.round(px(0, 0, w, h), radius, t.surface);
-            c.ring(px(0, 0, w, h), radius, 1, |_, _| t.line);
-            c.text(fonts, CW, 5, &says, t.text, false);
-            c
-        });
+        tip.picture.show((look.stamp, &says), || note(&says, look, fonts));
         tip.says = says;
         true
     }

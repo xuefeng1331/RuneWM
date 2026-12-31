@@ -15,11 +15,13 @@ pub struct App {
     /// ready for `sh -c`
     pub command: String,
     /// other words it can be found by, lower case
-    words: String,
+    pub(crate) words: String,
     /// what it is, in a few words
     pub note: String,
     pub icon: String,
     pub categories: String,
+    /// what its windows call themselves, if that is something else
+    pub class: String,
     /// what else it can do: a name and a command
     pub more: Vec<(String, String)>,
 }
@@ -96,7 +98,7 @@ pub fn parse(text: &str, terminal: &str, exists: impl Fn(&str) -> bool) -> Optio
     let words = ["GenericName", "Keywords", "Exec"].iter().filter_map(|k| get(k)).collect::<Vec<_>>().join(" ").to_lowercase();
     let note = unescape(get("GenericName").filter(|n| !n.is_empty()).or(get("Comment")).unwrap_or_default());
     (!name.trim().is_empty() && !command.trim().is_empty()).then(|| App {
-        name, command, words, note, more, icon: unescape(get("Icon").unwrap_or_default()), categories: get("Categories").unwrap_or_default().into(), ..App::default()
+        name, command, words, note, more, icon: unescape(get("Icon").unwrap_or_default()), categories: get("Categories").unwrap_or_default().into(), class: get("StartupWMClass").unwrap_or_default().into(), ..App::default()
     })
 }
 

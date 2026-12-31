@@ -973,6 +973,7 @@ pub struct Config {
     /// seconds
     pub notes_time: i32,
     pub cards: Cards,
+    pub dock: crate::dock::Set,
     pub quiet: bool,
     /// weeks begin with it
     pub sunday: bool,
@@ -1314,6 +1315,7 @@ impl Default for Config {
             notes: Corner::TopRight,
             notes_time: 6,
             cards: Cards::default(),
+            dock: Default::default(),
             quiet: false,
             sunday: false,
             // what an input method needs for apps that don't speak Wayland's own protocol for it
@@ -1515,6 +1517,9 @@ fields! {
     "control_buttons" => look.lists.control.buttons, "control_style" => look.lists.control.style, "control_columns" => look.lists.control.columns,
     "control_width" => look.lists.control.width, "control_notes" => look.lists.control.notes, "control_title" => look.lists.control.title, "control_at" => look.lists.control.at,
     "clock" => look.clock,
+    "dock" => dock.on, "dock_items" => dock.items, "dock_at" => dock.at, "dock_align" => dock.align, "dock_hide" => dock.hide, "dock_hide_after" => dock.hide_after,
+    "dock_windows" => dock.open, "dock_icons" => dock.icons, "dock_size" => dock.size, "dock_grow" => dock.grow, "dock_space" => dock.space, "dock_gap" => dock.gap,
+    "dock_look" => dock.look, "dock_marks" => dock.marks, "dock_names" => dock.names, "dock_start" => dock.start, "dock_again" => dock.again, "dock_counts" => dock.counts,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
     "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after, "save_power" => screen.save_power,
@@ -1981,6 +1986,12 @@ impl Config {
                     .ok_or(format!("part_text needs the name of a part and up to 40 letters, with {{}} for what it says by itself; got {value:?}"))?;
                 self.part_look(name)?.text = Some(text.into());
             }
+            "dock_icon" => {
+                let new = crate::dock::own_icon(value)?;
+                let all = &mut self.dock.own;
+                all.retain(|(name, ..)| *name != new.0);
+                all.push(new);
+            }
             "sign" => {
                 let (symbol, letters) = value.split_once(char::is_whitespace).and_then(|(name, l)| Some((crate::signs::named_so(name)?, l.trim()))).filter(|(_, l)| (1..=2).contains(&text_cols(l)))
                     .ok_or(format!("sign needs the name of a symbol and one or two letters, such as bell ♪; the names are {}; got {value:?}", crate::signs::names().collect::<Vec<_>>().join(", ")))?;
@@ -2196,6 +2207,7 @@ impl Config {
             "widget_color" => then.widgets.dress.clear(),
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
             "sign" => then.look.own_signs.clear(),
+            "dock_icon" => then.dock.own.clear(),
             "part_text" => then.look.bars.parts.iter_mut().for_each(|p| p.text = None),
             "part_icon" => then.look.bars.parts.iter_mut().for_each(|p| p.icon = None),
             "part_click" => then.look.bars.parts.iter_mut().for_each(|p| p.clicks.clear()),
@@ -2367,7 +2379,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "picture_folder" | "workspace_tiling" | "rule" | "tile" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
+        "picture_folder" | "workspace_tiling" | "rule" | "tile" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "dock_icon" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

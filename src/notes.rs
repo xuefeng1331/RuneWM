@@ -378,7 +378,7 @@ impl Note {
             let mut c = frame::sheet(look, w, h);
             if let Some(data) = picture {
                 let at = if line { (PAD, (h - big) / 2) } else { (PAD, if named { 14 } else { 10 }) };
-                show(&mut c, fonts, data, at, big, set.picture == NotePicture::Letters && !line, look);
+                show(&mut c, fonts, (data, zoomed_picture()), at, big, (set.picture == NotePicture::Letters && !line).then_some(2), look);
             }
             if line {
                 let room = (w - left - 40) / CW;
@@ -430,16 +430,16 @@ impl Note {
 
 /// The side of a picture in real pixels.
 fn zoomed_picture() -> i32 {
-    (PICTURE as f32 * zoom()).round() as i32
+    // as many as a canvas of that size has
+    (PICTURE as f32 * zoom()).ceil() as i32
 }
 
-/// Puts the picture of a message on its card, as it is or made of letters.
-fn show(c: &mut Canvas, fonts: &mut Fonts, data: &[u8], (x, y): (i32, i32), size: i32, letters: bool, look: &Look) {
-    let wide = zoomed_picture();
-    if !letters {
+/// Puts a picture of `wide` times `wide` pixels somewhere, as it is or made of letters. `small`: how many of those are as high as a usual one.
+pub fn show(c: &mut Canvas, fonts: &mut Fonts, (data, wide): (&[u8], i32), (x, y): (i32, i32), size: i32, letters: Option<i32>, look: &Look) {
+    let Some(small) = letters else {
         // smaller, for a line
-        let real = (size as f32 * zoom()).round() as i32;
-        let mut picture = Canvas::new(size, size);
+        let real = (size as f32 * c.zoom).ceil() as i32;
+        let mut picture = Canvas::zoomed(size, size, c.zoom);
         if real == wide {
             picture.fill(data.to_vec());
         } else {
@@ -448,10 +448,10 @@ fn show(c: &mut Canvas, fonts: &mut Fonts, data: &[u8], (x, y): (i32, i32), size
             picture.fill(crate::tray::shrink(&turned, wide, wide, real));
         }
         return c.paste(&picture, x, y);
-    }
-    // letters of half the size, or nobody can tell what it is
-    let mut picture = Canvas::zoomed(2 * size, 2 * size, zoom() / 2.0);
-    let (cols, rows) = (2 * size / CW, 2 * size / CH);
+    };
+    // small letters, or nobody can tell what it is
+    let mut picture = Canvas::zoomed(small * size, small * size, c.zoom / small as f32);
+    let (cols, rows) = (small * size / CW, small * size / CH);
     for (row, col) in (0..rows).flat_map(|r| (0..cols).map(move |c| (r, c))) {
         let part = |n: i32, all: i32| (n * wide / all)..((n + 1) * wide / all);
         let (mut sum, mut n) = ([0u32; 4], 0u32);

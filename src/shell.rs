@@ -484,7 +484,7 @@ impl Rune {
             None => Rectangle::from_size(self.output_size()),
         };
         let screen = self.output_size();
-        let free = crate::ui::beside_bar(&self.config.look, (screen.w, screen.h));
+        let free = crate::dock::beside(&self.config, crate::ui::beside_bar(&self.config.look, (screen.w, screen.h)), false);
         zone.intersection(free).unwrap_or(free)
     }
 
@@ -1340,7 +1340,7 @@ impl Rune {
 
     /// Where the bar shows this window.
     fn window_button(&self, id: u64) -> Option<Px> {
-        self.ui.parts.iter().find(|(_, part)| *part == crate::ui::BarPart::Window(id)).map(|(r, _)| *r)
+        self.dock.of_window(id).or_else(|| self.ui.parts.iter().find(|(_, part)| *part == crate::ui::BarPart::Window(id)).map(|(r, _)| *r))
     }
 
     fn minimize_one(&mut self, id: u64) {
@@ -1591,6 +1591,7 @@ impl Rune {
         self.tidy_casts();
         self.renew_drop();
         self.watch_bar();
+        self.watch_dock();
         self.ask_next();
         self.space.refresh();
         self.popups.cleanup();

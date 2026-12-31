@@ -31,6 +31,7 @@ a.add_argument("--corner", action="store_true", help="puts the text box into the
 a.add_argument("--rename", help="title to take once open")
 a.add_argument("--busy", action="store_true", help="draws all the time, and says how often a second")
 a.add_argument("--color", default="#406080")
+a.add_argument("--id", help="what its windows call themselves")
 args = a.parse_args()
 
 
@@ -165,6 +166,8 @@ def on_activate(app):
         GLib.timeout_add(1000, lambda: win.set_default_size(*size(args.grow)))
 
 
+if args.id:
+    GLib.set_prgname(args.id)
 app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
 app.connect("activate", on_activate)
 app.run([])
