@@ -3,6 +3,28 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.3.0 (2027-01-01)
+
+The first one after somebody moved in for real. You notice a few things then.
+
+- Pockets for everyone: `Super` and the key above `Tab` takes out a terminal, and puts it back. Where it comes out, how big it is, and whether a click beside it sends it away: page **Windows** of the settings.
+- Sounds, if you want some: for notifications, warnings, screenshots, the volume and logging in. Yours or those of your system. All of them are off until you pick one.
+- Apps that ask to start at login do. RuneWM never looked for them before. Nothing starts twice.
+- One button for the input method, not two, and it says what you want it to say.
+- Lines that you clear from a list leave one after the other, and there are three ways to go.
+- The search in the settings finds groups and lists, too, and the words can be in any order.
+- `Esc` closes the settings right away, wherever you are in them.
+- The settings can open with the page you were on.
+- What you can only pick from looks like a list now. Only what you can really type in looks like a field.
+- Fixed: a new window could lie on top of the other tiles. Apps such as kitty remember that they were as big as possible, and RuneWM believed them.
+- Fixed: about every second click on a page of the settings showed an empty page until the mouse moved.
+- Fixed: the input method was a white square in the bar, and wasn't there at all until you had typed something.
+- Fixed: a window that came to lie under a resting mouse didn't notice it.
+- Fixed: four apps had icons of something else. PowerShell was a shower.
+- Fixed: empty space in menus, cards and the dock was bigger on one side than on the other.
+- Fixed: a right click on many parts of the bar did nothing. It opens the settings of the bar now.
+- The look **matrix** is called **phosphor** now, and nothing rains in it anymore. Your settings don't have to change.
+
 ## 1.2.0 (2027-01-01)
 
 For the desktop you look at when no window is open.
