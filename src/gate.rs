@@ -322,7 +322,9 @@ impl Gate {
     }
 
     pub fn spot_at(&self, x: i32, y: i32) -> Option<Spot> {
-        self.spots.iter().rev().find(|(r, _)| r.contains((x, y))).map(|(_, spot)| *spot)
+        // the lines of a list that just closed are only gone in the next picture
+        let there = |spot: &Spot| self.open.is_some() || !matches!(spot, Spot::Line(_));
+        self.spots.iter().rev().find(|(r, spot)| there(spot) && r.contains((x, y))).map(|(_, spot)| *spot)
     }
 
     /// What was typed is gone, and if it was on its way already, it doesn't go.

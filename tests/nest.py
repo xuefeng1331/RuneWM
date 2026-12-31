@@ -4,7 +4,7 @@ The system tools that could reach the real session are replaced by stubs that do
 apps to start, and no system bus: tests press keys at random, and must never start or change anything real.
 """
 
-import os
+import os, socket
 import re
 import shutil
 import signal
@@ -226,6 +226,15 @@ class Nest:
         out = subprocess.run([str(BINARY), "msg", *map(str, words)], env=self.env, capture_output=True, text=True, timeout=10)
         assert out.returncode == 0 or not check, f"msg {words}: {out.stderr}"
         return out.stdout if check else out.stderr
+
+    def at_once(self, *lines):
+        """several messages within one frame, faster than programs can start"""
+        for line in lines:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(f"{self.env['XDG_RUNTIME_DIR']}/runewm-{self.env['WAYLAND_DISPLAY']}.sock")
+                s.sendall(line.encode() + b"\n")
+                answer = s.makefile().read()
+            assert not answer.startswith("error"), (line, answer)
 
     def until(self, check, what, seconds=8):
         end = time.time() + seconds

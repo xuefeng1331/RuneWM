@@ -117,6 +117,8 @@ def test_typing(n):
 
 def test_power(n):
     stubs = lambda: (n.dir / "stubs").read_text() if (n.dir / "stubs").exists() else ""
+    # every press is a program that has to start, and on a busy PC that takes longer than the usual delay
+    do(n, "set repeat_delay 2000")
     do(n, "set power_items lock suspend hibernate restart firmware shutdown"), do(n, "set power_ask on")
     do(n, "power"), n.still()
     assert names(n) == (["Lock", "Suspend", "Hibernate", "Restart", "Firmware", "Shut down"], "Lock")

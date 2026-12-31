@@ -352,7 +352,6 @@ def test_a_program_asks(v):
     time.sleep(1)
     want("/run/first")
     assert "/usr/bin/touch /run/first" in state() and "asking-by asked by pkexec" in state(), state()
-    v.shot("target/check/ask-vm.png")
     v.type("wrong\n")
     until("no", lambda: says()[0] == "wrong", 15)
     assert not v.run("ls /run/first 2>/dev/null")

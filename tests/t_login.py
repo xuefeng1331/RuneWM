@@ -189,7 +189,7 @@ def test_nobody_listed(n):
     assert s.hear("answer") == (number, "runes")
 
 
-def test_power(n):
+def test_login_power(n):
     s = n.service
     number, _ = s.hear("login")
     s.say(number, "ask secret Password: ")
@@ -198,8 +198,12 @@ def test_power(n):
     press(n, "line2")
     n.until(lambda: any("performance" in l for l in n.asked()), "the service to hear it")
     n.until(lambda: comes(n)[2] == "performance", "the new one")
-    # turning it off needs a second click
-    press(n, "shut-down")
+    # turning it off needs a second click. The first one counts even where a list was a moment ago
+    where = "motion {} {}".format(*spot(n, "shut-down"))
+    press(n, "mode")
+    n.until(lambda: "gate-line2 " in n.msg("state"), "the list")
+    press_it = ["button 272 1", "button 272 0"]
+    n.at_once("motion {} {}".format(*spot(n, "line2")), *press_it, where, *press_it)
     assert not stubs(n, "systemctl poweroff")
     press(n, "shut-down")
     n.until(lambda: stubs(n, "systemctl poweroff"), "it to turn off")
@@ -228,5 +232,5 @@ for name, test in list(globals().items()):
     if name.startswith("test_"):
         test.nest = computer()
 test_nobody_listed.nest = computer(people=())
-test_power.nest = computer(fakes("power"))
+test_login_power.nest = computer(fakes("power"))
 test_moves.nest = computer(look="lock_time = 1500\nauto_login = nobody\n")
