@@ -202,6 +202,10 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `widget_pc` | **This PC.** The logo, and what is in your computer. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
 | `widget_graph` | **Graph.** Processor, memory or network over the last minutes. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
 | `widget_countdown` | **Countdown.** The days until something you are waiting for. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
+| `widget_todo` | **To do.** A list to tick off. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
+| `widget_timer` | **Timer.** Some time to work, then a break. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
+| `widget_weather` | **Weather.** Now and the next days, from open-meteo.com. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
+| `widget_keys` | **Shortcuts.** The ones you want to learn. Off, a corner or a side, or percent from the left and the top such as 20,75. You can also drag it. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. | anything you type | `off` |
 
 ### Look of the widgets
 
@@ -231,6 +235,10 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `widget_pc_zoom` | **This PC.** On top of the size of all widgets. Only counts while `widget_pc` is not `off`. | 0.5 to 4 times | `1` |
 | `widget_graph_zoom` | **Graph.** On top of the size of all widgets. Only counts while `widget_graph` is not `off`. | 0.5 to 4 times | `1` |
 | `widget_countdown_zoom` | **Countdown.** On top of the size of all widgets. Only counts while `widget_countdown` is not `off`. | 0.5 to 4 times | `1` |
+| `widget_todo_zoom` | **To do.** On top of the size of all widgets. Only counts while `widget_todo` is not `off`. | 0.5 to 4 times | `1` |
+| `widget_timer_zoom` | **Timer.** On top of the size of all widgets. Only counts while `widget_timer` is not `off`. | 0.5 to 4 times | `1` |
+| `widget_weather_zoom` | **Weather.** On top of the size of all widgets. Only counts while `widget_weather` is not `off`. | 0.5 to 4 times | `1` |
+| `widget_keys_zoom` | **Shortcuts.** On top of the size of all widgets. Only counts while `widget_keys` is not `off`. | 0.5 to 4 times | `1` |
 
 ### Rune, PC, graph and countdown
 
@@ -262,6 +270,20 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `widget_notes_file` 🔨 | **Notes file.** The text file that the notes show. A path; one without a / at the start is beside the config file. Only counts while `widget_notes` is not `off`. | text | `notes.txt` |
 | `widget_picture_file` | **Picture.** The picture that is turned into letters. A picture file (needs ImageMagick), or your own art in a .txt file. Only counts while `widget_picture` is not `off`. | one of the drawings (see [Wallpaper and Snow](Wallpaper-and-Snow.md)), or a file | *nothing* |
 | `widget_picture_size` | **Height.** How many lines of letters it has. Only counts while `widget_picture` is not `off`. | 4 to 50 lines | `12` |
+
+### To do, timer, weather, shortcuts
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `widget_todo_lines` | **Longest list.** The rest is counted below. Only counts while `widget_todo` is not `off`. | 3 to 40 lines | `12` |
+| `widget_todo_done` | **Show what is done.** Until you press [clear done]. Only counts while `widget_todo` is not `off`. | `on` or `off` | `on` |
+| `widget_todo_file` 🔨 | **File of the list.** A text file, or Markdown with - [ ] in front. A path; one without a / at the start is beside the config file. Only counts while `widget_todo` is not `off`. | text | `todo.txt` |
+| `widget_timer_minutes` | **Time to work.** A shortcut can start it, too. Only counts while `widget_timer` is not `off`. | 1 to 180 minutes | `25` |
+| `widget_timer_break` | **Break.** Begins by itself when the time is up. Only counts while `widget_timer` is not `off`. | 0 to 60 minutes; 0 means none | `5` |
+| `widget_weather_place` | **Place.** A city. Only this name is sent to open-meteo.com. A city, or two numbers such as 21.03,105.85. Only counts while `widget_weather` is not `off`. | text | *none yet* |
+| `widget_weather_units` | **Degrees.** Fahrenheit comes with miles. Only counts while `widget_weather` is not `off`. | `celsius`, `fahrenheit` | `celsius` |
+| `widget_weather_days` | **Days to come.** A line for each of them. Only counts while `widget_weather` is not `off`. | 0 to 6; 0 means none | `3` |
+| `widget_keys_show` 🔨 | **Shortcuts on it.** What they do, with commas. The same words as in bind, such as apps, close, workspace 1. Only counts while `widget_keys` is not `off`. | text | `apps, terminal, browser, files, windows, close, float, maximize, overview, control, screenshot, settings, lock, power` |
 
 ### Widgets of your own
 

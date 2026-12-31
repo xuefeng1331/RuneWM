@@ -50,6 +50,8 @@ Works. When RuneWM runs next to another desktop, file dialogs of Flatpak apps st
 Some things need the password of an administrator: installing software, changing the clock, mounting a drive. RuneWM asks for it itself, in a window that
 looks like the lock screen. It says what is wanted and who wants it. **Allow** or Enter says yes, **Cancel** or Escape says no.
 
+![A window that asks for the password before software is installed](images/password.webp)
+
 - Nothing else gets a key while it is open, not even a game. The desktop behind it gets darker.
 - Can more than one account say yes? The arrows beside the name choose between them.
 - Two programs ask at once? They wait in line.

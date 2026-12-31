@@ -62,6 +62,8 @@ because a lock that nobody can open is no fun.
 
 > Three wrong passwords in a row block your account for ten minutes on many systems. That's PAM again, and the lock screen shows you what it says.
 
+The window that asks for your password when a program needs more rights is described in [Apps and Games](Apps-and-Games.md#passwords).
+
 ## I like my old one
 
 Any program that speaks `ext-session-lock-v1` works, such as `hyprlock` or `swaylock`:

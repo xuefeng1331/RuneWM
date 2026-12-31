@@ -111,6 +111,8 @@ pub enum Action {
     Control,
     /// brings the dock, or uses what is at that place in it, counted from 1
     Dock(usize),
+    /// starts and stops it, or winds it up
+    Timer(bool),
     /// the screen stays on and nothing locks, or no longer
     Awake,
     Zoom(Zoom),
@@ -311,6 +313,7 @@ impl Rune {
             (Action::Overview, _) => self.toggle_map(),
             (Action::WalkBar, _) => self.walk_bar(),
             (Action::Dock(which), _) => self.dock_key(which),
+            (Action::Timer(again), _) => if again { self.wind_timer() } else { self.turn_timer() },
             (Action::Control, _) => self.open_menu(Kind::Drop(BarPart::Control)),
             (Action::Awake, _) => self.toggle_awake(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),

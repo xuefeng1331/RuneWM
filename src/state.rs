@@ -166,7 +166,7 @@ pub struct Rune {
     /// what the pointer was last seen on
     pub hover: Hit,
     /// the next picture of an animated cursor is on its way, or the next bit of snow
-    pub timers: [bool; 6],
+    pub timers: [bool; 7],
     /// a key being held down for one of our own menus or actions
     pub repeat: Option<(Keycode, RegistrationToken)>,
     pub poke_stats: Option<Poke>,
@@ -243,6 +243,8 @@ pub struct Rune {
     pub dock: crate::dock::Dock,
     /// the user's own widgets
     pub widgets: Vec<crate::modules::Module>,
+    /// asks for the weather, if there is one
+    pub weather: Vec<crate::modules::Module>,
     /// the pointer is in a corner that does something
     pub corner: bool,
     /// fingers that move over a touchpad
@@ -397,10 +399,11 @@ impl Rune {
             news: News::default(),
             drag: None,
             hover: Hit::Nothing,
-            timers: [false; 6],
+            timers: [false; 7],
             desk: Default::default(),
             dock: Default::default(),
             widgets: Vec::new(),
+            weather: Vec::new(),
             corner: false,
             swipe: None,
             paper_since: Duration::ZERO,
@@ -547,6 +550,10 @@ impl Rune {
         }
         if self.config.widgets.own != old.widgets.own {
             self.start_widgets();
+        }
+        let sky = |c: &Config| (crate::widgets::is_on(&c.widgets, crate::widgets::Which::Weather), c.widgets.weather_place.clone(), c.widgets.weather_units);
+        if sky(&self.config) != sky(&old) {
+            self.start_weather();
         }
         // nearly everything there has a say in how it looks
         self.start_desk();

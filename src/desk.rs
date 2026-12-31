@@ -62,13 +62,14 @@ pub type Landing = (Option<PathBuf>, Point<i32, Logical>);
 #[derive(Default)]
 pub struct Desk {
     ask: Option<mpsc::Sender<Ask>>,
-    found: Found,
+    pub found: Found,
     /// where each of the files is, in columns and rows; nothing if there is no room for it
     places: Vec<Option<(i32, i32)>>,
     /// where the user put them
     kept: HashMap<String, (i32, i32)>,
     pub picked: HashSet<PathBuf>,
     held: Option<Held>,
+    pub timer: crate::handy::Clockwork,
     /// the icons in the hand can also go into an app
     pub offers: bool,
     pub takes: Option<Landing>,
@@ -190,15 +191,16 @@ pub fn word(path: &Path) -> String {
 }
 
 /// Where a path from the settings leads.
-fn full(path: &str) -> PathBuf {
+pub fn full(path: &str) -> PathBuf {
     crate::source::path(path, &Config::dir())
 }
 
 fn wanted(config: &Config) -> Option<Wanted> {
     let (icons, set) = (&config.icons, &config.widgets);
-    let on = |which| WIDGETS.iter().position(|(.., w)| *w == which).is_some_and(|i| set.places[i] != Place::Off);
+    let on = |which| widgets::is_on(set, which);
     let folder = icons.on.then(|| if icons.folder.is_empty() { files::usual_folder() } else { full(&icons.folder) });
     let notes = on(Which::Notes).then(|| full(&set.notes_file));
+    let tasks = on(Which::Todo).then(|| full(&set.todo_file));
     let art = (on(Which::Picture) && !set.picture_file.is_empty()).then(|| {
         let mut look = config.look.clone();
         // the art of a wallpaper, only smaller; its age doesn't matter
@@ -206,10 +208,10 @@ fn wanted(config: &Config) -> Option<Wanted> {
         look.wallpaper_as = crate::config::Paper::Letters;
         (Box::new(look), set.picture_size * 2 + 6, set.picture_size)
     });
-    (folder.is_some() || notes.is_some() || art.is_some()).then(|| Wanted {
+    (folder.is_some() || notes.is_some() || tasks.is_some() || art.is_some()).then(|| Wanted {
         folder, hidden: icons.hidden, home: icons.home, trash: icons.trash,
         pictures: (icons.look == IconLook::Pictures).then(|| (icons.size as f32 * zoom()).round() as i32),
-        terminal: config.terminal.clone(), notes, art,
+        terminal: config.terminal.clone(), notes, tasks, art,
     })
 }
 
@@ -620,6 +622,7 @@ impl Rune {
                 }
                 self.spawn(&format!("xdg-open {}", word(&path)));
             }
+            Which::Keys => self.act(Act::Page("Shortcuts")),
             Which::Own(i) => if let Some(own) = self.config.widgets.own.get(i).filter(|o| !o.click.is_empty()) { self.spawn(&own.click) },
             _ => {}
         }
@@ -812,6 +815,7 @@ impl Rune {
         let dress = self.desk.dress.as_deref().unwrap_or(&self.config);
         let facts = Facts {
             config: dress, stats: &self.ui.stats, player: self.player.as_ref(), notes: &self.desk.found.notes, art: self.desk.found.art.as_ref(), own: &self.widgets,
+            tasks: &self.desk.found.tasks, timer: &self.desk.timer, weather: self.weather.first(), now,
         };
         let set = &self.config.widgets;
         // a clock that shows seconds
@@ -852,6 +856,11 @@ impl Rune {
             let what = (self.config.look.stamp, &file.name, file.kind, file.full, file.strange, picked, hot == Some(i), file.picture.as_ref().map(|p| (p.len(), std::sync::Arc::as_ptr(p) as usize)));
             self.desk.icons.entry(file.path.clone()).or_default()
                 .show(what, || icon(file, (picked, hot == Some(i)), slots.size, &self.config.icons, &self.config.look, &self.desk.art, &mut self.fonts));
+        }
+        if self.desk.timer.runs() && widgets::is_on(&self.config.widgets, Which::Timer) {
+            // when the second is over
+            let left = self.desk.timer.left(now, &self.config.widgets);
+            self.wake_in(6, Duration::from_millis(left.subsec_millis() as u64 + 1));
         }
         if ticks {
             self.wake_in(4, Duration::from_millis(1000 - now.subsec_millis() as u64 % 1000));

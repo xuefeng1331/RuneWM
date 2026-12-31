@@ -83,6 +83,7 @@ $ runewm msg events
 | `settings` | some setting changed |
 | `share` | somebody starts or stops watching your screen |
 | `notification` | a notification comes. It says which app and what the title is |
+| `timer` | the [timer](Desktop-Icons-and-Widgets.md#the-timer) is over, or its break |
 | `quit` | RuneWM ends |
 
 `window` is there when it's about a window.

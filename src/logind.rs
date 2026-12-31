@@ -132,6 +132,8 @@ impl Rune {
             News::Sleep(false) => {
                 self.touched();
                 self.hold_sleep();
+                // it may be another day
+                self.start_weather();
             }
             News::Sleep(true) => if self.config.look.gate.sleep {
                 self.lock_now();

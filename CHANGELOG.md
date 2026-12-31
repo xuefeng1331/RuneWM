@@ -7,9 +7,11 @@ The commits and the dates are the real ones. Yes, most of this happened in very 
 
 - The control center. `Super+A`, or its new button in the bar: tiles to switch things on and off, sliders, your music, what you missed, and a row of buttons. You choose what is in it, and you can make tiles of your own.
 - A dock, on any side of the screen, with icons that are typed in letters. Drag things into it, around in it and out of it. It's off until you turn it on, on the page **Dock** of the settings.
+- Four new widgets: a to-do list you tick off with a click, a timer with breaks, the weather in letters, and the shortcuts you want to learn.
 - **Stay awake**: a tile and a shortcut (`awake`). Nothing locks and the screen stays on, until you turn it off.
 - RuneWM asks for your password itself when a program needs more rights. The window says what is wanted and who wants it. Its place, its rune and the way it opens are yours to change.
 - Closing that window doesn't count as a wrong password. With most others it does, and three of those lock your account for ten minutes.
+- Saving the settings keeps the rights of the file. Before, a private one could be read by others afterwards.
 - A start that falls into the moment when another desktop is leaving tries again now, instead of giving up.
 
 ## 1.1.0 (not out yet)

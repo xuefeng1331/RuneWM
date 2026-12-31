@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{Align, Degrees, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     control::TileStyle,
     dock::{DockAgain, DockAt, DockHide, DockIcons, DockLook, DockMarks, DockOpen, DockStart},
@@ -334,6 +334,10 @@ pub const PAGES: &[Page] = &[
             widget("widget_pc", "This PC", "The logo, and what is in your computer"),
             widget("widget_graph", "Graph", "Processor, memory or network over the last minutes"),
             widget("widget_countdown", "Countdown", "The days until something you are waiting for"),
+            widget("widget_todo", "To do", "A list to tick off"),
+            widget("widget_timer", "Timer", "Some time to work, then a break"),
+            widget("widget_weather", "Weather", "Now and the next days, from open-meteo.com"),
+            widget("widget_keys", "Shortcuts", "The ones you want to learn"),
         ]),
         g("Look of the widgets", &[
             s("widget_frame", "Frame", Names(WidgetFrame::NAMES), "The same frame as windows, a plain panel, or only the text"),
@@ -353,6 +357,8 @@ pub const PAGES: &[Page] = &[
             zoom("widget_notes_zoom", "Notes", "widget_notes!=off"), zoom("widget_picture_zoom", "Letterscape", "widget_picture!=off"),
             zoom("widget_rune_zoom", "Rune of the day", "widget_rune!=off"), zoom("widget_pc_zoom", "This PC", "widget_pc!=off"),
             zoom("widget_graph_zoom", "Graph", "widget_graph!=off"), zoom("widget_countdown_zoom", "Countdown", "widget_countdown!=off"),
+            zoom("widget_todo_zoom", "To do", "widget_todo!=off"), zoom("widget_timer_zoom", "Timer", "widget_timer!=off"),
+            zoom("widget_weather_zoom", "Weather", "widget_weather!=off"), zoom("widget_keys_zoom", "Shortcuts", "widget_keys!=off"),
         ]),
         g("Rune, PC, graph and countdown", &[
             s("widget_rune_letter", "Rune", Ideas(&["", "ᚠ", "ᚢ", "ᚦ", "ᚨ", "ᚱ", "ᚲ", "ᚷ", "ᚹ", "ᚺ", "ᚾ", "ᛁ", "ᛃ", "ᛇ", "ᛈ", "ᛉ", "ᛊ", "ᛏ", "ᛒ", "ᛖ", "ᛗ", "ᛚ", "ᛜ", "ᛞ", "ᛟ"]),
@@ -380,6 +386,20 @@ pub const PAGES: &[Page] = &[
             s("widget_picture_file", "Picture", Pick(List::Pictures), "The picture that is turned into letters").when("widget_picture!=off")
                 .note("a picture file (needs ImageMagick), or your own art in a .txt file"),
             s("widget_picture_size", "Height", n(4.0, 50.0, 2.0, "lines"), "How many lines of letters it has").when("widget_picture!=off"),
+        ]),
+        g("To do, timer, weather, shortcuts", &[
+            s("widget_todo_lines", "Longest list", n(3.0, 40.0, 1.0, "lines"), "The rest is counted below").when("widget_todo!=off"),
+            s("widget_todo_done", "Show what is done", ON, "Until you press [clear done]").when("widget_todo!=off"),
+            s("widget_todo_file", "File of the list", Text, "A text file, or Markdown with - [ ] in front").when("widget_todo!=off")
+                .note("a path; one without a / at the start is beside the config file").expert(),
+            s("widget_timer_minutes", "Time to work", n(1.0, 180.0, 1.0, "min"), "A shortcut can start it, too").when("widget_timer!=off"),
+            s("widget_timer_break", "Break", n(0.0, 60.0, 1.0, "min|none"), "Begins by itself when the time is up").when("widget_timer!=off"),
+            s("widget_weather_place", "Place", Text, "A city. Only this name is sent to open-meteo.com").empty("none yet").when("widget_weather!=off")
+                .note("a city, or two numbers such as 21.03,105.85"),
+            s("widget_weather_units", "Degrees", Names(Degrees::NAMES), "Fahrenheit comes with miles").when("widget_weather!=off"),
+            s("widget_weather_days", "Days to come", n(0.0, 6.0, 1.0, "|none"), "A line for each of them").when("widget_weather!=off"),
+            s("widget_keys_show", "Shortcuts on it", Text, "What they do, with commas").when("widget_keys!=off").expert()
+                .note("the same words as in bind, such as apps, close, workspace 1"),
         ]),
         g("Widgets of your own", &[
             s("widget", "Widget", Lines, "A name, a place, seconds, and a command to show").expert()

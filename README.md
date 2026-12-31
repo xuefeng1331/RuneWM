@@ -129,12 +129,13 @@ music and a calendar. Turn on what you need.
 
 Files, folders and apps can lie on the wallpaper, drawn with letters if you like. Drag them into apps, or drag files out of apps onto the desktop.
 Right click an empty spot for everything else: a big clock, a calendar,
-notes, what your computer is up to, or a widget of your own.
+notes, a to-do list, a timer, the weather, or a widget of your own.
 
 ```
 widget_clock = top
 widget_countdown = bottomleft
-widget = weather topright 1800 curl -s 'wttr.in/?0QF'
+widget_weather = topright
+widget_weather_place = Hanoi
 corner_topleft = apps
 ```
 

@@ -57,6 +57,7 @@ Everything here turns on one thing. If it's missing, only that thing doesn't wor
 | `grim`, `slurp`, `wl-clipboard`, `libnotify`, `xdg-user-dirs` | screenshots |
 | `xdg-desktop-portal`, `xdg-desktop-portal-gtk` | file dialogs in some apps, and sharing the screen |
 | `imagemagick`, `librsvg` | your own pictures as wallpaper, SVG icons |
+| `curl` | the weather widget |
 | `power-profiles-daemon` | power saver, balanced and performance |
 | `accountsservice` | your name and picture, on the page **Account** and the login screen |
 | `kitty`, `chromium`, `dolphin` | the usual terminal, browser and file manager. [Pick others](The-Settings-Window.md) if you like |

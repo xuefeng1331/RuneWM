@@ -175,6 +175,8 @@ The first line makes the Super key open the app menu, like on other desktops.
 | `control` | Open the control center |
 | `awake` | Stay awake: no lock and no dark screen, on or off |
 | `dock` | Show the dock if it hides, or hide it again |
+| `timer` | Start the timer, or stop it |
+| `timer reset` | Wind the timer up again |
 | `bar` | Walk along the bar with the arrow keys |
 | `power` | Lock, sleep or shut down |
 | `lock` | Lock the screen |

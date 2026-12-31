@@ -225,6 +225,8 @@ pub fn wrap(text: &str, cols: i32) -> Vec<String> {
 
 /// The card that asks about a new screen setting.
 const TRIAL: u32 = u32::MAX - 1;
+/// From here on they are RuneWM's own, which quiet hours don't stop.
+const OURS: u32 = u32::MAX - 3;
 
 /// One that went away without being clicked.
 pub struct Past {
@@ -543,7 +545,7 @@ impl Rune {
 
     fn add_note(&mut self, mut message: Message) {
         // our own are answers to something the user just did
-        let ours = message.id >= TRIAL - 1;
+        let ours = message.id >= OURS;
         if !ours {
             self.announce("notification", Some(crate::news::One { app: message.app.clone(), title: message.summary.clone(), ..Default::default() }));
         }
@@ -567,7 +569,7 @@ impl Rune {
             ms => Some((ms as u64).max(1000)),
         };
         // the last one of the same program makes room
-        let same = |n: &&Note| n.message.app == message.app && n.id() != id && n.id() < TRIAL - 1;
+        let same = |n: &&Note| n.message.app == message.app && n.id() != id && n.id() < OURS;
         // but a warning only for another warning
         let same = |n: &&Note| same(n) && (message.critical || !n.message.critical);
         if set.group && !ours && !message.app.is_empty() && let Some(old) = self.ui.notes.iter().find(same) {
@@ -593,7 +595,7 @@ impl Rune {
         // a program gone wild can't bury the screen
         while self.ui.notes.len() > self.config.cards.most.max(1) as usize {
             // what asks something, and warnings, stay longer than the rest
-            let can_go = |n: &&Note| !n.message.critical && n.id() < TRIAL - 1 && n.id() != id;
+            let can_go = |n: &&Note| !n.message.critical && n.id() < OURS && n.id() != id;
             // nobody but the user answers the question about the screen
             let must_go = |n: &&Note| n.id() != TRIAL && n.id() != id;
             let Some(oldest) = self.ui.notes.iter().find(can_go).or_else(|| self.ui.notes.iter().find(must_go)).map(Note::id) else { break };
@@ -696,6 +698,11 @@ impl Rune {
         self.add_note(Message { id: u32::MAX - 2, app: "RuneWM".into(), summary: summary.into(), body: body.into(), critical: true, timeout: -1, ..Default::default() });
     }
 
+    /// The timer is over; it stays until somebody has seen it.
+    pub fn ring(&mut self, summary: &str, body: &str) {
+        self.add_note(Message { id: OURS, app: "Timer".into(), summary: summary.into(), body: body.into(), timeout: 0, ..Default::default() });
+    }
+
     /// Asks whether the new look of the screen is any good. No answer is a no.
     pub fn ask_to_keep(&mut self) {
         let button = |key: &str, label: &str| (key.to_string(), label.to_string());
@@ -712,7 +719,7 @@ impl Rune {
         }
         let (note, now) = (self.ui.notes.remove(i), self.time());
         // our own are old news by then
-        if matches!(why, Gone::Expired) && id < TRIAL - 1 {
+        if matches!(why, Gone::Expired) && id < OURS {
             self.keep_note(&note.message, note.stamp);
         }
         if self.config.look.cards().1 != Effect::Off && note.rect.size.w > 0 {

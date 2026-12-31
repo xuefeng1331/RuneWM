@@ -73,6 +73,7 @@ named!(TitleBold { Active = "active", Always = "always", Never = "never" });
 named!(ShadowOf { All = "all", Active = "active", Floating = "floating" });
 named!(/// The frame of menus, notifications and widgets.
     PanelFrame { Same = "same", Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
+named!(Degrees { Celsius = "celsius", Fahrenheit = "fahrenheit" });
 named!(NoteClick { Open = "open", Close = "close" });
 named!(Buttons { Icons = "icons", Dots = "dots", Text = "text", Off = "off" });
 named!(Side { Right = "right", Left = "left" });
@@ -775,9 +776,9 @@ pub struct OwnWidget {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Widgets {
     /// in the order of `widgets::WIDGETS`
-    pub places: [Place; 10],
+    pub places: [Place; 14],
     /// how big each of them is, on top of `size`
-    pub zooms: [f32; 10],
+    pub zooms: [f32; 14],
     pub size: f32,
     pub titles: bool,
     /// instead of the accents of the theme
@@ -809,6 +810,18 @@ pub struct Widgets {
     pub graph_size: (i32, i32),
     pub countdown_to: String,
     pub countdown_text: String,
+    pub todo_file: String,
+    pub todo_lines: i32,
+    /// what is done stays on it
+    pub todo_done: bool,
+    /// minutes
+    pub timer_minutes: i32,
+    pub timer_break: i32,
+    pub weather_place: String,
+    pub weather_units: Degrees,
+    pub weather_days: i32,
+    /// what the shortcuts on it do, with commas
+    pub keys_show: String,
     pub own: Vec<OwnWidget>,
     /// by the name of a widget: its accent, its text, and what is behind
     pub dress: Vec<(String, Vec<Rgb>)>,
@@ -829,11 +842,14 @@ impl Default for Icons {
 impl Default for Widgets {
     fn default() -> Self {
         Self {
-            places: [Place::Off; 10], zooms: [1.0; 10], size: 1.0, titles: true, colors: Blend::default(), gap: 20, margin: 24, frame: WidgetFrame::Frame, opacity: 100, fixed: false,
+            places: [Place::Off; 14], zooms: [1.0; 14], size: 1.0, titles: true, colors: Blend::default(), gap: 20, margin: 24, frame: WidgetFrame::Frame, opacity: 100, fixed: false,
             clock_style: ClockStyle::Blocks, clock_size: 1, clock_text: "%H:%M".into(), clock_date: "%A, %d %B".into(), clock_letter: "█".into(),
             notes_file: "notes.txt".into(), picture_file: String::new(), picture_size: 12,
             rune_letter: String::new(), rune_size: 10, pc_logo: true, graph_of: GraphOf::Cpu, graph_size: (40, 6),
-            countdown_to: "01-01".into(), countdown_text: "the new year".into(), own: Vec::new(), dress: Vec::new(),
+            countdown_to: "01-01".into(), countdown_text: "the new year".into(),
+            todo_file: "todo.txt".into(), todo_lines: 12, todo_done: true, timer_minutes: 25, timer_break: 5,
+            weather_place: String::new(), weather_units: Degrees::Celsius, weather_days: 3,
+            keys_show: "apps, terminal, browser, files, windows, close, float, maximize, overview, control, screenshot, settings, lock, power".into(), own: Vec::new(), dress: Vec::new(),
         }
     }
 }
@@ -1550,6 +1566,9 @@ fields! {
     "widget_rune_letter" => widgets.rune_letter, "widget_rune_size" => widgets.rune_size, "widget_pc_logo" => widgets.pc_logo,
     "widget_graph_of" => widgets.graph_of, "widget_graph_width" => widgets.graph_size.0, "widget_graph_height" => widgets.graph_size.1,
     "widget_countdown_to" => widgets.countdown_to, "widget_countdown_text" => widgets.countdown_text,
+    "widget_todo_file" => widgets.todo_file, "widget_todo_lines" => widgets.todo_lines, "widget_todo_done" => widgets.todo_done,
+    "widget_timer_minutes" => widgets.timer_minutes, "widget_timer_break" => widgets.timer_break, "widget_weather_place" => widgets.weather_place,
+    "widget_weather_units" => widgets.weather_units, "widget_weather_days" => widgets.weather_days, "widget_keys_show" => widgets.keys_show,
     "wallpaper_folder" => paper_folder, "wallpaper_every" => paper_every, "wallpaper_order" => paper_order,
     "wallpaper_size" => look.wallpaper_size, "wallpaper_fit" => look.wallpaper_fit, "wallpaper_keep" => look.wallpaper_keep,
     "wallpaper_colors" => look.wallpaper_colors, "wallpaper_dim" => look.wallpaper_dim, "wallpaper_moves" => look.wallpaper_moves,
@@ -2308,20 +2327,15 @@ impl Config {
     }
 
     pub fn rewrite(change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
-        // through a link, for people who keep their settings somewhere else
         let path = Self::path();
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
         let old = match std::fs::read_to_string(&path) {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => template(),
             other => other?,
         };
-        // never half a file, whatever happens meanwhile
-        let new = path.with_extension("new");
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(&new, change(&old))?;
-        std::fs::rename(new, path)
+        source::save(&path, &change(&old))
     }
 }
 

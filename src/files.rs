@@ -92,6 +92,9 @@ impl File {
 }
 
 /// What the desktop needs to know.
+/// Nobody writes more than this on a widget.
+pub const LINES: usize = 200;
+
 #[derive(Clone, PartialEq)]
 pub struct Wanted {
     /// nothing if there are no icons
@@ -103,6 +106,8 @@ pub struct Wanted {
     pub pictures: Option<i32>,
     pub terminal: String,
     pub notes: Option<PathBuf>,
+    /// the list of what is to do
+    pub tasks: Option<PathBuf>,
     /// a picture to make of letters, and how many of them
     pub art: Option<(Box<Look>, i32, i32)>,
 }
@@ -111,6 +116,7 @@ pub struct Wanted {
 pub struct Found {
     pub files: Vec<File>,
     pub notes: Vec<String>,
+    pub tasks: Vec<String>,
     pub art: Option<Grid>,
 }
 
@@ -242,7 +248,7 @@ fn named_folder(text: &str, which: &str, home: &Path) -> Option<PathBuf> {
 impl Wanted {
     fn stamps(&self) -> Vec<Option<SystemTime>> {
         let art = self.art.as_ref().map(|(look, ..)| art::file_of(look).into());
-        [self.folder.clone(), self.trash.then(trash), self.notes.clone(), art].into_iter().flatten().map(|p| changed(&p)).collect()
+        [self.folder.clone(), self.trash.then(trash), self.notes.clone(), self.tasks.clone(), art].into_iter().flatten().map(|p| changed(&p)).collect()
     }
 
     fn look(&self, store: &mut Store) -> Found {
@@ -270,7 +276,10 @@ impl Wanted {
                 file.picture = made;
             }
         }
-        let notes = self.notes.as_ref().and_then(|p| crate::source::load(p).ok()).unwrap_or_default();
+        let lines = |path: &Option<PathBuf>| {
+            let text = path.as_ref().and_then(|p| crate::source::load(p).ok()).unwrap_or_default();
+            text.lines().take(LINES).map(String::from).collect()
+        };
         let art = self.art.as_ref().and_then(|(look, cols, rows)| {
             let source = art::source(look, (*cols, *rows));
             if store.art.as_ref().is_none_or(|(old, _)| *old != source) {
@@ -279,7 +288,7 @@ impl Wanted {
             }
             store.art.as_ref().and_then(|(_, made)| made.clone())
         });
-        Found { files, notes: notes.lines().take(200).map(String::from).collect(), art }
+        Found { files, notes: lines(&self.notes), tasks: lines(&self.tasks), art }
     }
 
     fn file(&self, path: PathBuf) -> Option<File> {
@@ -563,7 +572,7 @@ mod tests {
 
         fs::write(dir.join("evil.desktop"), "[Desktop Entry]\nType=Application\nName=Nice\nExec=sh -c true\n").unwrap();
         fs::write(dir.join(".secret"), "").unwrap();
-        let mut wanted = Wanted { folder: Some(dir.clone()), hidden: false, home: true, trash: false, pictures: None, terminal: "kitty".into(), notes: None, art: None };
+        let mut wanted = Wanted { folder: Some(dir.clone()), hidden: false, home: true, trash: false, pictures: None, terminal: "kitty".into(), notes: None, tasks: None, art: None };
         let find = |w: &Wanted, name: &str| w.look(&mut Store::default()).files.into_iter().find(|f| f.name == name);
         let nice = find(&wanted, "Nice").unwrap();
         assert!(nice.strange && nice.kind == Kind::App && nice.command.as_deref() == Some("sh -c true"), "{nice:?}");

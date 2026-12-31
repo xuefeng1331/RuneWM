@@ -123,6 +123,10 @@ you first. Say **I know it, let it start** and it never asks about this one agai
 | `widget_pc` | the rock, and what is in your computer. A fastfetch that never goes away |
 | `widget_graph` | processor, memory or network over the last minutes: `widget_graph_of` |
 | `widget_countdown` | the days until something: `widget_countdown_to = 12-24` |
+| `widget_todo` | a list to tick off with the mouse |
+| `widget_timer` | time to work, then a break |
+| `widget_weather` | now and the next days, as pictures made of letters |
+| `widget_keys` | the shortcuts you want to learn |
 
 Turn them on with a right click on the desktop, **Widgets**. Then drag them where you want them. Near a corner or a side they snap to it.
 
@@ -164,6 +168,58 @@ widget_clock_date = %A, %d %B
 
 `widget_notes_file = notes.txt` 🔨 is beside your config. Any other path works too. A line that begins with `- [x]` is done, so it's shown darker.
 
+### The list
+
+![A to-do list, a timer, the weather and a list of shortcuts](images/widgets-new.webp)
+
+A click ticks something off, another click brings it back. **[+ add]** opens a line to write in. Press Enter for the next thing, and Enter on an empty line when you're done. **[clear done]** takes away what is ticked.
+
+It's a plain text file, `todo.txt` beside your config, so you can open it in any editor. `widget_todo_file` 🔨 can be your own Markdown file. RuneWM only touches the line you click:
+
+```
+# Home
+- [x] make a list
+- [ ] water the plants
+buy bread
+```
+
+`widget_todo_done = off` hides what is ticked. `widget_todo_lines = 20` makes room for people with plans.
+
+### The timer
+
+`widget_timer_minutes = 25` and `widget_timer_break = 5` are the usual ones. When the time is up it tells you, even in quiet hours, and the break starts by itself. `0` is for no break.
+
+It works without the mouse and without the widget, too:
+
+```
+bind = super+f9 = timer
+bind = super+shift+f9 = timer reset
+on = timer paplay ~/Music/gong.ogg
+```
+
+### The weather
+
+```
+widget_weather = topright
+widget_weather_place = Hanoi
+widget_weather_units = celsius
+widget_weather_days = 3
+```
+
+The weather comes from [Open-Meteo](https://open-meteo.com), which is free and needs no account. RuneWM sends them the place you typed and nothing else, twice an hour, and only while the widget is on. It never guesses where you are. If you'd rather not type your city, two numbers are fine: `21.03,105.85`.
+
+Without internet you see the last weather for up to six hours. It needs `curl`.
+
+### The shortcuts
+
+`widget_keys_show` 🔨 is what they do, with commas, in the words of [`bind`](Keybindings.md):
+
+```
+widget_keys_show = apps, terminal, close, workspace 2, dock 1
+```
+
+You never write the keys. They're taken from your shortcuts, so they're right even after you change one.
+
 ### The letterscape
 
 ```
@@ -179,15 +235,15 @@ The size is in lines of letters. A `.txt` file with your own art works as well.
 A name, a place, seconds, and a command 🔨. Whatever the command prints is on your desktop, **with its colors**.
 
 ```
-widget = weather topright 1800 curl -s 'wttr.in/?0QF'
-widget_click = weather firefox https://wttr.in
+widget = moon topright 3600 curl -s 'wttr.in/moon?F'
+widget_click = moon firefox https://wttr.in/moon
 ```
 
 More of them:
 
 ```
-# what's next in your todo list
-widget = todo bottomleft 30 head -8 ~/todo.txt
+# the last things you did in a project
+widget = work bottomleft 60 git -C ~/project log --oneline -8 --color
 
 # the biggest eaters of memory
 widget = eaters right 5 ps -eo comm,%mem --sort=-%mem | head -6

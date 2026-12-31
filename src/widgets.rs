@@ -2,10 +2,12 @@
 
 use crate::{
     canvas::{Canvas, Px, px},
-    config::{ClockStyle, Config, Look, Place, WidgetFrame, Widgets},
-    drops::Act,
+    config::{ClockStyle, Config, Degrees, Look, Place, WidgetFrame, Widgets},
+    drops::{Act, Do},
     frame,
+    handy::{Clockwork, Task, task},
     modules::Module,
+    weather::No,
     players::Player,
     stats::{Stats, clock, month, uptime},
     text::{CH, CW, Fonts, Grid, Rgb, char_cols, fit, text_cols},
@@ -39,17 +41,22 @@ pub fn dressed(config: &Config, which: Which) -> Option<Config> {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Which {
-    Clock, Calendar, System, Music, Notes, Picture, Rune, Pc, Graph, Countdown,
+    Clock, Calendar, System, Music, Notes, Picture, Rune, Pc, Graph, Countdown, Todo, Timer, Weather, Keys,
     /// one of the user's, by its place in the list
     Own(usize),
 }
 
 /// The ones that are always there, by the name of their setting. `config.widgets.places` has the same order.
-pub const WIDGETS: [(&str, &str, Which); 10] = [
+pub const WIDGETS: [(&str, &str, Which); 14] = [
     ("widget_clock", "Clock", Which::Clock), ("widget_calendar", "Calendar", Which::Calendar), ("widget_system", "System", Which::System),
     ("widget_music", "Music", Which::Music), ("widget_notes", "Notes", Which::Notes), ("widget_picture", "Letterscape", Which::Picture),
     ("widget_rune", "Rune of the day", Which::Rune), ("widget_pc", "This PC", Which::Pc), ("widget_graph", "Graph", Which::Graph), ("widget_countdown", "Countdown", Which::Countdown),
+    ("widget_todo", "To do", Which::Todo), ("widget_timer", "Timer", Which::Timer), ("widget_weather", "Weather", Which::Weather), ("widget_keys", "Shortcuts", Which::Keys),
 ];
+
+pub fn is_on(set: &Widgets, which: Which) -> bool {
+    WIDGETS.iter().zip(set.places).any(|((.., w), place)| *w == which && place != Place::Off)
+}
 
 /// Some letters that look alike.
 #[derive(Clone, PartialEq, Debug, Hash)]
@@ -84,6 +91,11 @@ pub struct Facts<'a> {
     pub notes: &'a [String],
     pub art: Option<&'a Grid>,
     pub own: &'a [Module],
+    pub tasks: &'a [String],
+    pub timer: &'a Clockwork,
+    /// nothing if nobody has said where
+    pub weather: Option<&'a Module>,
+    pub now: std::time::Duration,
 }
 
 /// How wide the ones are that would change with what they say.
@@ -249,7 +261,7 @@ impl Facts<'_> {
             Which::Countdown => {
                 let left = crate::stats::until(&set.countdown_to).unwrap_or(0);
                 let (days, hours, minutes) = (left / 86_400, left / 3600 % 24, left / 60 % 60);
-                let big = Widgets { clock_style: match set.clock_style { ClockStyle::Hands | ClockStyle::Binary => ClockStyle::Blocks, own => own }, ..set.clone() };
+                let big = Widgets { clock_style: plainer(set.clock_style), ..set.clone() };
                 sheet.lines = time(&if days > 0 { days.to_string() } else { format!("{hours}:{minutes:02}") }, &big, &self.config.look);
                 sheet.lines.push(Line::new());
                 let word = |n: i64, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
@@ -263,6 +275,33 @@ impl Facts<'_> {
                 sheet.lines.push(vec![Bit { bold: true, ..bit(set.countdown_text.clone(), t.text) }]);
                 let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0);
                 centred(&mut sheet.lines, wide.max(26));
+            }
+            Which::Todo => self.tasks_on(&mut sheet),
+            Which::Timer => {
+                let timer = self.timer;
+                sheet.title = if timer.rest { "Break".into() } else { sheet.title };
+                let left = self.timer.left(self.now, set).as_millis().div_ceil(1000);
+                let big = Widgets { clock_style: plainer(set.clock_style), ..set.clone() };
+                sheet.lines = time(&format!("{:02}:{:02}", left / 60, left % 60), &big, &self.config.look);
+                sheet.lines.push(Line::new());
+                let start = if timer.runs() { "[pause]" } else if timer.is_new() { "[start]" } else { "[go on]" };
+                let row = sheet.lines.len() as i32;
+                sheet.lines.push(vec![Bit { bold: true, ..bit(start, t.accent) }, bit("   ", t.dim), bit("[reset]", if timer.is_new() { t.dim } else { t.accent })]);
+                let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0).max(24);
+                let from = (wide - 17) / 2;
+                centred(&mut sheet.lines, wide);
+                sheet.buttons = vec![(row, from, from + 7, Act::Desk(Do::Timer)), (row, from + 10, from + 17, Act::Desk(Do::Wind))];
+            }
+            Which::Weather => self.weather_on(&mut sheet),
+            Which::Keys => {
+                let all = crate::handy::shortcuts(self.config);
+                let wide = all.iter().map(|(keys, _)| text_cols(keys)).max().unwrap_or(0);
+                sheet.lines = all.iter().map(|(keys, says)| {
+                    vec![Bit { bold: true, ..bit(keys.clone() + &" ".repeat((wide - text_cols(keys) + 2) as usize), t.accent) }, bit(fit(says, 44), t.text)]
+                }).collect();
+                if sheet.lines.is_empty() {
+                    sheet.lines = vec![vec![bit("None of these has a shortcut", t.dim)]];
+                }
             }
             Which::Own(i) => {
                 sheet.title = set.own.get(i).map_or(String::new(), |o| o.name.clone());
@@ -300,8 +339,123 @@ impl Facts<'_> {
             Which::Notes => self.notes.join("\n"),
             Which::Picture => self.art.map_or(String::new(), |g| (0..g.h).map(|y| g.row(y)).collect()),
             Which::Own(i) => self.own.get(i).map_or(String::new(), |m| m.says.clone()),
+            Which::Todo => self.tasks.join("\n"),
+            Which::Timer => format!("{} {} {} {}", self.timer.left(self.now, &self.config.widgets).as_millis().div_ceil(1000), self.timer.runs(), self.timer.rest, self.timer.is_new()),
+            // today is another day tomorrow
+            Which::Weather => self.weather.map_or(String::new(), |m| m.says.clone()) + &said("%F"),
+            Which::Keys => String::new(),
         }
     }
+
+    fn tasks_on(&self, sheet: &mut Sheet) {
+        let (t, set) = (&self.config.look.theme, &self.config.widgets);
+        let all: Vec<(usize, Task)> = self.tasks.iter().enumerate().filter_map(|(i, l)| Some((i, task(l)?))).collect();
+        let is_done = |task: &Task| matches!(task, Task::Do { done: true, .. });
+        let (done, many) = (all.iter().filter(|(_, t)| is_done(t)).count(), all.iter().filter(|(_, t)| matches!(t, Task::Do { .. })).count());
+        if many > 0 {
+            sheet.title = format!("{}, {done} of {many} done", sheet.title);
+        }
+        let mut left = all.iter().filter(|(_, t)| set.todo_done || !is_done(t));
+        while (sheet.lines.len() as i32) < set.todo_lines && let Some((i, task)) = left.next() {
+            match task {
+                Task::Head(text) => {
+                    if !sheet.lines.is_empty() {
+                        sheet.lines.push(Line::new());
+                    }
+                    sheet.lines.push(vec![Bit { bold: true, ..bit(fit(text, WIDE), t.accent2) }]);
+                }
+                Task::Do { done, text } => for (n, part) in crate::notes::wrap(text, WIDE - 4).into_iter().enumerate() {
+                    // all lines of it can be pressed
+                    sheet.buttons.push((sheet.lines.len() as i32, 0, WIDE, Act::Desk(Do::Tick(*i, self.tasks[*i].clone()))));
+                    let sign = match (n, done) { (0, true) => "[x] ", (0, false) => "[ ] ", _ => "    " };
+                    sheet.lines.push(vec![bit(sign, if *done { t.dim } else { t.accent }), bit(part, if *done { t.dim } else { t.text })]);
+                },
+            }
+        }
+        let left = left.filter(|(_, t)| !matches!(t, Task::Head(_))).count();
+        if left > 0 {
+            sheet.lines.push(vec![bit(format!("and {left} more"), t.dim)]);
+        }
+        if many == 0 {
+            sheet.lines.push(vec![bit("Nothing to do", t.dim)]);
+        }
+        sheet.lines.push(Line::new());
+        let row = sheet.lines.len() as i32;
+        let mut line = vec![Bit { bold: true, ..bit("[+ add]", t.accent) }];
+        sheet.buttons.push((row, 0, 7, Act::Desk(Do::Ask(Which::Todo))));
+        if done > 0 {
+            line.push(bit(" ".repeat(WIDE as usize - 7 - 12), t.dim));
+            line.push(bit("[clear done]", t.accent));
+            sheet.buttons.push((row, WIDE - 12, WIDE, Act::Desk(Do::Sweep)));
+        } else {
+            // so it stays as wide as it is
+            line.push(bit(" ".repeat(WIDE as usize - 7), t.dim));
+        }
+        sheet.lines.push(line);
+    }
+
+    fn weather_on(&self, sheet: &mut Sheet) {
+        let (t, set) = (&self.config.look.theme, &self.config.widgets);
+        if set.weather_place.is_empty() {
+            sheet.lines = vec![vec![bit(format!("{:<1$}", "No place yet", WIDE as usize), t.dim)], Line::new(), vec![Bit { bold: true, ..bit("[choose a place]", t.accent) }]];
+            sheet.buttons.push((2, 0, 16, Act::Desk(Do::Ask(Which::Weather))));
+            return;
+        }
+        let says = self.weather.map_or("", |m| m.says.as_str());
+        let plain = |text: &str| vec![bit(format!("{text:<0$}", WIDE as usize), t.dim)];
+        if says.is_empty() {
+            sheet.lines = vec![plain("Asking for the weather...")];
+            return;
+        }
+        let is = match crate::weather::read(says) {
+            Ok(is) => is,
+            Err(No::Answer(why)) => {
+                sheet.lines = crate::notes::wrap(&why, WIDE).iter().map(|l| plain(l)).collect();
+                return;
+            }
+            Err(No::Place(why)) => {
+                sheet.lines = crate::notes::wrap(&why, WIDE).iter().map(|l| plain(l)).collect();
+                sheet.lines.extend([Line::new(), vec![Bit { bold: true, ..bit("[choose another place]", t.accent) }]]);
+                sheet.buttons.push((sheet.lines.len() as i32 - 1, 0, 22, Act::Desk(Do::Ask(Which::Weather))));
+                return;
+            }
+        };
+        let grade = |n: f32| format!("{:.0}°", if n.round() == 0.0 { 0.0 } else { n });
+        let fahrenheit = set.weather_units == Degrees::Fahrenheit;
+        let mut beside = vec![
+            vec![Bit { bold: true, ..bit(fit(&is.place, WIDE - 14), t.text) }],
+            vec![Bit { bold: true, ..bit(format!("{} {}", grade(is.temp), crate::weather::word(is.code)), t.accent) }],
+            vec![bit(format!("feels like {}", grade(is.feels)), t.dim)],
+            vec![bit(format!("wind {:.0} {}", is.wind, if fahrenheit { "mph" } else { "km/h" }), t.dim)],
+            vec![bit(format!("humidity {:.0}%", is.wet), t.dim)],
+        ].into_iter();
+        for row in crate::weather::drawing(is.code, is.day) {
+            let mut line: Line = row.into_iter().map(|(c, kind)| {
+                Bit { bold: true, ..bit(c, match kind { crate::weather::Kind::Light => t.accent, crate::weather::Kind::Cloud => mix(t.dim, t.text, 0.5), crate::weather::Kind::Drop => t.accent2 }) }
+            }).collect();
+            line.push(bit(' ', t.dim));
+            line.extend(beside.next().unwrap_or_default());
+            let own = cols(&line);
+            line.push(bit(" ".repeat((WIDE - own).max(0) as usize), t.dim));
+            sheet.lines.push(line);
+        }
+        // the first one is today, unless the answer is from yesterday
+        let days = is.days.iter().skip(1).take(set.weather_days as usize);
+        if set.weather_days > 0 {
+            sheet.lines.push(Line::new());
+        }
+        for (day, code, high, low) in days {
+            sheet.lines.push(vec![
+                bit(format!("{day}  "), t.dim), bit(format!("{:<17}", crate::weather::word(*code)), t.text),
+                bit(format!("{:>6}", grade(*high)), t.text), bit(format!("{:>6}", grade(*low)), t.dim),
+            ]);
+        }
+    }
+}
+
+/// Numbers that aren't the time of day need digits.
+fn plainer(style: ClockStyle) -> ClockStyle {
+    match style { ClockStyle::Hands | ClockStyle::Binary => ClockStyle::Blocks, own => own }
 }
 
 /// Every line in the middle of the widest.
@@ -737,10 +891,16 @@ mod tests {
                 config.widgets.graph_of = [GraphOf::Cpu, GraphOf::Memory, GraphOf::Download, GraphOf::Upload][size as usize - 1];
                 config.widgets.rune_size = size * 9;
                 config.widgets.countdown_to = ["01-01", "2000-01-01", "2900-02-03 04:05", "nonsense"][size as usize - 1].into();
-                let facts = Facts { config: &config, stats: &stats, player, notes: &[], art: None, own: &[] };
+                let tasks = ["# Home", "- [x] a", "b"].map(String::from);
+                let facts = Facts { config: &config, stats: &stats, player, notes: &[], art: None, own: &[], tasks: &tasks[..size as usize - 1], timer: &Clockwork::default(), weather: None, now: Default::default() };
                 for (key, _, which) in WIDGETS {
                     let sheet = facts.sheet(which);
-                    assert!(!sheet.lines.is_empty() && !facts.stamp(which).is_empty() || which == Which::Music || which == Which::Notes || which == Which::Picture, "{key}");
+                    assert!(!sheet.lines.is_empty() && !facts.stamp(which).is_empty() || which == Which::Music || which == Which::Notes || [Which::Picture, Which::Todo, Which::Keys].contains(&which), "{key}");
+                    // what can be pressed is where it is written
+                    for (row, from, to, _) in &sheet.buttons {
+                        let text: Vec<char> = sheet.lines[*row as usize].iter().flat_map(|b| b.text.chars()).collect();
+                        assert!(text[*from as usize] == '[' && (text.get(*to as usize - 1) == Some(&']') || *to == WIDE), "{key} {style} {text:?}");
+                    }
                     if which == Which::Graph {
                         assert!(sheet.lines[1..=size as usize].iter().all(|l| cols(l) == 10 * size), "{key} {filled}");
                     }

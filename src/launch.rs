@@ -240,7 +240,8 @@ pub fn web(engine: &str, words: &str) -> String {
 /// Pictures of icons by their name. None is one that can't be shown.
 pub type Icons = HashMap<String, Option<Canvas>>;
 
-fn cache(name: &str) -> PathBuf {
+/// A place for things that can be made again.
+pub fn cache(name: &str) -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")).join("runewm").join(name)
 }

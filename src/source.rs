@@ -112,10 +112,23 @@ impl Source {
 pub fn load(file: &Path) -> Result<String, String> {
     match std::fs::metadata(file) {
         Ok(what) if !what.is_file() => Err("not a file".into()),
-        Ok(what) if what.len() > LONGEST => Err("too long for settings".into()),
+        Ok(what) if what.len() > LONGEST => Err("too long".into()),
         Ok(_) => std::fs::read(file).map(|text| String::from_utf8_lossy(&text).into_owned()).map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
     }
+}
+
+/// Writes a file in one go, so nobody ever sees half of it. A link stays one, and it stays as secret as it was.
+pub fn save(file: &Path, text: &str) -> std::io::Result<()> {
+    let real = file.canonicalize().unwrap_or(file.into());
+    let mut new = real.clone().into_os_string();
+    new.push(".new~");
+    std::fs::write(&new, "")?;
+    if let Ok(old) = std::fs::metadata(&real) {
+        std::fs::set_permissions(&new, old.permissions())?;
+    }
+    std::fs::write(&new, text)?;
+    std::fs::rename(&new, &real)
 }
 
 fn is_word(c: char) -> bool {

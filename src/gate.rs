@@ -934,7 +934,7 @@ impl Rune {
                         gate.dice.clear();
                     }
                     if gate.says.0.is_empty() {
-                        let no = if gate.why == Why::Ask { "That password doesn't work. Try again" } else { "That doesn't open it. Try again" };
+                        let no = if gate.why == Why::Ask { "That didn't work. Try again" } else { "That doesn't open it. Try again" };
                         gate.says = (if word == Word::Gone { "The password can't be checked right now" } else { no }.into(), true);
                     }
                 }

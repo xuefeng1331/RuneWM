@@ -19,6 +19,7 @@ mod drops;
 mod files;
 mod frame;
 mod gate;
+mod handy;
 mod handlers;
 mod ime;
 mod input;
@@ -74,6 +75,7 @@ mod tray;
 mod ui;
 mod ways;
 mod walk;
+mod weather;
 mod widgets;
 mod xwayland;
 
@@ -123,6 +125,7 @@ fn main() -> ExitCode {
         [] => run(Place::Screen, Session::Alone),
         // the lock screen asks this one about the password
         ["--ask-pam"] => std::process::exit(pam::helper()),
+        ["--weather", place, units] => std::process::exit(weather::helper(place, units)),
         // started by runewm-login
         ["--login"] => {
             login::prepare();
@@ -253,6 +256,7 @@ fn run(place: Place, session: Session) -> Result<(), Box<dyn Error>> {
     } else {
         state.start_modules();
         state.start_widgets();
+        state.start_weather();
         state.start_desk();
         state.start_lines();
         state.start_logind();

@@ -92,6 +92,15 @@ pub enum Do {
     With(usize),
     Show,
     Rename(String),
+    /// a line of the list is done, or isn't: its place, and all of it
+    Tick(usize, String),
+    /// what a widget needs to know, and the answer
+    Ask(Which),
+    Tell(Which, String),
+    Sweep,
+    /// starts the timer or stops it, and winds it up again
+    Timer,
+    Wind,
     Trash,
     EmptyTrash,
     Allow,
@@ -107,7 +116,7 @@ pub enum Do {
 
 /// What a menu of the desktop shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Page { #[default] Main, Order, With, Rename, Empty, Widgets, Send, Quit }
+pub enum Page { #[default] Main, Order, With, Rename, Empty, Widgets, Send, Quit, Ask }
 
 impl Act {
     /// The same for something that was pulled to `to` percent.
@@ -125,6 +134,7 @@ impl Act {
         match self {
             Self::Password(name, _) => Self::Password(name.clone(), text.into()),
             Self::Desk(Do::Rename(_)) => Self::Desk(Do::Rename(text.into())),
+            Self::Desk(Do::Tell(which, _)) => Self::Desk(Do::Tell(*which, text.into())),
             act => act.clone(),
         }
     }
@@ -160,6 +170,10 @@ fn widget_icon(which: Which) -> char {
         Which::Pc => '\u{f0379}',
         Which::Graph => '\u{f012a}',
         Which::Countdown => '\u{f051f}',
+        Which::Todo => '\u{f012c}',
+        Which::Timer => '\u{f13ab}',
+        Which::Weather => '\u{f0590}',
+        Which::Keys => '\u{f0634}',
         Which::Own(_) => '\u{f018d}',
     }
 }
@@ -583,12 +597,22 @@ impl Rune {
             which => WIDGETS.iter().find(|(.., w)| *w == which).map_or("Widget", |(_, name, _)| name),
         };
         let fixed = self.config.widgets.fixed;
-        (name.into(), vec![
+        if self.opened.page == Page::Ask {
+            let (title, what) = if which == Which::Weather { ("The weather of", "City") } else { ("What is to do", "Text") };
+            return (title.into(), vec![Item::act(Form::Write, '\u{f03eb}', what, "", Act::Desk(Do::Tell(which, String::new())))]);
+        }
+        let mut out = match which {
+            Which::Todo => vec![line('\u{f0257}', "Add something", "", Act::Desk(Do::Ask(which)))],
+            Which::Weather => vec![line('\u{f03eb}', "Another place", "", Act::Desk(Do::Ask(which)))],
+            _ => Vec::new(),
+        };
+        out.extend([
             line('\u{f0156}', "Take it away", "", Act::Desk(Do::Widget(which, false))),
             switch('\u{f033e}', "Lock their places", fixed, Act::Set("widget_fixed", (!fixed).to_word())),
             line('\u{f0a0a}', "All widgets", "more", Act::Desk(Do::Page(Page::Widgets))),
             line('\u{f0493}', "Widget settings", "", Act::Page("Desktop")),
-        ])
+        ]);
+        (name.into(), out)
     }
 
     /// Shows another page of the menu of the desktop that is open.
@@ -624,6 +648,23 @@ impl Rune {
                 self.close_menu();
             }
             return self.put_widget(which, place);
+        }
+        match what {
+            Do::Tick(at, line) => return self.tick(at, &line),
+            Do::Ask(which) => return self.ask_at_widget(which, Page::Ask),
+            Do::Tell(Which::Weather, place) => {
+                self.close_menu();
+                return self.change("widget_weather_place", place.trim());
+            }
+            Do::Tell(which, text) => {
+                self.add_task(&text);
+                // there may be more to write down
+                return if text.trim().is_empty() { self.close_menu() } else { self.ask_at_widget(which, Page::Ask) };
+            }
+            Do::Sweep => return self.sweep_tasks(),
+            Do::Timer => return self.turn_timer(),
+            Do::Wind => return self.wind_timer(),
+            _ => {}
         }
         let app = if let Do::With(i) = what { self.opened.apps.get(i).cloned() } else { None };
         if self.ui.menu.is_some() {

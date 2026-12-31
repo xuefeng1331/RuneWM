@@ -65,7 +65,7 @@ impl Rune {
     }
 
     /// `whole` is for all that a command prints, and not only its last line.
-    fn start_module(&self, name: &str, every: u32, command: &str, whole: bool, of: Of, i: usize) -> Module {
+    pub fn start_module(&self, name: &str, every: u32, command: &str, whole: bool, of: Of, i: usize) -> Module {
         let name = name.to_string();
         let (out, lines) = channel::channel::<String>();
         let (wake, pause) = mpsc::channel::<()>();

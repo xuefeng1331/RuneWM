@@ -50,7 +50,7 @@ def test_ask_for_a_password(n):
     heard = len(n.heard("under"))
     write(n, "wrong"), n.keys("enter")
     n.until(lambda: gate(n)[0] == "wrong", "the answer")
-    assert gate(n)[1:] == (0, "That password doesn't work. Try again"), gate(n)
+    assert gate(n)[1:] == (0, "That didn't work. Try again"), gate(n)
     assert not [l for l in n.asked() if l.startswith(("yes", "no"))], "it was over after one mistake"
     write(n, "runes"), n.keys("enter")
     said(n, "yes c1")

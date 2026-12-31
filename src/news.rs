@@ -7,8 +7,8 @@ use tracing::warn;
 use crate::state::Rune;
 
 /// What `on` can wait for.
-pub const EVENTS: [&str; 15] = [
-    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "notification", "quit",
+pub const EVENTS: [&str; 16] = [
+    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "notification", "timer", "quit",
 ];
 
 /// More programs than this in a second are a mistake, such as two of them answering each other.
