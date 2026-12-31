@@ -12,6 +12,31 @@ use crate::{
     theme::mix,
 };
 
+/// Whether one of those that are always there is called that, such as clock.
+pub fn named(name: &str) -> bool {
+    WIDGETS.iter().any(|(key, ..)| key.strip_prefix("widget_") == Some(name))
+}
+
+/// The settings with the colours that only this widget has, if it has some.
+pub fn dressed(config: &Config, which: Which) -> Option<Config> {
+    let set = &config.widgets;
+    let name = match which {
+        Which::Own(i) => set.own.get(i)?.name.as_str(),
+        _ => WIDGETS.iter().find(|(.., w)| *w == which)?.0.strip_prefix("widget_")?,
+    };
+    let colours = &set.dress.iter().find(|(n, _)| n == name)?.1;
+    let mut own = config.clone();
+    let t = &mut own.look.theme;
+    (t.accent, t.accent2) = (colours[0], colours[0]);
+    if let Some(behind) = colours.get(2) {
+        (t.surface, t.background) = (*behind, *behind);
+    }
+    if let Some(text) = colours.get(1) {
+        (t.text, t.dim) = (*text, mix(t.surface, *text, 0.6));
+    }
+    Some(own)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Which {
     Clock, Calendar, System, Music, Notes, Picture, Rune, Pc, Graph, Countdown,

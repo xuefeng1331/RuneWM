@@ -799,6 +799,8 @@ pub struct Widgets {
     pub countdown_to: String,
     pub countdown_text: String,
     pub own: Vec<OwnWidget>,
+    /// by the name of a widget: its accent, its text, and what is behind
+    pub dress: Vec<(String, Vec<Rgb>)>,
 }
 
 impl Default for Icons {
@@ -820,7 +822,7 @@ impl Default for Widgets {
             clock_style: ClockStyle::Blocks, clock_size: 1, clock_text: "%H:%M".into(), clock_date: "%A, %d %B".into(), clock_letter: "█".into(),
             notes_file: "notes.txt".into(), picture_file: String::new(), picture_size: 12,
             rune_letter: String::new(), rune_size: 10, pc_logo: true, graph_of: GraphOf::Cpu, graph_size: (40, 6),
-            countdown_to: "01-01".into(), countdown_text: "the new year".into(), own: Vec::new(),
+            countdown_to: "01-01".into(), countdown_text: "the new year".into(), own: Vec::new(), dress: Vec::new(),
         }
     }
 }
@@ -1870,12 +1872,21 @@ impl Config {
                     .ok_or(format!("widget_click needs the name of a widget of yours and a command, got {value:?}"))?;
                 own.click = command.trim().into();
             }
-            "part_color" => {
+            "part_color" | "widget_color" => {
                 let (name, rest) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
+                let (thing, first) = if key == "part_color" { ("part", "icon") } else { ("widget", "accent") };
                 let colours: Option<Vec<Rgb>> = rest.split_whitespace().map(theme::parse).collect();
                 let colours = colours.filter(|c| (1..=3).contains(&c.len()))
-                    .ok_or(format!("part_color needs the name of a part and one to three colors: its icon, its text, and what is behind it; got {value:?}"))?;
-                self.part_look(name)?.colours = colours;
+                    .ok_or(format!("{key} needs the name of a {thing} and one to three colors: its {first}, its text, and what is behind it; got {value:?}"))?;
+                if key == "part_color" {
+                    self.part_look(name)?.colours = colours;
+                } else {
+                    if !crate::widgets::named(name) && !self.widgets.own.iter().any(|o| o.name == name) {
+                        return Err(format!("there is no widget called {name:?}"));
+                    }
+                    self.widgets.dress.retain(|(n, _)| n != name);
+                    self.widgets.dress.push((name.into(), colours));
+                }
             }
             "workspace_tiling" => {
                 let (number, kind) = value.split_once(char::is_whitespace).unwrap_or((value, ""));
@@ -2095,6 +2106,7 @@ impl Config {
             "on" => then.on.clear(),
             "module" => then.look.own.clear(),
             "widget" => then.widgets.own.clear(),
+            "widget_color" => then.widgets.dress.clear(),
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
             "sign" => then.look.own_signs.clear(),
             "part_text" => then.look.bars.parts.iter_mut().for_each(|p| p.text = None),
@@ -2130,12 +2142,21 @@ impl Config {
         let lines = lines.as_slice();
         Self::rewrite(|text| {
             let mut text = with_all(text, key, lines);
-            if key == "widget" {
-                let all = self.values("widget_click");
-                let clicks: Vec<String> = all.iter().filter(|c| names.contains(&name(c))).cloned().collect();
-                return if clicks.len() < all.len() { with_all(&text, "widget_click", &clicks) } else { text };
+            // what is said about one that is gone would only be a mistake from now on
+            let about: &[&str] = match key {
+                "widget" => &["widget_click", "widget_color"],
+                "module" => &["module_click", "part_color", "part_icon", "part_text", "part_click"],
+                _ => return text,
+            };
+            for about in about {
+                let ours = |n: &str| match key { "widget" => crate::widgets::named(n), _ => MODULES.iter().any(|(m, _)| *m == n) };
+                let all: Vec<String> = self.lines.iter().filter(|(k, v, own)| k == about && *own && !v.is_empty()).map(|(_, v, _)| v.clone()).collect();
+                let left: Vec<String> = all.iter().filter(|line| names.contains(&name(line)) || ours(&name(line))).cloned().collect();
+                if left.len() < all.len() {
+                    text = with_all(&text, about, &left);
+                }
             }
-            if key != "module" {
+            if key == "widget" {
                 return text;
             }
             let mut new: Vec<&str> = names.iter().map(String::as_str).filter(|n| !self.look.own.iter().any(|o| o.name == *n)).collect();
@@ -2149,8 +2170,7 @@ impl Config {
                     text = with(&text, side, &words.join(" "));
                 }
             }
-            let clicks: Vec<String> = self.values("module_click").into_iter().filter(|c| names.contains(&name(c))).collect();
-            if clicks.len() < self.values("module_click").len() { with_all(&text, "module_click", &clicks) } else { text }
+            text
         })
     }
 
@@ -2194,7 +2214,7 @@ impl Config {
 }
 
 /// Whether a line sets `key`.
-fn sets(line: &str, key: &str) -> bool {
+pub fn sets(line: &str, key: &str) -> bool {
     line.split_once('=').is_some_and(|(k, _)| k.trim() == key)
 }
 
@@ -2247,7 +2267,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "on" => Vec::new(),
+        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

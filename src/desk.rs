@@ -825,7 +825,9 @@ impl Rune {
             let size = (set.size * own).clamp(0.25, 8.0);
             let (picture, buttons) = self.desk.pictures.entry(*which).or_default();
             picture.show((self.config.look.stamp, facts.stamp(*which)), || {
-                let sheet = facts.sheet(*which);
+                let own = widgets::dressed(dress, *which);
+                let dress = own.as_ref().unwrap_or(dress);
+                let sheet = Facts { config: dress, ..facts }.sheet(*which);
                 let rim = widgets::rim(&self.config);
                 let real = |n: i32| (n as f32 * size) as i32;
                 *buttons = sheet.buttons.iter().map(|(row, from, to, act)| (px(real(rim.0 + from * CW), real(rim.1 + row * CH - 4), real((to - from) * CW), real(CH + 8)), act.clone())).collect();

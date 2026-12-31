@@ -320,6 +320,8 @@ pub const PAGES: &[Page] = &[
             s("widget_opacity", "Opacity", n(20.0, 100.0, 5.0, "%"), "Lower lets the wallpaper shine through"),
             s("widget_size", "Size of all", n(0.5, 4.0, 0.25, "x"), "1 is as big as normal text"),
             s("widget_colors", "Colors", Text, "Two or more, instead of the accents of your theme").empty("the colors of the theme"),
+            s("widget_color", "Colors of a single widget", Lines, "Its name, then its accent, its text, and what is behind").expert()
+                .note("widget_color = clock #ff9ec4 #ffffff #201018"),
             s("widget_titles", "Titles", ON, "The name of a widget in its frame").when("widget_frame=frame"),
             s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "px"), "For those that share a corner").expert(),
             s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "px"), "How far they stay away from the edge of the screen").expert(),

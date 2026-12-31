@@ -97,7 +97,29 @@ def test_notes_and_sigil(n):
     assert n.state() is not None
 
 
+def test_one_widget_in_other_colors(n):
+    """only that one changes, and a mistake harms nothing"""
+    config = next(n.dir.rglob("runewm/config"))
+    def write(*lines):
+        config.write_text(NEW + "widget_clock = topleft\nwidget_calendar = bottomleft\n" + "".join(l + "\n" for l in lines))
+        n.until(lambda: all(l.split(" = ", 1)[1] in n.msg("get", l.split(" = ")[0]) for l in lines), lines), n.still()
+    clock, calendar = (0, 40, 500, 300), (0, 700, 500, 380)
+    n.still()
+    write()
+    before = n.pixels(*clock), n.pixels(*calendar)
+    write("widget_color = clock #ff0000 #00ff00 #0000ff")
+    after = n.pixels(*clock)
+    assert (0, 0, 255) in after and (0, 255, 0) in after and (0, 0, 255) not in before[0]
+    assert n.pixels(*calendar) == before[1], "the other one stays as it was"
+    # a wrong name or color is said, and harms nothing
+    n.expected += ["there is no widget called", "widget_color needs"]
+    config.write_text(config.read_text() + "widget_color = clok #ff0000\nwidget_color = clock red\nwidget_color = clock\n")
+    time.sleep(.5), n.still()
+    assert (0, 0, 255) in n.pixels(*clock)
+
+
 test_the_bar.nest = dict(config=NEW)
 test_a_bar_that_waits.nest = dict(config=NEW + "bar_hide = on\nbar_hide_after = 600\nbar_tips = off\n")
 test_windows_and_settings.nest = dict(config=NEW + "window_mode = free\nfloat_size = 50\n")
 test_notes_and_sigil.nest = dict(config=NEW)
+test_one_widget_in_other_colors.nest = dict(config=NEW + "widget_clock = topleft\nwidget_calendar = bottomleft\n")
