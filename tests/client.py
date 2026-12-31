@@ -13,6 +13,7 @@ a = argparse.ArgumentParser()
 a.add_argument("title")
 a.add_argument("--fixed", help="WxH that can't be changed")
 a.add_argument("--size", default="300x200")
+a.add_argument("--least", help="WxH it can't be made smaller than")
 a.add_argument("--dialog", action="store_true", help="opens a child window")
 a.add_argument("--loose", action="store_true", help="the child window doesn't keep the first one waiting")
 a.add_argument("--late", action="store_true", help="the child only says whose it is once it is open")
@@ -62,6 +63,8 @@ def on_activate(app):
         win.set_default_size(*size(args.size))
         Gtk.Settings.get_default().props.gtk_cursor_blink = False  # it fades, so no two pictures are the same
         box = Gtk.Entry(valign=Gtk.Align.END if args.corner else Gtk.Align.START, halign=Gtk.Align.END if args.corner else Gtk.Align.FILL) if args.entry else Gtk.DrawingArea(hexpand=True, vexpand=True)
+        if args.least:
+            box.set_size_request(*size(args.least))
         win.set_child(box)
         if args.entry:
             box.connect("changed", lambda e: say("text", e.get_text()))

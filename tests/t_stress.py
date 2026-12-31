@@ -194,7 +194,7 @@ def monkey(n, seed, looks=False):
     before = config.read_text()
     if looks:
         chords += [("super", "comma")] * 3 + [("right",), ("left",), ("down",), ("super", "d"), ("super", "u")] * 2
-    pick = {"theme": "yuki mocha nord tokyo gruvbox rose sakura matrix amber paper", "frame": "round square double retro", "gaps": "0 8 24 40",
+    pick = {"theme": "yuki mocha nord tokyo gruvbox rose sakura phosphor amber paper", "frame": "round square double retro", "gaps": "0 8 24 40",
             "border": "1 2 4", "bar": "top bottom off", "bar_style": "pills solid slim", "open": "runes pop slide fade off", "close": "runes pop slide fade off",
             "switch": "slide runes fade off", "wallpaper": "mountains stars runes plain /no/such", "title": "left center off", "buttons": "icons dots off",
             "animations": "on on on off", "speed": ".3 1 4"}

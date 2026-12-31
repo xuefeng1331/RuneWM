@@ -51,7 +51,7 @@ pub fn sign_of(categories: &str) -> char {
         (&["Calculator"], '\u{f00ec}'), (&["Calendar", "Clock"], '\u{f00ed}'), (&["Printing"], '\u{f042a}'),
         (&["Security"], '\u{f0498}'), (&["Monitor"], '\u{f0128}'), (&["PackageManager"], '\u{f03d3}'),
         (&["Settings", "DesktopSettings", "HardwareSettings"], '\u{f0493}'), (&["Office", "Spreadsheet", "Presentation"], '\u{f0219}'),
-        (&["Education", "Science", "Math"], '\u{f0474}'), (&["Network", "P2P", "RemoteAccess"], '\u{f06f3}'), (&["System", "Utility"], '\u{f09a0}'),
+        (&["Education", "Science", "Math"], '\u{f0474}'), (&["Network", "P2P", "RemoteAccess"], '\u{f06f3}'), (&["System", "Utility"], '\u{f05b7}'),
     ];
     signs.iter().find(|(all, _)| has(all)).map_or('\u{f08c6}', |(_, sign)| *sign)
 }

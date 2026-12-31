@@ -1362,6 +1362,8 @@ impl Rune {
 
     pub fn on_button(&mut self, button: u32, state: ButtonState, time: u32) {
         self.moved();
+        // whatever it does can be seen right away, and not with the next thing that moves
+        self.queue_redraw();
         self.leave_bar();
         self.tap = None;
         let pointer = self.pointer.clone();
@@ -1456,6 +1458,8 @@ impl Rune {
                 BarPart::Language => self.next_language(-1),
                 BarPart::Tiling => self.change_tiling(Err(-1)),
                 BarPart::Window(id) => if button == MIDDLE { self.close(*id) } else { self.open_menu(Kind::Drop(BarPart::Window(*id))) },
+                // as beside the parts
+                _ if button == RIGHT => self.act(Act::Page("Bar")),
                 _ => {}
             },
             (Hit::Bar(Some(part)), _) => match part {

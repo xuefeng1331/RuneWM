@@ -333,7 +333,13 @@ def test_app_asks_at_start(n):
     assert [l for l in n.heard("full") if l.startswith("size")] == ["size 1920 1080"], n.heard("full")
     n.keys("super", "2")
     n.app("max", "--maximized")
+    # a tile doesn't get all of it for asking, only where windows float
     w = by(n.settle())["max"]
+    assert "maximized" not in w.flags and w.w == 192
+    n.keys("super", "3")
+    n.msg("do", "set window_mode free")
+    n.app("large", "--maximized")
+    w = by(n.settle())["large"]
     assert "maximized" in w.flags and w.w == 192
 
 

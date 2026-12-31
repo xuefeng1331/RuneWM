@@ -215,7 +215,7 @@ pub const PAGES: &[Page] = &[
                 .note("a font where all letters are equally wide"),
             s("signs", "Small icons are", Names(Signs::NAMES), "In the bar, the menus, the settings and everywhere else"),
             s("sign", "Other small icons", Lines, "The name of one, and one or two letters for it").expert().note("sign = bell ♪"),
-            s("letters", "Runeset", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦", "♠♥♦♣", "アイウエオカキ"]),
+            s("letters", "Runeset", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦", "♠♥♦♣", "░▒▓█"]),
                 "The letters that windows and menus are made of as they appear").empty("ᚠᚢᚦᚨᚱᚲ, the runes"),
         ]),
         g("Day and night", &[
@@ -292,7 +292,7 @@ pub const PAGES: &[Page] = &[
     ]},
     Page { name: "Desktop", icon: '\u{f072c}', groups: &[
         g("Icons", &[
-            s("icons", "Icons", What::Switch, "Your files, folders and apps on the wallpaper"),
+            s("icons", "Show icons", What::Switch, "Your files, folders and apps on the wallpaper"),
             s("icons_look", "Look", Names(IconLook::NAMES), "Drawn with letters, simple symbols, or the usual pictures").when("icons=on")
                 .note("pictures need ImageMagick and an icon theme"),
             s("icons_size", "Size", n(24.0, 256.0, 8.0, "px"), "How big each icon is").when("icons=on"),
@@ -300,7 +300,7 @@ pub const PAGES: &[Page] = &[
             s("icons_plate", "Behind each icon", Names(Plate::NAMES), "A panel or a frame of its own for every icon").when("icons=on"),
             s("icons_mark", "Picked icons get", Names(Mark::NAMES), "Also the one under the pointer, only quieter").when("icons=on"),
             s("icons_arrive", "Icons appear", Names(Arrive::NAMES), "When the last window in front of them is gone").when("icons=on&animations=on"),
-            s("icons_open", "Open with a", Names(Clicks::NAMES), "How many clicks it takes to open something").when("icons=on")
+            s("icons_open", "Open with", Names(Clicks::NAMES), "How many clicks it takes to open something").when("icons=on")
                 .note("double or single"),
             s("icons_drawings", "Own drawings", Text, "A text file with your own icons made of letters").empty("the ones of RuneWM").when("icons=on&icons_look=letters")
                 .note("a path; the wiki shows how such a file looks").expert(),
@@ -1168,6 +1168,8 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         },
         ("title_wheel", "opacity") => "makes it see-through",
         ("title_wheel", "workspace") => "takes it to the next workspace",
+        ("icons_open", "double") => "a double click",
+        ("icons_open", "single") => "one click",
         ("dock_windows", "all") => "of all workspaces",
         ("dock_windows", "here") => "of this workspace",
         ("dock_windows", "off") => "not shown",

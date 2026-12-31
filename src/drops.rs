@@ -166,7 +166,7 @@ fn widget_icon(which: Which) -> char {
         Which::Music => '\u{f075a}',
         Which::Notes => '\u{f039a}',
         Which::Picture => '\u{f02e9}',
-        Which::Rune => '\u{f0967}',
+        Which::Rune => '\u{f01c8}',
         Which::Pc => '\u{f0379}',
         Which::Graph => '\u{f012a}',
         Which::Countdown => '\u{f051f}',
@@ -271,7 +271,7 @@ impl Rune {
             }
             out.push(switch('\u{f0403}', "Always on top", win.top, Act::Win(id, Action::Top)));
         }
-        out.push(line('\u{f05b4}', "To another workspace", "more", Act::Desk(Do::Page(Page::Send))));
+        out.push(line('\u{f0735}', "To another workspace", "more", Act::Desk(Do::Page(Page::Send))));
         out.push(Item::act(Form::Slide(self.opacity_of(id)), '\u{f05cc}', "Opacity", "", Act::See(id, 100)));
         out.push(does('\u{f0156}', "Close", "", Action::Close));
         out.push(line('\u{f068c}', "Force it to quit", "more", Act::Desk(Do::Page(Page::Quit))));
@@ -523,7 +523,7 @@ impl Rune {
                     out.push(line('\u{f04ba}', "Order of the icons", "more", Act::Desk(Do::Page(Page::Order))));
                 }
                 out.push(switch('\u{f003b}', "Icons", c.icons.on, Act::Set("icons", (!c.icons.on).to_word())));
-                out.push(line('\u{f0a0a}', "Widgets", "more", Act::Desk(Do::Page(Page::Widgets))));
+                out.push(line('\u{f056e}', "Widgets", "more", Act::Desk(Do::Page(Page::Widgets))));
                 if !c.paper_folder.is_empty() {
                     out.push(act('\u{f04ad}', "Next wallpaper", Do::NextWallpaper));
                 }
@@ -615,7 +615,7 @@ impl Rune {
         out.extend([
             line('\u{f0156}', "Take it away", "", Act::Desk(Do::Widget(which, false))),
             switch('\u{f033e}', "Lock their places", fixed, Act::Set("widget_fixed", (!fixed).to_word())),
-            line('\u{f0a0a}', "All widgets", "more", Act::Desk(Do::Page(Page::Widgets))),
+            line('\u{f056e}', "All widgets", "more", Act::Desk(Do::Page(Page::Widgets))),
             line('\u{f0493}', "Widget settings", "", Act::Page("Desktop")),
         ]);
         (name.into(), out)

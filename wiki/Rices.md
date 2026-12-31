@@ -128,14 +128,13 @@ An old green monitor, with bent glass and all. It needs the shader below as `~/.
 ![Phosphor](images/rice-phosphor.webp)
 
 ```
-theme = matrix
-wallpaper = plain
+theme = phosphor
+wallpaper = mountains
+wallpaper_dim = 45
 background = #020603
-snow = on
-snow_letters = 0 1 ｱ ｶ ｻ ﾀ ﾅ
-snow_amount = 180
-snow_speed = 3
-letters = 01アイウエオカキ
+snow = off
+letters = ░▒▓█
+runes_pattern = blinds
 
 frame = own
 frame_text = ┌─┐│┘─└│

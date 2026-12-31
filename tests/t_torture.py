@@ -306,7 +306,7 @@ for i in range(400):
 def test_shown_is_right(n):
     """What was drawn bit by bit is the same picture as one drawn in one go, whatever things look like."""
     rng = random.Random(int(os.environ.get("SEED", 0)))
-    pick = {"theme": "yuki paper matrix sakura", "frame": "round square double retro own", "radius": "-1 0 5 30", "gaps": "0 8 33", "gaps_out": "0 20", "border": "0 1 3 8",
+    pick = {"theme": "yuki paper phosphor sakura", "frame": "round square double retro own", "radius": "-1 0 5 30", "gaps": "0 8 33", "gaps_out": "0 20", "border": "0 1 3 8",
             "bar": "top bottom off", "bar_style": "pills solid slim", "behind": "color clear", "opacity": "100 70", "opacity_inactive": "100 40", "darken": "0 40",
             "shadow": "0 20 60", "title": "left center off", "buttons": "icons dots text off", "wallpaper": "mountains stars plain", "bar_opacity": "100 30"}
     whole, parts = n.dir / "whole.ppm", n.dir / "parts.ppm"

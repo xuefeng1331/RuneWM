@@ -630,3 +630,22 @@ def test_motion_of_your_own(n):
 for name, test in list(globals().items()):
     if name.startswith("test_"):
         test.nest = dict(config=NEW)
+
+
+def test_pages_come_by_themselves(n):
+    """A page stayed empty after the click until the mouse moved again."""
+    n.keys("super", "comma")
+    time.sleep(1)
+    x, y, w, h = map(int, n.raw_line("menu")[2:])
+    inside = (x + w // 4, y + h // 8, w // 6, h // 2)
+    for _ in range(2):
+        for page in ("Programs", "Shortcuts", "Bar"):
+            at = spot(n, "page " + page)[:2]
+            n.click(*at)
+            time.sleep(.7)  # nothing is asked in between: that alone would wake it up
+            first = n.pixels(*inside)
+            time.sleep(.3)
+            assert sum(sum(c) > 330 for c in first) > 300 and first == n.pixels(*inside), page
+
+
+test_pages_come_by_themselves.nest = dict(config="start =\nspeed = 4\nsnow = off\n")

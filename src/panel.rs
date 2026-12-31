@@ -548,7 +548,9 @@ impl Panel {
                 }
                 // one thing that can be there many times says what it is above all of them
                 let about = group.all.first().filter(|s| s.what == What::Lines && group.all.len() == 1).map_or("", |s| s.about);
-                if page.groups.len() > 1 || !about.is_empty() || matches!(page.name, "System" | "Looks") {
+                // nor does it say again what page this is
+                let said = rows.is_empty() && about.is_empty() && group.name == page.name;
+                if !said && (page.groups.len() > 1 || !about.is_empty() || matches!(page.name, "System" | "Looks")) {
                     rows.push(Row::Head(group.name, about));
                 }
                 rows.extend(lines);
@@ -2133,7 +2135,11 @@ impl Pen<'_> {
     /// A box with text in it, and a caret while it is being typed. `none` stands for no text at all.
     fn field(&mut self, r: Px, text: &str, none: &str, edit: Option<&Edit>, on: bool) {
         let t = &self.look.theme;
-        self.c.round(r, 7, if edit.is_some() { t.background } else { mix(t.surface, t.raised, 0.6) });
+        // darker than a choice, as the search is: here something can be written
+        self.c.round(r, 7, t.background);
+        if edit.is_none() {
+            self.c.ring(r, 7, 1, |_, _| if on { t.dim } else { t.line });
+        }
         let (x, y, cols) = (r.loc.x + 9, r.loc.y + (r.size.h - CH) / 2, (r.size.w - 18) / CW);
         let Some(edit) = edit else {
             let (text, colour) = if text.is_empty() { (none, quiet(t)) } else { (text, if on { t.text } else { mix(t.dim, t.text, 0.6) }) };

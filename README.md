@@ -180,7 +180,7 @@ snap_left = 0 0 33 100
 
 ### Themes
 
-Yuki, mocha, nord, tokyo, gruvbox, rose, sakura, matrix, amber, paper. Or change the colors in the settings and pick
+Yuki, mocha, nord, tokyo, gruvbox, rose, sakura, phosphor, amber, paper. Or change the colors in the settings and pick
 **Save the colors as a theme**. It becomes a file in `~/.config/runewm/themes/`, ready to give to a friend.
 
 ### Your own parts of the bar

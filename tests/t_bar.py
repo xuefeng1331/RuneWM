@@ -560,6 +560,9 @@ def test_right_click_on_the_bar(n):
     n.click(x, 10, RIGHT)
     n.until(lambda: n.state() is not None and "menu" in n.raw, "the settings")
     assert any(t.endswith("Place top") for *_, t in n.menu()), n.menu()
+    # and on a part that has nothing else for it
+    n.keys("esc"), n.click(*n.bar("clock"), RIGHT)
+    n.until(lambda: any(t.endswith("Place top") for *_, t in n.menu()), "the settings of the bar")
 
 
 for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_lines_leave_one_by_one, test_looks_of_the_bar, test_tips, test_menu_below_its_part, test_tray_gets_dressed]:

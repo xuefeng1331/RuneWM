@@ -404,7 +404,7 @@ impl Menu {
         let mut menu = Self {
             kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
-            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None, before: Default::default(), flow: None,
+            rect: px(0, 0, width, 0), rim, head: HEAD, anchor: None, button: None, pulls: None, before: Default::default(), flow: None,
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
@@ -433,6 +433,7 @@ impl Menu {
         let (set, count) = (&self.set, self.items.len().max(1) as i32);
         let row = set.row;
         self.places.clear();
+        self.head = if matches!(self.kind, Kind::Apps | Kind::Clips) || self.rim.1 == 0 { HEAD } else { PAD / 2 };
         let (w, h) = if let Some(panel) = &self.panel {
             panel.size
         } else if self.kind == Kind::Drop(BarPart::Control) {
@@ -493,9 +494,11 @@ impl Menu {
         if self.cells.0 == 1 && !self.cards() {
             self.cells.1 = wide - 2 * PAD;
         }
-        if self.cards() && self.kind != Kind::Apps {
+        if self.cards() && self.kind != Kind::Apps || self.head < HEAD && self.panel.is_none() {
             // in the middle of what the whole letters left
-            self.head += (high - h) / 2;
+            let down = (high - h) / 2;
+            self.head += down;
+            self.places.iter_mut().for_each(|r| r.loc.y += down);
         }
         let (w, h) = (wide + 2 * self.rim.0, high + 2 * self.rim.1);
         let end = (screen.loc.x + screen.size.w, screen.loc.y + screen.size.h);
@@ -689,7 +692,7 @@ impl Menu {
         if self.set.lines_go == LinesGo::Off || rows.len() == many || stayed == 0 {
             return;
         }
-        let time = look.menu_time as u32 * if was.is_empty() { 1 } else { 5 } / if was.is_empty() { 1 } else { 2 };
+        let time = look.menu_time as u32 * if was.is_empty() { 2 } else { 5 } / 2;
         self.flow = Some(Flow { run: Run::new(now, time, look), gone: was, from, was: rect });
     }
 

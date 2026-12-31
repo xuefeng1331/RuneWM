@@ -46,10 +46,10 @@ async fn look(bus: &Connection) -> Methods {
     if !is_there(bus, NAME).await {
         return Methods::default();
     }
-    let now = call(bus, NAME, PATH, CONTROLLER, "CurrentInputMethod", &()).await.unwrap_or_default();
+    let mut now: String = call(bus, NAME, PATH, CONTROLLER, "CurrentInputMethod", &()).await.unwrap_or_default();
     let group: String = call(bus, NAME, PATH, CONTROLLER, "CurrentInputMethodGroup", &()).await.unwrap_or_default();
     let full: zbus::Result<(String, String, String, Props, Vec<Entry>)> = call(bus, NAME, PATH, CONTROLLER, "FullInputMethodGroupInfo", &(group.as_str(),)).await;
-    let all = match full {
+    let all: Vec<Method> = match full {
         Ok((.., all)) => all.into_iter().map(|e| {
             // some have no letters of their own, but all know their language, such as vi or zh_CN
             let label = if e.4.is_empty() { e.5.split('_').next().unwrap_or_default().into() } else { e.4 };
@@ -61,6 +61,10 @@ async fn look(bus: &Connection) -> Methods {
             few.map(|(_, all)| all).unwrap_or_default().into_iter().map(|(id, _)| Method { name: id.clone(), label: String::new(), id }).collect()
         }
     };
+    // it doesn't say before something was typed somewhere; until then it is the first one
+    if now.is_empty() && let Some(first) = all.first() {
+        now = first.id.clone();
+    }
     Methods { now, all }
 }
 

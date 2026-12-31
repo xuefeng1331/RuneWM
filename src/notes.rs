@@ -364,9 +364,12 @@ impl Note {
         if set.countdown == Countdown::Letters && self.due.is_some() && !line {
             h += CH;
         }
-        // whole letters, for the frames that are made of them
-        let h = if line { 2 * CH } else { (h + CH - 1) / CH * CH };
-        self.close = if line { px(w - 34, (h - 24) / 2, 26, 24) } else { px(w - 36, 10, 26, 24) };
+        // whole letters, for the frames that are made of them, and all of it in the middle of what that leaves
+        let whole = if line { 2 * CH } else { (h + CH - 1) / CH * CH };
+        let down = if line { 0 } else { (whole - h) / 2 };
+        let (h, text, foot) = (whole, text + down, foot + down);
+        self.buttons.iter_mut().for_each(|r| r.loc.y += down);
+        self.close = if line { px(w - 34, (h - 24) / 2, 26, 24) } else { px(w - 36, 10 + down, 26, 24) };
         self.rim = frame::rim(look);
         self.rect.size = (w + 2 * self.rim.0, h + 2 * self.rim.1).into();
         // it goes down one letter after the other, so it is painted again only that often
@@ -379,7 +382,7 @@ impl Note {
         self.picture.show((look.stamp, self.stamp, hot, left_over, (w, h), set.style as u8, set.picture as u8, name), || {
             let mut c = frame::sheet(look, w, h);
             if let Some(data) = picture {
-                let at = if line { (PAD, (h - big) / 2) } else { (PAD, if named { 14 } else { 10 }) };
+                let at = if line { (PAD, (h - big) / 2) } else { (PAD, down + if named { 14 } else { 10 }) };
                 show(&mut c, fonts, (data, zoomed_picture()), at, big, (set.picture == NotePicture::Letters && !line).then_some(2), look);
             }
             if line {
@@ -395,7 +398,7 @@ impl Note {
                     c.text(fonts, x, y, &fit(&m.body.split_whitespace().collect::<Vec<_>>().join(" "), room), t.dim, false);
                 }
             } else if named {
-                c.text(fonts, left, 12, &fit(&app, cols - 4), name, false);
+                c.text(fonts, left, 12 + down, &fit(&app, cols - 4), name, false);
             }
             let lit = hot == Some(NotePart::Close);
             if lit {

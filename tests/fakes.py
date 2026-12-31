@@ -255,11 +255,12 @@ METHODS = [("keyboard-us", "Keyboard - English", "en", "en"), ("unikey", "Unikey
 
 
 class Fcitx(dbus.service.Object):
-    now = 0
+    now, used = 0, False
 
     @dbus.service.method(FCITX, out_signature="s")
     def CurrentInputMethod(self):
-        return METHODS[self.now][0]
+        # it says nothing as long as nobody has typed anything
+        return METHODS[self.now][0] if self.used else ""
 
     @dbus.service.method(FCITX, out_signature="s")
     def CurrentInputMethodGroup(self):
@@ -273,6 +274,7 @@ class Fcitx(dbus.service.Object):
     @dbus.service.method(FCITX, in_signature="s")
     def SetCurrentIM(self, id):
         log("use", id)
+        self.used = True
         self.now = [m[0] for m in METHODS].index(id)
 
     @dbus.service.method(FCITX)
