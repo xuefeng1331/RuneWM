@@ -165,7 +165,9 @@ def test_own_colours_become_a_theme(n):
     write_name("berry")
     assert "theme = berry" in saved(n) and not any(l.startswith("accent") for l in saved(n)), saved(n)
     n.keys("home")
-    assert value(n, "Theme") == "berry" and value(n, "Accent") == "#ff0000", rows(n)
+    assert value(n, "Theme") == "berry", rows(n)
+    mark(n, "Accent")
+    assert value(n, "Accent") == "#ff0000", rows(n)
     # whoever writes the file by hand sees it at once
     file = n.dir / "home/.config/runewm/themes/berry"
     file.write_text(file.read_text().replace("#ff0000", "#00ff00"))
@@ -206,9 +208,15 @@ def test_shortcut_recorder(n):
 def test_lists(n):
     n.app("a", "--fixed", "300x200")
     n.keys("super", "comma")
+    press(n, "page Bar")
+    assert not any("Add module" in r for r in rows(n)), "only runesmiths see this"
+    # a page with nothing else says so, and leads there
     press(n, "page Rules")
+    assert "Everything here is for runesmiths" in str(rows(n)) and not any("Add" in r for r in rows(n)), rows(n)
+    press(n, "top runesmith")
+    assert "runesmith = on" in saved(n) and any("Add" in r for r in rows(n)), rows(n)
     # the list has rules for the app that was in front
-    n.keys("enter")
+    n.keys("home"), n.keys("enter")
     assert any(text.startswith("pick ") and text.endswith(" always floats") for text in buttons(n)), buttons(n)
     write(n, "title:b float at 0 0"), n.keys("enter")
     assert "rule = title:b float at 0 0" in saved(n), saved(n)
@@ -217,9 +225,6 @@ def test_lists(n):
     assert "floating" in b.flags and (b.x, b.y) == (0, 2), b
     n.keys("super", "comma")
     press(n, "page Bar")
-    assert not any("Add module" in r for r in rows(n)), "only runesmiths see this"
-    press(n, "top runesmith")
-    assert "runesmith = on" in saved(n)
     n.keys("end"), n.keys("up"), n.keys("enter")
     write(n, "hey 60 echo hello"), n.keys("enter")
     assert "module = hey 60 echo hello" in saved(n), saved(n)
@@ -231,11 +236,14 @@ def test_lists(n):
     n.keys("esc")
     n.click(*n.bar("own0"))
     n.until(lambda: (n.dir / "home/poked").exists(), "the click on it")
+    # whatever is said about it goes with it, and nothing else does
+    config(n).write_text(config(n).read_text() + "part_icon = hey ᚱ\npart_text = hey ({})\npart_color = hey #ff0000\npart_click = hey right run touch x\npart_icon = clock ᚲ\n")
+    n.until(lambda: "clock ᚲ" in n.msg("get", "part_icon"), "the file to be read")
     n.keys("super", "comma")
     press(n, "page Bar")
     mark(n, "module hey")
     press(n, "remove")
-    assert not any("hey" in l for l in saved(n)), saved(n)
+    assert not any("hey" in l for l in saved(n)) and "part_icon = clock ᚲ" in saved(n), saved(n)
     n.until(lambda: n.state() is not None and "bar-own0" not in n.raw, "it to leave the bar")
 
 
@@ -288,7 +296,9 @@ def test_pick_from_a_list(n):
     press(n, "pick Only Workspaces shown")
     assert "bar_workspaces = 7" not in saved(n) and value(n, "Workspaces shown") == "5", saved(n)
     # the switch for the lines under the settings, which makes room for more
-    tall = lambda: n.menu()[4][1] - n.menu()[3][1]
+    def tall():
+        at = next(i for i, r in enumerate(rows(n)) if r[2:].startswith("Workspaces shown"))
+        return n.menu()[at + 1][1] - n.menu()[at][1]
     before = tall()
     press(n, "top descriptions")
     assert "descriptions = off" in saved(n) and (before, tall()) == (56, 34), (before, tall())
@@ -320,6 +330,30 @@ def test_reset(n):
     assert (get("gaps"), get("signature"), get("icons_size"), get("scale")) == ("8", "雪風", "64", "1") and not any(l.startswith("start") for l in saved(n)), saved(n)
     assert "Keep the screen like this?" in n.msg("state")
     assert (n.dir / "home/.local/state/runewm/before-reset").read_text().count("\n") > len(before)
+
+
+def test_undo_loses_nothing(n):
+    """words, other files and comments are back after a reset, although something was set meanwhile"""
+    get = lambda key: n.msg("get", key).strip().split(" = ")[-1]
+    (n.dir / "home/.config/runewm/rice.conf").write_text("radius = 4\naccent = #00ff00\n")
+    mine = "# my own words\n$pink = #ff9ec4\ninclude = rice.conf\naccent2 = $pink\n" + config(n).read_text()
+    config(n).write_text(mine)
+    n.until(lambda: get("radius") == "4" and get("accent2") == "#ff9ec4", "the file to be read"), n.still()
+    # a color from the other file goes back to the one of the theme, whichever that is
+    n.msg("do", "set theme nord"), n.still(), n.msg("do", "settings theme"), n.still()
+    mark(n, "Accent"), press(n, "reset"), press(n, "pick Only Accent")
+    assert "accent =" in saved(n) and get("accent") not in ("#00ff00", "#9fd8ff"), (get("accent"), saved(n))
+    press(n, "reset"), press(n, "pick Undo the last reset")
+    assert get("accent") == "#00ff00", saved(n)
+    n.msg("do", "set theme"), n.still()
+    whole = saved(n)
+    press(n, "reset"), press(n, next(b for b in buttons(n) if b.startswith("pick Everything"))), press(n, "pick Yes, shortcuts and programs too"), n.still()
+    assert get("radius") == "10" and not any("pink" in l for l in saved(n))
+    n.msg("do", "set gaps 17"), n.still()
+    press(n, "reset"), press(n, "pick Undo the last reset"), n.still()
+    now = saved(n)
+    assert [l for l in whole if l not in now] == [] and (get("gaps"), get("radius"), get("accent2")) == ("17", "4", "#ff9ec4"), now
+    assert not (n.dir / "home/.local/state/runewm/before-reset").exists()
 
 
 def test_sound_page(n):
