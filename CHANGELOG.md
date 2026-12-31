@@ -9,6 +9,7 @@ For the desktop you look at when no window is open.
 
 - A dock, on any side of the screen, with icons that are typed in letters. Drag things into it, around in it and out of it. It's off until you turn it on, on the page **Dock** of the settings.
 - Four new widgets: a to-do list you tick off with a click, a timer with breaks, the weather in letters, and the shortcuts you want to learn.
+- Fixed: at every lock you saw a letter for a blink, and only then your picture.
 - Fixed: right after you picked something from a list on the login screen, the button under that list missed one click.
 - Fixed: saving the settings changed who may read the file. A private one stays private now.
 

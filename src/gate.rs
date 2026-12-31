@@ -7,6 +7,7 @@ use std::{
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
+    rc::Rc,
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
 };
@@ -240,7 +241,9 @@ pub struct Gate {
     pub wanted: String,
     pub desktops: Choice,
     pub modes: Choice,
-    faces: HashMap<String, Option<Canvas>>,
+    faces: HashMap<String, Option<Rc<Canvas>>>,
+    /// how many of them have come, or are others now
+    new_faces: u32,
     /// until then nobody has to say anything
     pub free: Duration,
     pub clock: (Picture, Point<i32, Logical>),
@@ -275,7 +278,7 @@ impl Gate {
         Self {
             why, typed: String::with_capacity(LONGEST * 4), dice: Vec::new(), state: State::Waiting, says: Default::default(), asks: "Password".into(), secret: true, eager: false,
             guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, leaves: None, fresh: true, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0, early: true, message: String::new(), wanted: String::new(),
-            desktops: Choice::default(), modes: Choice::default(), faces: HashMap::new(), free: Duration::ZERO, clock: Default::default(), panel: Default::default(),
+            desktops: Choice::default(), modes: Choice::default(), faces: HashMap::new(), new_faces: 0, free: Duration::ZERO, clock: Default::default(), panel: Default::default(),
             list: Default::default(), paper: crate::text::Panel::new(), paper_is: PaperIs::There, under: Id::new(), spots: Vec::new(),
         }
     }
@@ -374,7 +377,7 @@ impl Gate {
         self.struck.take_if(|run| run.over(now));
         let turn = match self.state { State::Checking(since) if lively => Some((now.saturating_sub(since).as_millis() / TURN) as u32), _ => None };
         let lit = self.struck.map_or(0, |run| 6 - (run.at(now) * 6.0) as u32);
-        let who = (self.who, &self.people, self.faces.len());
+        let who = (self.who, &self.people, self.new_faces);
         let what = (
             (look.stamp, screen.w, screen.h, self.dice.len(), &self.dice, &self.typed.is_empty()), (turn, lit, &self.says, &self.asks, self.secret), (self.focus, self.hot, self.sure, self.open),
             (caps, language, matches!(self.state, State::Wrong)), (who.0, who.2, who.1.len()), (self.desktops.at, self.modes.at, self.desktops.all.len(), self.modes.all.len()),
@@ -767,9 +770,12 @@ impl Rune {
         info!("locking");
         let now = self.time();
         let mut gate = Gate::new(Why::Lock, hear, Run::new(now, self.config.look.gate.time as u32, &self.config.look));
-        let name = crate::pam::me().unwrap_or_default();
-        let nickname = &self.config.nickname;
-        gate.people = vec![Person { says: if nickname.is_empty() { real_name(&name) } else { nickname.clone() }, picture: picture_of(&name), name }];
+        let me = self.myself();
+        // a picture that is gone, or was made for another scale, is of no use
+        let wide = Canvas::new(FACE, FACE).data().len();
+        gate.faces = self.lock.faces.iter().filter(|(name, face)| me.picture.is_some() && **name == me.name && face.as_ref().is_some_and(|f| f.data().len() == wide))
+            .map(|(name, face)| (name.clone(), face.clone())).collect();
+        gate.people = vec![me];
         if alone {
             gate.free = now + Duration::from_secs(self.config.look.gate.grace as u64);
         }
@@ -795,7 +801,7 @@ impl Rune {
         let there = gate.came.at(self.time());
         let gone = (gate, Run::new(self.time(), look.gate.time as u32, look).after(1.0 - there));
         self.tell_locked(false);
-        self.lock = Default::default();
+        self.lock.open();
         self.lock.gone = Some(gone);
         self.last_touch = self.time();
         self.left_alone = false;
@@ -1278,18 +1284,32 @@ impl Rune {
         self.queue_redraw();
     }
 
-    /// Makes the pictures of the people as big as they are shown.
+    /// Whose screen this is.
+    fn myself(&self) -> Person {
+        let (name, nickname) = (crate::pam::me().unwrap_or_default(), &self.config.nickname);
+        Person { says: if nickname.is_empty() { real_name(&name) } else { nickname.clone() }, picture: picture_of(&name), name }
+    }
+
+    /// Makes the pictures of the people as big as they are shown. Without a lock it is only ours, for the next one.
     pub fn fetch_faces(&mut self) {
-        let Some(gate) = self.lock.gate.as_ref().filter(|_| self.config.look.gate.face == Face::Picture) else { return };
-        let all: Vec<(String, PathBuf)> = gate.people.iter().filter_map(|p| Some((p.name.clone(), p.picture.clone()?))).collect();
+        if self.config.look.gate.face != Face::Picture {
+            return;
+        }
+        let people = self.lock.gate.as_ref().map_or_else(|| vec![self.myself()], |g| g.people.clone());
+        let all: Vec<(String, PathBuf)> = people.into_iter().filter_map(|p| Some((p.name, p.picture?))).collect();
         let real = (FACE as f32 * crate::canvas::zoom()).ceil() as i32;
         let (out, news) = channel::channel::<(String, Option<Vec<u8>>)>();
         let added = self.handle.insert_source(news, |event, _, state| {
-            if let (channel::Event::Msg((name, data)), Some(gate)) = (event, state.lock.gate.as_mut()) {
+            if let channel::Event::Msg((name, data)) = event {
                 let mut canvas = Canvas::new(FACE, FACE);
-                let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d));
-                gate.faces.insert(name, fits.map(|()| canvas));
-                state.queue_redraw();
+                let face = data.filter(|d| d.len() == canvas.data().len()).map(|d| { canvas.fill(d); Rc::new(canvas) });
+                let data = |face: &Option<Rc<Canvas>>| face.as_ref().map(|c| c.data().to_vec());
+                if let Some(gate) = &mut state.lock.gate && gate.faces.get(&name).map(data) != Some(data(&face)) {
+                    gate.faces.insert(name.clone(), face.clone());
+                    gate.new_faces += 1;
+                    state.queue_redraw();
+                }
+                state.lock.faces.insert(name, face);
             }
         });
         if added.is_err() || all.is_empty() {

@@ -260,6 +260,7 @@ fn run(place: Place, session: Session) -> Result<(), Box<dyn Error>> {
         state.start_desk();
         state.start_lines();
         state.start_logind();
+        state.fetch_faces();
     }
     // in a window, the desktop around it already does these
     if session != Session::Guest && !login {

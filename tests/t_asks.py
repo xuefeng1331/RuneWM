@@ -151,6 +151,7 @@ def test_ask_and_lock(n):
     lock(n)
     n.until(lambda: n.raw_line("locked"), "the lock")
     assert gate(n)[1] == 0 and "asking" not in n.msg("state")
+    n.still()
     locked = screen(n)
     ask(n, "Another", "c2", wait=False), n.still()
     assert screen(n) == locked, "a question can be seen while it is locked"

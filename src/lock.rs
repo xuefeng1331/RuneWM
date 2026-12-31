@@ -1,5 +1,7 @@
 //! Locking the screen: our own gate, or a program such as hyprlock. While locked, nothing but that is drawn or reached.
 
+use std::{collections::HashMap, rc::Rc};
+
 use smithay::{
     delegate_session_lock,
     reexports::{
@@ -10,7 +12,7 @@ use smithay::{
 };
 use tracing::info;
 
-use crate::{gate::Gate, motion::Run, state::Rune};
+use crate::{canvas::Canvas, gate::Gate, motion::Run, state::Rune};
 
 #[derive(Default)]
 pub struct Lock {
@@ -23,6 +25,15 @@ pub struct Lock {
     pub gate: Option<Gate>,
     /// and on its way out
     pub gone: Option<(Gate, Run)>,
+    /// pictures of people from last time, so nobody sees them arrive
+    pub faces: HashMap<String, Option<Rc<Canvas>>>,
+}
+
+impl Lock {
+    /// As if nothing had ever been locked, but it still knows what people look like.
+    pub fn open(&mut self) {
+        *self = Self { faces: std::mem::take(&mut self.faces), ..Self::default() };
+    }
 }
 
 impl SessionLockHandler for Rune {
@@ -50,7 +61,7 @@ impl SessionLockHandler for Rune {
     fn unlock(&mut self) {
         info!("unlocked");
         self.tell_locked(false);
-        self.lock = Lock::default();
+        self.lock.open();
         self.refocus();
         self.pointer_moved();
     }

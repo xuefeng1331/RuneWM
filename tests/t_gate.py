@@ -41,6 +41,30 @@ def lock(n):
     n.until(lambda: gate(n), "the lock")
 
 
+def slow_pictures(n):
+    for name in "magick", "convert":
+        (n.dir / "bin" / name).write_text(f'#!/bin/sh\nsleep .5\nexec /usr/bin/{name} "$@"\n')
+        (n.dir / "bin" / name).chmod(0o755)
+
+
+def test_the_picture_is_there_at_once(n):
+    """nobody sees a letter first and then themselves"""
+    def first_and_later():
+        keys = KEYS["super"], KEYS["l"]
+        n.at_once(*(f"key {k} 1" for k in keys), f"screenshot {n.dir}/first.ppm", *(f"key {k} 0" for k in keys))
+        time.sleep(.5), n.still(), n.at_once(f"screenshot {n.dir}/later.ppm")
+        write(n, "runes"), n.keys("enter")
+        n.until(lambda: not gate(n), "the desktop")
+        # without the clock
+        cut = lambda name: b"".join((n.dir / name).read_bytes()[-1920 * 1080 * 3:][(y * 1920 + 740) * 3:(y * 1920 + 1180) * 3] for y in range(480, 760))
+        return cut("first.ppm"), cut("later.ppm")
+    time.sleep(1.5)
+    first, later = first_and_later()
+    assert len(set(first)) > 20, "there is nothing at all"
+    assert first == later, "it came later"
+    assert first_and_later()[0] == later
+
+
 def asked(n):
     path = n.dir / "asked"
     return path.read_text().splitlines() if path.exists() else []
@@ -357,6 +381,7 @@ def test_logind(n):
 for name, test in list(globals().items()):
     if name.startswith("test_"):
         test.nest = dict(config=LOOK)
+test_the_picture_is_there_at_once.nest = dict(config=LOOK, before=slow_pictures)
 test_by_itself.nest = dict(config=LOOK + "lock_after = 0.05\nlock_grace = 20\n")
 test_moves.nest = dict(config="start =\n")
 test_logind.nest = test_a_late_answer.nest = test_in_the_middle.nest = dict(config=LOOK + "lock_sleep = on\n", before=fakes("logind"))
