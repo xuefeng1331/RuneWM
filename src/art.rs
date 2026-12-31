@@ -74,6 +74,54 @@ fn drawing(look: &Look, text: &str, cols: i32, rows: i32) -> Grid {
     g
 }
 
+/// A picture file, when it was changed, and its hue if it has one. Nothing there yet: it is still looked at.
+type Hue = (String, Option<std::time::SystemTime>, Option<Option<f32>>);
+static HUES: Mutex<Vec<Hue>> = Mutex::new(Vec::new());
+
+fn changed(file: &str) -> Option<std::time::SystemTime> {
+    std::fs::metadata(file).and_then(|m| m.modified()).ok()
+}
+
+/// The main hue of the wallpaper, if it is a picture that has one, and whether it has been looked at. Until then it is the one before.
+pub fn hue(look: &Look) -> (Option<f32>, bool) {
+    if ours(&look.wallpaper) || look.wallpaper.to_lowercase().ends_with(".txt") {
+        return (None, true);
+    }
+    let file = file_of(look);
+    let when = changed(&file);
+    let all = HUES.lock().unwrap();
+    let here = all.iter().find(|(f, w, _)| *f == file && *w == when);
+    let known = here.and_then(|h| h.2).or_else(|| all.iter().rev().find_map(|h| h.2));
+    (known.flatten(), here.is_some())
+}
+
+/// Finds the hue of a picture.
+pub fn find_hue(file: String) {
+    let when = changed(&file);
+    HUES.lock().unwrap().push((file.clone(), when, None));
+    let then = ["-alpha", "off", "-resize", "64x64!", "-colorspace", "sRGB", "-depth", "8", "rgb:-"].map(String::from);
+    let found = magick(Path::new(&file), Some((64, 64)), &[], &then).ok().and_then(|out| main_hue(&out.stdout));
+    let mut all = HUES.lock().unwrap();
+    all.retain(|(f, ..)| *f != file);
+    all.push((file, when, Some(found)));
+}
+
+/// The hue most of the colour in these pixels has. Nearly grey ones don't count.
+fn main_hue(pixels: &[u8]) -> Option<f32> {
+    let mut parts = [(0.0f32, 0.0f32); 24];
+    for p in pixels.as_chunks::<3>().0 {
+        let (_, strength, hue) = crate::theme::to_oklch((p[0] as Rgb) << 16 | (p[1] as Rgb) << 8 | p[2] as Rgb);
+        if strength > 0.03 {
+            let part = &mut parts[(hue / 15.0) as usize % 24];
+            *part = (part.0 + strength * hue.to_radians().cos(), part.1 + strength * hue.to_radians().sin());
+        }
+    }
+    // with those beside it, so that one between two parts counts as well
+    let with = |i: usize| [23, 0, 1].iter().map(|by| parts[(i + by) % 24]).fold((0.0, 0.0), |a, b| (a.0 + b.0, a.1 + b.1));
+    let (x, y) = (0..24).map(with).max_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)))?;
+    (x.hypot(y) > pixels.len() as f32 / 3.0 * 0.004).then(|| y.atan2(x).to_degrees().rem_euclid(360.0))
+}
+
 /// Where the picture of a look is.
 pub fn file_of(look: &Look) -> String {
     match (look.wallpaper.strip_prefix("~/"), std::env::var("HOME")) {
@@ -590,6 +638,20 @@ fn aurora(t: &Theme, cols: i32, rows: i32, tick: u64) -> Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hues_of_pictures() {
+        let of = |colours: &[(u32, usize)]| {
+            let all: Vec<u8> = colours.iter().flat_map(|(c, n)| [(c >> 16) as u8, (c >> 8) as u8, *c as u8].repeat(*n)).collect();
+            main_hue(&all)
+        };
+        let is = |c: u32| crate::theme::to_oklch(c).2;
+        // most of it is grey, and there is more blue than orange
+        assert!((of(&[(0x808080, 900), (0x2060ff, 60), (0xff8020, 20)]).unwrap() - is(0x2060ff)).abs() < 3.0);
+        assert_eq!((of(&[(0x808080, 900)]), of(&[])), (None, None));
+        // red lies where the wheel begins and ends
+        assert!((of(&[(0xff2050, 50), (0xff2060, 50)]).unwrap() - is(0xff2058)).abs() < 5.0);
+    }
 
     #[test]
     fn fits_any_screen() {

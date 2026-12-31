@@ -44,6 +44,51 @@ pub fn named(name: &str) -> Option<Theme> {
     THEMES.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
 }
 
+/// How the user turns the colours of any theme.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tuning {
+    /// degrees on the colour wheel
+    pub hue: i32,
+    /// percent
+    pub strength: i32,
+    /// percent more or less than there is between the background and the text
+    pub contrast: i32,
+}
+
+impl Theme {
+    /// Warnings stay red whatever the hue is. `towards` is a hue the accent is to have first.
+    pub fn tuned(self, how: Tuning, towards: Option<f32>) -> Self {
+        if how == (Tuning { hue: 0, strength: 100, contrast: 0 }) && towards.is_none() {
+            return self;
+        }
+        let turn = how.hue as f32 + towards.map_or(0.0, |to| to - to_oklch(self.accent).2);
+        let middle = (to_oklch(self.background).0 + to_oklch(self.text).0) / 2.0;
+        let one = |c: Rgb, turn: f32| {
+            let (light, strength, hue) = to_oklch(c);
+            let light = middle + (light - middle) * (1.0 + how.contrast as f32 / 100.0);
+            from_oklch(light.clamp(0.0, 1.0), strength * how.strength as f32 / 100.0, hue + turn)
+        };
+        let of = |c| one(c, turn);
+        Self {
+            background: of(self.background), surface: of(self.surface), raised: of(self.raised), line: of(self.line), text: of(self.text),
+            dim: of(self.dim), accent: of(self.accent), accent2: of(self.accent2), alert: one(self.alert, 0.0),
+        }
+    }
+
+    /// Goes from one theme to another, but for the colours the user has chosen instead.
+    pub fn follow(&mut self, old: &Self, new: &Self) {
+        for (own, old, new) in [
+            (&mut self.background, old.background, new.background), (&mut self.surface, old.surface, new.surface), (&mut self.raised, old.raised, new.raised),
+            (&mut self.line, old.line, new.line), (&mut self.text, old.text, new.text), (&mut self.dim, old.dim, new.dim),
+            (&mut self.accent, old.accent, new.accent), (&mut self.accent2, old.accent2, new.accent2), (&mut self.alert, old.alert, new.alert),
+        ] {
+            if *own == old {
+                *own = new;
+            }
+        }
+    }
+}
+
 /// Where the user's own ones are, a file for each.
 pub fn folder() -> PathBuf {
     Config::dir().join("themes")
@@ -111,6 +156,20 @@ pub fn from_oklch(light: f32, strength: f32, hue: f32) -> Rgb {
     part(4.076_741_7, -3.307_711_6, 0.230_969_94) << 16 | part(-1.268_438, 2.609_757_4, -0.341_319_4) << 8 | part(-0.004_196_086_3, -0.703_418_6, 1.707_614_7)
 }
 
+/// The other way round.
+pub fn to_oklch(c: Rgb) -> (f32, f32, f32) {
+    let [r, g, b] = [16, 8, 0].map(|shift| {
+        let c = ((c >> shift) & 255) as f32 / 255.0;
+        if c <= 0.040_45 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    });
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    let light = 0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s;
+    let (a, b) = (1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s, 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s);
+    (light, a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0))
+}
+
 pub fn to_hsl(c: Rgb) -> (f32, f32, f32) {
     let [r, g, b] = [16, 8, 0].map(|shift| ((c >> shift) & 255) as f32 / 255.0);
     let (most, least) = (r.max(g).max(b), r.min(g).min(b));
@@ -149,6 +208,33 @@ pub fn parse(text: &str) -> Option<Rgb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tuned_themes() {
+        let near = |a: Rgb, b: Rgb| [16, 8, 0].iter().all(|s| ((a >> s) & 255).abs_diff((b >> s) & 255) <= 2);
+        let how = |hue, strength, contrast| Tuning { hue, strength, contrast };
+        for (name, t) in THEMES {
+            assert_eq!(t.tuned(how(0, 100, 0), None), *t);
+            // there and back is the same, and all the way around, too
+            for c in [t.background, t.surface, t.text, t.accent, t.alert] {
+                let (l, s, h) = to_oklch(c);
+                assert!(near(from_oklch(l, s, h), c), "{name}: {c:06x}");
+            }
+            assert!(near(t.tuned(how(360, 100, 0), None).accent, t.accent), "{name}");
+            let grey = t.tuned(how(0, 0, 0), None);
+            assert!(near(grey.accent, (grey.accent & 255) * 0x010101), "{name}: {:06x}", grey.accent);
+            assert_eq!(t.tuned(how(180, 100, 0), None).alert & 0xff0000, t.alert & 0xff0000);
+            let far = |t: &Theme| (light(t.text) - light(t.background)).abs();
+            assert!(far(&t.tuned(how(0, 100, -30), None)) < far(t) && far(&t.tuned(how(0, 100, 30), None)) >= far(t), "{name}");
+            // the accent takes the hue it is told to
+            let red = to_oklch(t.tuned(how(0, 100, 0), Some(30.0)).accent).2;
+            assert!((red - 30.0).abs() < 25.0, "{name}: {red}");
+        }
+        let (old, new) = (THEMES[0].1, THEMES[1].1);
+        let mut own = Theme { accent: 0x123456, ..old };
+        own.follow(&old, &new);
+        assert_eq!(own, Theme { accent: 0x123456, ..new });
+    }
 
     #[test]
     fn colours_as_light_as_each_other() {

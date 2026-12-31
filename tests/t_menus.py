@@ -165,10 +165,11 @@ def test_power_in_letters(n):
     assert [t.lstrip("*- ") for t in there if t][:4] == ["Hide", "Suspend", "Bye", "Restart"], there
     # own drawings: with spaces at the ends, very long, very wide, with nothing to see, with letters nobody has
     usual = look()[1]
+    do(n, "set power_look own")
     for own in ['" .-. \\n | OO| \\n |==| "', "a" * 3000, "\\n" * 500, "x\\n" * 500, '"   "', "雪風", "\U0001f512", "%s{user}%n", "\\"]:
         there, seen, _ = look("power_lock " + own)
         assert len([t for t in there if t]) == 5 and seen != usual, own[:20]
-    do(n, "set power_lock"), n.still()
+    do(n, "set power_lock"), do(n, "set power_look ascii"), n.still()
     assert look()[1] == usual
     # lines of three, and a word above them that knows the user
     _, _, one = look()

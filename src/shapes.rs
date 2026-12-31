@@ -85,11 +85,15 @@ impl Blend {
     }
 
     /// The colour at a part of the way, 0 to 1, for what isn't drawn by the graphics card.
+    /// One of them; the last one stands for all that aren't there.
+    pub fn nth(&self, n: usize) -> Rgb {
+        self.colours.get(n).or(self.colours.last()).map_or(0, |c| c[..3].iter().fold(0, |all, p| all << 8 | (p * 255.0).round() as u32))
+    }
+
     pub fn at(&self, along: f32) -> Rgb {
         let last = self.colours.len().saturating_sub(1);
         let step = along.clamp(0.0, 1.0) * last as f32;
-        let own = |i: usize| self.colours.get(i.min(last)).map_or(0, |c| c[..3].iter().fold(0, |all, p| all << 8 | (p * 255.0).round() as u32));
-        theme::mix(own(step as usize), own(step as usize + 1), step.fract())
+        theme::mix(self.nth(step as usize), self.nth(step as usize + 1), step.fract())
     }
 }
 

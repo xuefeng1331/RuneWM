@@ -1,10 +1,10 @@
 //! The frames around windows: the room they take, what they look like, and which part the mouse is on.
 
-use std::time::Duration;
+use std::{borrow::Cow, time::Duration};
 
 use crate::{
     canvas::{Canvas, Picture, Px, px},
-    config::{Buttons, Frame, Look, Side, Title},
+    config::{Buttons, ButtonsWhen, Frame, Look, PanelFrame, Side, Title, TitleBold},
     shapes::{Blend, Paint},
     text::{CH, CW, Fonts, Rgb, fit, text_cols},
     theme::{ink, mix},
@@ -32,7 +32,6 @@ pub struct Geo {
 
 /// from a corner to the title or the buttons
 const INDENT: i32 = 14;
-const BUTTON: i32 = 26;
 /// edges can be grabbed this far in, however thin they are
 const GRIP: i32 = 5;
 const CORNER: i32 = 30;
@@ -137,15 +136,56 @@ fn buttons(look: &Look, w: i32) -> Vec<(Part, Px)> {
     }
     let texts = labels(look);
     let cols = texts.iter().map(|t| text_cols(t)).max().unwrap_or(1);
-    let (from, wide, y) = if look.frame.written() { (gap(look) + CW, cols * CW, gap(look)) } else { (gap(look) + indent(look), BUTTON.max(cols * CW + 8), lift(look)) };
-    let order = match look.buttons_side {
-        Side::Right => [Part::Close, Part::Maximize, Part::Minimize],
-        Side::Left => [Part::Close, Part::Minimize, Part::Maximize],
-    };
+    let (from, wide, y) = if look.frame.written() { (gap(look) + CW, cols * CW, gap(look)) } else { (gap(look) + indent(look), look.buttons_width.max(cols * CW + 8), lift(look)) };
+    let mut order: Vec<Part> = look.buttons_shown.split_whitespace().map(|w| match w { "minimize" => Part::Minimize, "maximize" => Part::Maximize, _ => Part::Close }).collect();
+    if order.is_empty() {
+        order = match look.buttons_side {
+            Side::Right => vec![Part::Minimize, Part::Maximize, Part::Close],
+            Side::Left => vec![Part::Close, Part::Minimize, Part::Maximize],
+        };
+    }
+    if look.buttons_side == Side::Right {
+        order.reverse();
+    }
     order.into_iter().enumerate().map(|(i, part)| {
         let x = from + i as i32 * wide;
         (part, px(if look.buttons_side == Side::Right { w - x - wide } else { x }, y, wide, CH))
     }).collect()
+}
+
+/// Whether the buttons are painted now.
+fn seen(look: &Look, info: &Info) -> bool {
+    match look.buttons_when {
+        ButtonsWhen::Always => true,
+        ButtonsWhen::Active => info.focused,
+        ButtonsWhen::Pointer => info.hot.is_some_and(|part| !matches!(part, Part::Edge { .. })),
+    }
+}
+
+/// The user's own colour for a button.
+fn button_colour(look: &Look, part: Part) -> Option<Rgb> {
+    let all = &look.buttons_colors;
+    (!all.is_empty()).then(|| all.nth(match part { Part::Minimize => 0, Part::Maximize => 1, _ => 2 }))
+}
+
+/// What is behind a title, and its letters, as far as the user wants other ones.
+fn title_colours(look: &Look, lit: f32) -> (Option<Rgb>, Option<Rgb>) {
+    let (on, off) = (&look.title_colors, &look.title_colors_inactive);
+    let one = |n: usize| {
+        let usual = |on: bool| if n == 0 { if on { look.theme.accent } else { look.theme.surface } } else if on { ink(look.theme.accent) } else { look.theme.dim };
+        let of = |all: &Blend, on: bool| if all.colours.len() > n { all.nth(n) } else { usual(on) };
+        (on.colours.len() > n || off.colours.len() > n).then(|| mix(of(off, false), of(on, true), lit))
+    };
+    (one(0), one(1))
+}
+
+fn bold(look: &Look, focused: bool) -> bool {
+    match look.title_bold { TitleBold::Active => focused, TitleBold::Always => true, TitleBold::Never => false }
+}
+
+/// As many letters as a title may have.
+fn most(look: &Look) -> i32 {
+    if look.title_most == 0 { i32::MAX } else { look.title_most }
 }
 
 /// From where to where the title can be, inside an area this wide.
@@ -324,8 +364,34 @@ fn colour(look: &Look, focused: bool, lit: f32, line: Px, x: i32, y: i32) -> Rgb
     mix(own, 0xffffff, (1.0 - (front - way) / 0.14).max(0.0) * 0.85)
 }
 
+/// The look with the frame that menus, notifications and widgets have.
+fn panels(look: &Look) -> Cow<'_, Look> {
+    if look.panel_frame == PanelFrame::Same && look.panel_colors.is_empty() {
+        return Cow::Borrowed(look);
+    }
+    let mut own = look.clone();
+    if !look.panel_colors.is_empty() {
+        own.frame_colors = look.panel_colors.clone();
+    }
+    let frame = match look.panel_frame {
+        PanelFrame::Same => return Cow::Owned(own),
+        PanelFrame::Round => Frame::Round,
+        PanelFrame::Square => Frame::Square,
+        PanelFrame::Double => Frame::Double,
+        PanelFrame::Retro => Frame::Retro,
+        PanelFrame::Own => Frame::Own,
+    };
+    (own.frame, own.border, own.radius) = (frame, look.panel_border, look.panel_radius);
+    Cow::Owned(own)
+}
+
 /// How much the frame of one of our own panels takes on each side, and above and below.
 pub fn rim(look: &Look) -> (i32, i32) {
+    rim_as(&panels(look))
+}
+
+/// The same for the frame of a window.
+pub fn rim_as(look: &Look) -> (i32, i32) {
     if look.frame.written() { (CW, CH) } else { (0, 0) }
 }
 
@@ -335,13 +401,22 @@ pub fn sheet(look: &Look, w: i32, h: i32) -> Canvas {
 }
 
 pub fn sheet_of(look: &Look, w: i32, h: i32, zoom: f32) -> Canvas {
+    sheet_as(&panels(look), w, h, zoom)
+}
+
+pub fn sheet_as(look: &Look, w: i32, h: i32, zoom: f32) -> Canvas {
     let mut c = Canvas::zoomed(w, h, zoom);
     c.round(px(0, 0, w, h), radius(look), look.theme.surface);
     c
 }
 
-/// Gives a panel the same frame as the window with the focus, in another colour if there is one.
-pub fn framed(mut inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, fonts: &mut Fonts) -> Canvas {
+/// Gives a panel its frame, in another colour if there is one.
+pub fn framed(inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, fonts: &mut Fonts) -> Canvas {
+    framed_as(inside, title, other, &panels(look), fonts)
+}
+
+/// Gives a panel the same frame as the window with the focus.
+pub fn framed_as(mut inside: Canvas, title: &str, other: Option<Rgb>, look: &Look, fonts: &mut Fonts) -> Canvas {
     let t = &look.theme;
     if !look.frame.written() {
         let whole = px(0, 0, inside.w, inside.h);
@@ -391,21 +466,22 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
     let all = buttons(look, w);
     let (first, last) = (all.iter().map(|(_, r)| r.loc.x).min(), all.iter().map(|(_, r)| r.loc.x + r.size.w).max());
     let (from, to) = title_room(look, w);
-    if let (Some(first), Some(last)) = (first, last) {
+    let seen = seen(look, info);
+    if let (Some(first), Some(last), true) = (first, last, seen) {
         c.round(px(first, y, last - first, CH), 6, t.surface);
     }
-    for (part, r) in all {
+    for (part, r) in all.into_iter().filter(|_| seen) {
         let hot = info.hot == Some(part);
-        let back = if part == Part::Close { t.alert } else { t.accent };
+        let back = button_colour(look, part).unwrap_or(if part == Part::Close { t.alert } else { t.accent });
         let (cx, cy) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
-        let mut c_mark = mix(t.dim, t.text, lit);
+        let mut c_mark = mix(t.dim, button_colour(look, part).unwrap_or(t.text), lit);
         if look.buttons == Buttons::Dots {
-            let own = match part { Part::Close => 0xff5f57, Part::Minimize => 0xfebc2e, _ => 0x28c840 };
+            let own = button_colour(look, part).unwrap_or(match part { Part::Close => 0xff5f57, Part::Minimize => 0xfebc2e, _ => 0x28c840 });
             c.round(px(cx - 6, cy - 6, 12, 12), 6, if hot { own } else { mix(t.line, own, lit) });
             if !hot {
                 continue;
             }
-            c_mark = 0x202020;
+            c_mark = mix(own, 0x000000, 0.85);
         } else if hot {
             c.round(r, 6, back);
             c_mark = ink(back);
@@ -450,15 +526,15 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
     if look.title == Title::Off || cols < 2 || !slots.is_empty() {
         return;
     }
-    let title = fit(info.title, cols);
+    let title = fit(info.title, cols.min(most(look)));
     let wide = (text_cols(&title) + 2) * CW;
     let x = match look.title {
         Title::Center => ((w - wide) / 2).clamp(from, to - wide),
         _ => from,
     };
-    let back = mix(t.surface, t.accent, lit);
-    c.round(px(x, y, wide, CH), 6, back);
-    c.text(fonts, x + CW, y, &title, mix(t.dim, ink(t.accent), lit), info.focused);
+    let (back, front) = title_colours(look, lit);
+    c.round(px(x, y, wide, CH), 6, back.unwrap_or(mix(t.surface, t.accent, lit)));
+    c.text(fonts, x + CW, y, &title, front.unwrap_or(mix(t.dim, ink(t.accent), lit)), bold(look, info.focused));
 }
 
 /// `╔═╗` pulled out as wide as the canvas. The last one stands at the very end, wherever that is.
@@ -484,11 +560,11 @@ fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) 
     };
     let gap = gap(look);
     let all: Vec<_> = buttons(look, w + 2 * gap).into_iter().map(|(part, r)| (part, px(r.loc.x - gap, 0, r.size.w, CH))).collect();
-    for (part, r) in &all {
+    for (part, r) in all.iter().filter(|_| seen(look, info)) {
+        let own = button_colour(look, *part);
         let (front, back) = match info.hot == Some(*part) {
-            true if *part == Part::Close => (t.background, t.alert),
-            true => (t.background, t.accent),
-            false => (line, t.background),
+            true => { let back = own.unwrap_or(if *part == Part::Close { t.alert } else { t.accent }); (ink(back), back) }
+            false => (own.unwrap_or(line), t.background),
         };
         let text = label_of(look, *part);
         c.rect(px(r.loc.x, 0, r.size.w, CH), back);
@@ -508,12 +584,13 @@ fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) 
     if look.title == Title::Off || room <= 2 || !slots.is_empty() {
         return;
     }
-    let title = fit(info.title, room);
+    let title = fit(info.title, room.min(most(look)));
     if look.title == Title::Center {
         x = x.max((w / CW - text_cols(&title) - 4) / 2 * CW);
     }
+    let (back, front) = title_colours(look, if info.focused { info.lit } else { 1.0 - info.lit });
     let x = word(c, x, "[ ", line, t.background, false);
-    let x = word(c, x, &title, if info.focused { t.text } else { line }, t.background, info.focused);
+    let x = word(c, x, &title, front.unwrap_or(if info.focused { t.text } else { line }), back.unwrap_or(t.background), bold(look, info.focused));
     word(c, x, " ]", line, t.background, false);
 }
 
@@ -565,6 +642,23 @@ mod tests {
         assert_eq!((at(330), at(350), at(389), at(329)), (Some(Part::Minimize), Some(Part::Maximize), Some(Part::Close), Some(Part::Title)));
     }
 
+    #[test]
+    fn buttons_of_your_own() {
+        let order = |side, shown: &str| {
+            let l = look(|l| (l.buttons_side, l.buttons_shown) = (side, shown.into()));
+            let mut all = buttons(&l, 600);
+            all.sort_by_key(|(_, r)| r.loc.x);
+            all.into_iter().map(|(part, _)| part).collect::<Vec<_>>()
+        };
+        use Part::{Close, Maximize, Minimize};
+        assert_eq!((order(Side::Right, ""), order(Side::Left, "")), (vec![Minimize, Maximize, Close], vec![Close, Minimize, Maximize]));
+        for side in [Side::Right, Side::Left] {
+            assert_eq!((order(side, "close maximize"), order(side, "close")), (vec![Close, Maximize], vec![Close]));
+        }
+        // one that isn't there leaves its room to the title
+        assert!(title_room(&look(|l| l.buttons_shown = "close".into()), 600).1 > title_room(&Look::default(), 600).1);
+    }
+
     /// Any mix of settings and sizes has to give a frame that leaves room for the app.
     #[test]
     fn every_look_can_be_drawn() {
@@ -577,6 +671,11 @@ mod tests {
                 l.buttons = [Buttons::Icons, Buttons::Dots, Buttons::Text, Buttons::Off][i / 15 % 4];
                 l.buttons_side = [Side::Right, Side::Left][i / 60 % 2];
                 (l.gaps, l.border) = [(0, 1), (8, 2), (40, 4)][i / 120];
+                l.buttons_shown = ["", "close", "maximize minimize"][i % 7 % 3].into();
+                l.buttons_when = [ButtonsWhen::Always, ButtonsWhen::Active, ButtonsWhen::Pointer][i % 11 % 3];
+                l.title_colors = Blend::parse(["", "#ff0000", "#ff0000 #00ff00"][i % 13 % 3]).unwrap();
+                (l.title_most, l.buttons_width) = [(0, 26), (1, 80)][i % 2];
+                l.panel_frame = [PanelFrame::Same, PanelFrame::Double, PanelFrame::Retro, PanelFrame::Own][i % 4];
             });
             for size in [(120, 80), (953, 517)] {
                 let mut pieces = Default::default();
@@ -584,6 +683,8 @@ mod tests {
                     let info = Info { size, title: "雪風 — a rather long title of a window", tabs: (&some[..i % 3 * 4], i % 3), focused, maximized: i % 2 == 0, lit, hot: Some(Part::Close) };
                     draw(&mut pieces, &info, &l, &mut fonts);
                 }
+                let framed = framed(sheet(&l, 200, 100), "a title", None, &l, &mut fonts);
+                assert_eq!((framed.w, framed.h), (200 + 2 * rim(&l).0, 100 + 2 * rim(&l).1));
                 let geo = Geo::of(&l);
                 let area = px(7, 9, size.0, size.1);
                 let content = geo.content(area);

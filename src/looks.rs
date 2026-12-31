@@ -26,7 +26,7 @@ pub const BACK: &str = "back";
 /// Which groups of the settings a look is made of, and the switch that keeps it away from them.
 /// Nothing in them starts a program, so the look of somebody else is safe to put on.
 const GROUPS: &[(&str, &[&str], &str)] = &[
-    ("Theme", &["Theme", "Colors"], "look_colors"),
+    ("Theme", &["Theme", "All colors at once", "Colors"], "look_colors"),
     ("Wallpaper", &["Wallpaper", "Taking turns", "When it changes"], "look_wallpaper"),
     ("Wallpaper", &["Sigil"], "look_sigil"),
     ("Wallpaper", &["Snow"], "look_snow"),
@@ -187,10 +187,10 @@ pub fn read(text: &str) -> Result<Vec<(&'static str, String)>, String> {
 pub fn written(config: &Config, for_others: bool) -> String {
     let own_theme = for_others && theme::named(&config.look.theme_name).is_none();
     let mut usual = Config::default();
-    if let Ok(theme) = theme::load(&config.look.theme_name) && !own_theme {
+    if let Ok(theme) = config.look.base(&config.look.theme_name) && !own_theme {
         usual.look.theme = theme;
     }
-    parts().filter(|s| !(own_theme && s.key == "theme")).filter_map(|s| {
+    parts().filter(|s| !(own_theme && s.key.starts_with("theme"))).filter_map(|s| {
         let value = config.value(s.key);
         (value != usual.value(s.key)).then(|| format!("{} = {value}\n", s.key))
     }).collect()

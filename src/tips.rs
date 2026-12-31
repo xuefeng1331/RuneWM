@@ -20,7 +20,6 @@ use crate::{
 };
 
 /// how long the pointer has to rest
-const REST: Duration = Duration::from_millis(500);
 const LONGEST: i32 = 60;
 
 pub struct Tip {
@@ -128,12 +127,12 @@ impl Rune {
             }
             _ => None,
         };
-        let now = self.time();
+        let (now, rest) = (self.time(), Duration::from_millis(self.config.look.bars.tips_after as u64));
         match (&self.ui.tip, on) {
             (Some(tip), Some(on)) if tip.on == on => {}
             (before, Some(on)) => {
                 // whoever has read one doesn't wait for the next
-                let wait = if walking.is_some() || before.as_ref().is_some_and(|t| now >= t.due && !t.done) { Duration::ZERO } else { REST };
+                let wait = if walking.is_some() || before.as_ref().is_some_and(|t| now >= t.due && !t.done) { Duration::ZERO } else { rest };
                 self.ui.tip = Some(Tip { on, due: now + wait, done: false, picture: Picture::default(), rect: px(0, 0, 0, 0), says: String::new() });
                 let _ = self.handle.insert_source(Timer::from_duration(wait), move |_, _, state| {
                     if state.ui.tip.as_ref().is_some_and(|t| t.on == on) {

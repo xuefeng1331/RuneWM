@@ -257,7 +257,7 @@ impl Facts<'_> {
             }
         }
         // only a frame made of letters has room for a title; and a month without its name says nothing
-        let written = set.frame == WidgetFrame::Frame && self.config.look.frame.written();
+        let written = set.frame == WidgetFrame::Frame && frame::rim(&self.config.look).1 > 0;
         if !set.titles && !(which == Which::Calendar && !written) {
             sheet.title.clear();
         }

@@ -2,6 +2,8 @@
 
 use smithay::{backend::renderer::element::Id, utils::{Logical, Point}};
 
+use std::time::Duration;
+
 pub use crate::bar::{BarPart, Signs, bar_strip, beside_bar};
 use crate::{
     snap::Preview,
@@ -35,6 +37,8 @@ pub struct Ui {
     pub(crate) chip: (f32, usize, Option<Run>),
     /// whether a hiding bar is out, and since when
     pub bar_shown: (bool, Option<Run>),
+    /// since when the pointer is away from a bar that hides
+    pub bar_left: Option<Duration>,
     pub wallpaper: Panel,
     /// the name on the wallpaper
     pub sigil: Picture,
@@ -94,7 +98,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Self {
-            bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
+            bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), bar_left: None, wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shed: None, gauge: None, caps: false, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
             snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
@@ -111,7 +115,7 @@ impl Ui {
     pub fn sigil(&mut self, look: &Look, room: Px, fonts: &mut Fonts) -> Point<i32, Logical> {
         let size = look.signature_size;
         // never wider than the screen
-        let text = crate::text::fit(&look.signature, (((room.size.w - 60) as f32 / (CW as f32 * size)) as i32).max(1));
+        let text = crate::text::fit(&crate::stats::filled(&look.signature), (((room.size.w - 60) as f32 / (CW as f32 * size)) as i32).max(1));
         let cols = text_cols(&text).max(1);
         self.sigil.show((look.stamp, &text), || {
             let mut c = Canvas::zoomed(cols * CW + 1, CH + 1, crate::canvas::zoom() * size);

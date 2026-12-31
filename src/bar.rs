@@ -2,6 +2,8 @@
 
 use std::{rc::Rc, time::Duration};
 
+use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
+
 use crate::{
     canvas::{Canvas, Px, px},
     config::{Align, Bar, BarStyle, CpuShows, Empty, GraphStyle, Look, Marker, Module, RamShows, Shows, TitleShows},
@@ -274,6 +276,10 @@ impl Ui {
             t.text = own.colours.get(1).copied().unwrap_or(t.text);
         }
         let (module, mut bits, part) = self.plain_part(module, wm, look, &t, slots)?;
+        // an icon can become a text as well, so this one is found first
+        if let (Some(pattern), Some(Bit::Text(text, ..))) = (own.and_then(|o| o.text.as_ref()), bits.iter_mut().find(|b| matches!(b, Bit::Text(..)))) {
+            *text = pattern.replace("{}", text);
+        }
         if let (Some(icon), Some(at)) = (own.and_then(|o| o.icon.as_ref()), bits.iter().position(|b| matches!(b, Bit::Icon(..)))) {
             let Bit::Icon(_, colour) = bits[at] else { unreachable!() };
             match icon.chars().count() {
@@ -456,8 +462,11 @@ impl Ui {
         let slots = shown.len();
         let pad = match style { BarStyle::Slim => 8, BarStyle::Boxes => CW + 4, _ => 11 };
         let tight = match style { BarStyle::Slim => 0, BarStyle::Boxes => CW, _ => 3 };
-        let ruler = Ruler { side, cols: (across - 2) / CW, slots: slots as i32, slot: set.slot, icon: set.icon.min(across), tray: set.tray.min(across),
-            step: if set.graph == GraphStyle::Letters { CW } else { BARS }, pad: if side { 8 } else { pad }, tight: if side { 4 } else { tight } };
+        // names need more room than letters
+        let named = shown.iter().map(|ws| text_cols(&look.workspace_name(*ws)) * CW).max().filter(|w| *w > 2 * CW && !side && set.marker != Marker::Dots);
+        let pad = if set.pad > 0 { set.pad } else if side { 8 } else { pad };
+        let ruler = Ruler { side, cols: (across - 2) / CW, slots: slots as i32, slot: set.slot.max(named.map_or(0, |w| w + 12)), icon: set.icon.min(across), tray: set.tray.min(across),
+            step: if set.graph == GraphStyle::Letters { CW } else { BARS }, pad, tight: if side { 4 } else { tight } };
 
         let mut groups: Vec<Vec<Part>> = look.modules.iter().map(|group| group.iter().filter_map(|m| self.part(*m, wm, look, slots)).collect()).collect();
         // nobody should miss it because their bar is an older one
@@ -668,38 +677,41 @@ impl Ui {
                                     c.round(r, round, mix(t.surface, t.accent2, much));
                                 }
                             }
+                            let own = |n: usize| set.workspace_colors.colours.get(n).map(|_| set.workspace_colors.nth(n));
+                            let (current, busy, empty) = (own(0).unwrap_or(t.accent), own(1).unwrap_or(t.text), own(2).unwrap_or(t.dim));
                             let chip = slot(at + (chip * ruler.slot as f32).round() as i32, ruler.slot);
                             let (mid, dots) = ((chip.loc.x + chip.size.w / 2, chip.loc.y + chip.size.h / 2), set.marker == Marker::Dots);
                             match set.marker {
-                                Marker::Block => c.round(chip, round, t.accent),
-                                Marker::Frame => c.ring(chip, round, 2, |_, _| t.accent),
-                                Marker::Line if side => c.rect(px(top + 1, chip.loc.y + 3, 3, chip.size.h - 6), t.accent),
-                                Marker::Line => c.rect(px(chip.loc.x + 3, top + across - 3, chip.size.w - 6, 3), t.accent),
+                                Marker::Block => c.round(chip, round, current),
+                                Marker::Frame => c.ring(chip, round, 2, |_, _| current),
+                                Marker::Line if side => c.rect(px(top + 1, chip.loc.y + 3, 3, chip.size.h - 6), current),
+                                Marker::Line => c.rect(px(chip.loc.x + 3, top + across - 3, chip.size.w - 6, 3), current),
                                 Marker::Dots => {
                                     let long = (ruler.slot - 8).clamp(8, 24);
                                     let (w, h) = if side { (8, long) } else { (long, 8) };
-                                    c.round(px(mid.0 - w / 2, mid.1 - h / 2, w, h), 4, t.accent);
+                                    c.round(px(mid.0 - w / 2, mid.1 - h / 2, w, h), 4, current);
                                 }
                                 Marker::Letter => {}
                             }
                             for (i, (ws, used)) in used.iter().enumerate() {
                                 let (r, ws) = (slot(at + i as i32 * ruler.slot, ruler.slot), *ws);
                                 let (x, y) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
-                                let number = look.workspace_letters.chars().nth(ws).map_or(String::new(), String::from);
+                                let number = look.workspace_name(ws);
+                                let number = if side { fit(&number, ruler.cols.max(1)) } else { number };
                                 let from = (x - text_cols(&number) * CW / 2, y - CH / 2);
                                 if dots {
                                     let size = if *used { 8 } else { 4 };
                                     if ws != wm.ws {
-                                        c.round(px(x - size / 2, y - size / 2, size, size), size / 2, if *used { t.text } else { t.dim });
+                                        c.round(px(x - size / 2, y - size / 2, size, size), size / 2, if *used { busy } else { empty });
                                     }
                                 } else if ws == wm.ws {
-                                    c.text(fonts, from.0, from.1, &number, if set.marker == Marker::Block { ink(t.accent) } else { t.accent }, true);
+                                    c.text(fonts, from.0, from.1, &number, if set.marker == Marker::Block { ink(current) } else { current }, true);
                                 } else if *used {
-                                    c.text(fonts, from.0, from.1, &number, t.text, false);
+                                    c.text(fonts, from.0, from.1, &number, busy, false);
                                 } else if set.empty == Empty::Letter {
-                                    c.text(fonts, from.0, from.1, &number, t.dim, false);
+                                    c.text(fonts, from.0, from.1, &number, empty, false);
                                 } else {
-                                    c.round(px(x - 2, y - 2, 4, 4), 2, t.dim);
+                                    c.round(px(x - 2, y - 2, 4, 4), 2, empty);
                                 }
                             }
                         }
@@ -809,6 +821,21 @@ impl Rune {
         let menu = self.ui.menu.as_ref().is_some_and(|m| matches!(m.kind, crate::menu::Kind::Drop(_)));
         // a little further than it is, so it doesn't go while somebody aims
         let there = !look.bar_hide || menu || self.ui.walk.is_some() || edge <= if self.ui.bar_shown.0 { thick + 12 } else { 1 };
+        if there {
+            self.ui.bar_left = None;
+        } else if self.ui.bar_shown.0 && look.bars.hide_after > 0 {
+            let (now, wait) = (self.time(), Duration::from_millis(look.bars.hide_after as u64));
+            let since = *self.ui.bar_left.get_or_insert_with(|| {
+                let _ = self.handle.insert_source(Timer::from_duration(wait), |_, _, state| {
+                    state.watch_bar();
+                    TimeoutAction::Drop
+                });
+                now
+            });
+            if now < since + wait {
+                return;
+            }
+        }
         if there != self.ui.bar_shown.0 {
             self.ui.bar_shown = (there, Some(Run::new(self.time(), 200, look)));
             self.queue_redraw();

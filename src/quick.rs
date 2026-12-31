@@ -89,7 +89,7 @@ impl Ui {
             }
             Level::Language => plain('\u{f030c}', self.language.clone()),
             Level::Caps => plain('\u{f0632}', format!("Caps Lock {}", if self.caps { "on" } else { "off" })),
-            Level::Workspace => plain('\u{f1294}', format!("Workspace {}", config.look.workspace_letters.chars().nth(ws).unwrap_or('?'))),
+            Level::Workspace => plain('\u{f1294}', format!("Workspace {}", config.look.workspace_name(ws))),
         }
     }
 
@@ -139,7 +139,7 @@ impl Ui {
             let t = &look.theme;
             let mut c = frame::sheet(look, inside.0, inside.1);
             let (ink, sign) = if says.off { (t.dim, t.dim) } else { (t.text, t.accent) };
-            let hue = |along: f32| if says.off { t.dim } else { mix(t.accent, t.accent2, along) };
+            let hue = |along: f32| if says.off { t.dim } else if set.colors.is_empty() { mix(t.accent, t.accent2, along) } else { set.colors.at(along) };
             let empty = mix(t.surface, t.line, 0.8);
             let shown = step as f32 / 240.0;
             let middle = (inside.0 / 2, inside.1 / 2);
@@ -171,7 +171,9 @@ impl Ui {
                         c.text(fonts, middle.0 - CW, top + tall - (i + 1) * CH, &text, if i < lit { hue(i as f32 / many as f32) } else { empty }, i < lit);
                     }
                 }
-                c.text(fonts, middle.0 - text_cols(&says.words) * CW / 2, inside.1 - PAD - CH + 4, &says.words, ink, true);
+                if set.words {
+                    c.text(fonts, middle.0 - text_cols(&says.words) * CW / 2, inside.1 - PAD - CH + 4, &says.words, ink, true);
+                }
             } else if says.level.is_none() || set.style == QuickStyle::Number {
                 let big = if says.level.is_some() { (2 * CW, 2 * CH) } else { (CW, CH) };
                 let wide = text_cols(&says.words) * big.0;
@@ -190,7 +192,9 @@ impl Ui {
                         c.text(fonts, left + i * CW, middle.1 - CH / 2, &letter(i).to_string(), if i < lit { hue(i as f32 / set.length as f32) } else { empty }, i < lit);
                     }
                 }
-                c.text(fonts, inside.0 - PAD - text_cols(&says.words) * CW, middle.1 - CH / 2, &says.words, ink, true);
+                if set.words {
+                    c.text(fonts, inside.0 - PAD - text_cols(&says.words) * CW, middle.1 - CH / 2, &says.words, ink, true);
+                }
             }
             frame::framed(c, "", None, look, fonts)
         });
@@ -206,13 +210,13 @@ fn size(set: &Quick, says: &Says, upright: bool) -> (i32, i32) {
     let whole = |n: i32, one: i32| (n + one - 1) / one * one;
     if upright {
         // room for `muted`, whatever it says now, so nothing jumps
-        (whole(5 * CW + 2 * PAD, CW), whole(2 * PAD + 28 + set.length * CH / 2 + CH + 4, CH))
+        (whole(5 * CW + 2 * PAD, CW), whole(2 * PAD + 28 + set.length * CH / 2 + if set.words { CH + 4 } else { 0 }, CH))
     } else if says.level.is_none() {
         (whole((text_cols(&fit(&says.words, 40)) + 3) * CW + 2 * PAD, CW), 2 * CH)
     } else if set.style == QuickStyle::Number {
         ((5 * 2 + 6) * CW + 2 * CW, 3 * CH)
     } else {
-        (whole(PAD + 36 + (set.length + 6) * CW + PAD, CW), 2 * CH)
+        (whole(PAD + 36 + (set.length + if set.words { 6 } else { 0 }) * CW + PAD, CW), 2 * CH)
     }
 }
 

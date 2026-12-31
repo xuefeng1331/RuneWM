@@ -66,6 +66,13 @@ pub(crate) use named;
 named!(/// The lines around windows. Retro is brackets and double lines, own is whatever is in `frame_text`.
     Frame { Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
 named!(Title { Left = "left", Center = "center", Off = "off" });
+named!(/// When the buttons of a window can be seen. They work at any time.
+    ButtonsWhen { Always = "always", Active = "active", Pointer = "pointer" });
+named!(TitleBold { Active = "active", Always = "always", Never = "never" });
+named!(ShadowOf { All = "all", Active = "active", Floating = "floating" });
+named!(/// The frame of menus, notifications and widgets.
+    PanelFrame { Same = "same", Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
+named!(NoteClick { Open = "open", Close = "close" });
 named!(Buttons { Icons = "icons", Dots = "dots", Text = "text", Off = "off" });
 named!(Side { Right = "right", Left = "left" });
 named!(Bar { Top = "top", Bottom = "bottom", Left = "left", Right = "right", Off = "off" });
@@ -109,7 +116,7 @@ named!(AppsView { List = "list", Grid = "grid" });
 named!(AppIcons { Off = "off", Runes = "runes", Signs = "signs", Pictures = "pictures" });
 named!(AppOrder { Name = "name", Often = "often", Last = "last" });
 named!(PowerView { Row = "row", List = "list" });
-named!(PowerLook { Ascii = "ascii", Lines = "lines", Runes = "runes", Symbols = "symbols" });
+named!(PowerLook { Ascii = "ascii", Lines = "lines", Runes = "runes", Symbols = "symbols", Own = "own" });
 
 /// What the user wants to see for each entry of the power menu; nothing is the usual.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -176,6 +183,8 @@ pub struct Pointing {
     pub trail: String,
     /// in milliseconds
     pub trail_time: i32,
+    pub trail_colors: Blend,
+    pub trail_size: f32,
     pub trail_way: TrailWay,
 }
 
@@ -241,6 +250,12 @@ pub struct Cards {
     pub quiet_hours: Night,
     /// parts of the names of programs, with commas between them
     pub quiet_apps: String,
+    /// of the name of the program: usually, and in a warning. The frame of a warning has it, too
+    pub colors: Blend,
+    /// the newest one is where the first one would be
+    pub newest_first: bool,
+    /// a click only takes it away
+    pub click: NoteClick,
 }
 
 impl Default for Cards {
@@ -248,6 +263,7 @@ impl Default for Cards {
         Self {
             style: NoteStyle::Card, width: 400, lines: 5, most: 20, picture: NotePicture::Off, countdown: Countdown::Off, wait: true, own_time: true, warn_time: 0,
             group: false, gap: 0, margin: 0, quiet_full: false, quiet_hours: Night::Off, quiet_apps: String::new(),
+            colors: Blend::default(), newest_first: false, click: NoteClick::Open,
         }
     }
 }
@@ -266,11 +282,15 @@ pub struct Quick {
     pub length: i32,
     /// seconds
     pub time: f32,
+    /// from its beginning to its end; none is the accents
+    pub colors: Blend,
+    /// the number beside the level
+    pub words: bool,
 }
 
 impl Default for Quick {
     fn default() -> Self {
-        Self { show: QuickShow::Auto, of: "volume mic brightness language".into(), style: QuickStyle::Blocks, letters: "█░".into(), at: QuickAt::Bottom, length: 20, time: 1.5 }
+        Self { show: QuickShow::Auto, of: "volume mic brightness language".into(), style: QuickStyle::Blocks, letters: "█░".into(), at: QuickAt::Bottom, length: 20, time: 1.5, colors: Blend::default(), words: true }
     }
 }
 
@@ -330,6 +350,13 @@ pub struct BarLook {
     pub empty: Empty,
     /// how wide a workspace is
     pub slot: i32,
+    /// of the current one, those with windows, and those without
+    pub workspace_colors: Blend,
+    /// before and after what is in a part; 0 is as the style has it
+    pub pad: i32,
+    /// milliseconds until a tip comes, and until a bar that hides goes
+    pub tips_after: i32,
+    pub hide_after: i32,
     pub parts: Vec<PartLook>,
 }
 
@@ -339,7 +366,7 @@ impl Default for BarLook {
             length: 100, align: Align::Middle, gap: 6, radius: 8, border: 0, border_colors: Blend::default(), colors: Blend::default(), text: Blend::default(), icons: Blend::default(),
             shows: Shows::Both, bold: false, separator: String::new(), icon: 18, tray: 18, tips: true, wheel: BarWheel::Workspaces, apps_icon: "❄".into(),
             graph: GraphStyle::Bars, graph_length: 10, cpu: CpuShows::Both, ram: RamShows::Used, title: TitleShows::Title, title_length: 60,
-            marker: Marker::Block, empty: Empty::Dot, slot: 26, parts: Vec::new(),
+            marker: Marker::Block, empty: Empty::Dot, slot: 26, workspace_colors: Blend::default(), pad: 0, tips_after: 500, hide_after: 0, parts: Vec::new(),
         }
     }
 }
@@ -352,6 +379,8 @@ pub struct PartLook {
     pub colours: Vec<Rgb>,
     /// empty for none at all
     pub icon: Option<String>,
+    /// what it says, with {} where it would say something by itself
+    pub text: Option<String>,
     /// a button of the mouse, and what a key could do
     pub clicks: Vec<(&'static str, String)>,
 }
@@ -359,11 +388,32 @@ pub struct PartLook {
 pub const PART_BUTTONS: [&str; 5] = ["left", "middle", "right", "up", "down"];
 
 impl Look {
+    /// The colours of a theme as the user wants them all to be turned.
+    pub fn base(&self, name: &str) -> Result<Theme, String> {
+        let how = theme::Tuning { hue: self.theme_hue, strength: self.theme_strength, contrast: self.theme_contrast };
+        let towards = if self.theme_match { crate::art::hue(self).0 } else { None };
+        theme::load(name).map(|theme| theme.tuned(how, towards))
+    }
+
+    /// After something changed that `base` looks at. `old` is what it was before.
+    fn retune(&mut self, old: Result<Theme, String>) {
+        if let (Ok(old), Ok(new)) = (old, self.base(&self.theme_name)) {
+            self.theme.follow(&old, &new);
+        }
+    }
+
     pub fn part_name(&self, module: Module) -> &str {
         match module {
             Module::Own(i) => self.own.get(i).map_or("", |o| o.name.as_str()),
             m => MODULES.iter().find(|(_, o)| *o == m).map_or("", |(n, _)| n),
         }
+    }
+
+    /// What a workspace is called: a letter each, or words with spaces between.
+    pub fn workspace_name(&self, ws: usize) -> String {
+        let all = &self.workspace_letters;
+        let own = if all.contains(char::is_whitespace) { all.split_whitespace().nth(ws).map(String::from) } else { all.chars().nth(ws).map(String::from) };
+        own.unwrap_or_else(|| (ws + 1).to_string())
     }
 
     /// What is different about a part, if anything is.
@@ -436,7 +486,32 @@ pub struct Look {
     pub stamp: u64,
     pub theme_name: String,
     pub theme: Theme,
+    pub theme_hue: i32,
+    pub theme_strength: i32,
+    pub theme_contrast: i32,
+    /// the accent gets the main hue of the wallpaper, and the others turn with it
+    pub theme_match: bool,
     pub font: String,
+    /// what is behind a title and its letters, with the focus and without; none is the theme's
+    pub title_colors: Blend,
+    pub title_colors_inactive: Blend,
+    pub title_bold: TitleBold,
+    /// letters; 0 is as long as it needs
+    pub title_most: i32,
+    /// some of `minimize maximize close`, from left to right; empty is all of them in the usual order
+    pub buttons_shown: String,
+    pub buttons_when: ButtonsWhen,
+    pub buttons_width: i32,
+    /// minimize, maximize and close
+    pub buttons_colors: Blend,
+    /// where a shadow falls, in percent of its size: to the right, and down
+    pub shadow_right: i32,
+    pub shadow_down: i32,
+    pub shadow_of: ShadowOf,
+    pub panel_frame: PanelFrame,
+    pub panel_border: i32,
+    pub panel_radius: i32,
+    pub panel_colors: Blend,
     /// what things are made of on their way; empty is runes
     pub letters: String,
     pub signs: Signs,
@@ -776,6 +851,8 @@ pub struct Lists {
     pub apps_commands: bool,
     /// nothing, or the address of a search
     pub apps_web: String,
+    /// in the empty field
+    pub apps_prompt: String,
     pub power_items: String,
     pub power_view: PowerView,
     pub power_look: PowerLook,
@@ -808,7 +885,7 @@ impl Default for Lists {
             row: 34, mark: MenuMark::Panel, letter: "›".into(), dim: 45,
             apps_view: AppsView::List, apps_rows: 12, apps_columns: 5, apps_width: 600, apps_at: MenuAt::Middle, apps_icons: AppIcons::Off,
             apps_icon_size: 48, apps_notes: false, apps_order: AppOrder::Name, apps_first: String::new(), apps_hidden: String::new(),
-            apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(),
+            apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(), apps_prompt: String::new(),
             power_items: "lock suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
             power_look: PowerLook::Ascii, power_signs: PowerSigns::default(), power_labels: String::new(), power_title: String::new(), power_colors: Blend::default(), power_columns: 0,
             power_size: 80, power_at: MenuAt::Middle,
@@ -915,6 +992,13 @@ pub struct Config {
     pub pick_as: ColorAs,
     pub float_place: FloatPlace,
     pub float_remember: bool,
+    /// percent of the screen; 0 is as big as the app wants
+    pub float_size: i32,
+    /// percent, of a window that is carried
+    pub drag_opacity: i32,
+    /// how big the settings are
+    pub panel_width: i32,
+    pub panel_height: i32,
     /// two quick presses, the middle button and the right one
     pub title_double: TitleDoes,
     pub title_middle: TitleDoes,
@@ -1019,9 +1103,13 @@ impl Default for Look {
         use Module as M;
         Self {
             stamp: 0,
-            theme_name: "yuki".into(),
+            theme_name: "yuki".into(), theme_hue: 0, theme_strength: 100, theme_contrast: 0, theme_match: false,
             theme: theme::THEMES[0].1,
             font: String::new(),
+            title_colors: Blend::default(), title_colors_inactive: Blend::default(), title_bold: TitleBold::Active, title_most: 0,
+            buttons_shown: String::new(), buttons_when: ButtonsWhen::Always, buttons_width: 26, buttons_colors: Blend::default(),
+            shadow_right: 0, shadow_down: 20, shadow_of: ShadowOf::All,
+            panel_frame: PanelFrame::Same, panel_border: 2, panel_radius: 10, panel_colors: Blend::default(),
             letters: String::new(), signs: Signs::Symbols, own_signs: Vec::new(),
             frame: Frame::Round,
             frame_text: "╔═╗║╝═╚║".into(),
@@ -1216,7 +1304,7 @@ impl Default for Config {
             paper_order: PaperOrder::Name,
             look: Look::default(),
             dresses: Dresses { colors: true, wallpaper: true, snow: true, sigil: false, desktop: true, windows: true, animations: true, bar: true, menus: true },
-            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall, trail_colors: Blend::default(), trail_size: 1.0 }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, float_size: 0, drag_opacity: 100, panel_width: 1040, panel_height: 760, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
             words: Vec::new(),
@@ -1345,6 +1433,11 @@ fields! {
     "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "tab_width" => look.tab_width, "radius" => look.radius,
     "frame_colors" => look.frame_colors, "frame_colors_inactive" => look.frame_colors_inactive, "frame_spin" => look.frame_spin,
     "shadow" => look.shadow, "shadow_strength" => look.shadow_strength, "shadow_color" => look.shadow_color,
+    "theme_hue" => look.theme_hue, "theme_strength" => look.theme_strength, "theme_contrast" => look.theme_contrast, "theme_match" => look.theme_match,
+    "shadow_right" => look.shadow_right, "shadow_down" => look.shadow_down, "shadow_of" => look.shadow_of,
+    "title_colors" => look.title_colors, "title_colors_inactive" => look.title_colors_inactive, "title_bold" => look.title_bold, "title_most" => look.title_most,
+    "buttons_shown" => look.buttons_shown, "buttons_when" => look.buttons_when, "buttons_width" => look.buttons_width, "buttons_colors" => look.buttons_colors,
+    "menu_frame" => look.panel_frame, "menu_border" => look.panel_border, "menu_radius" => look.panel_radius, "menu_frame_colors" => look.panel_colors,
     "behind" => look.behind,
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
@@ -1371,12 +1464,13 @@ fields! {
     "graph_style" => look.bars.graph, "graph_length" => look.bars.graph_length, "cpu_shows" => look.bars.cpu, "ram_shows" => look.bars.ram,
     "title_shows" => look.bars.title, "title_length" => look.bars.title_length,
     "workspace_marker" => look.bars.marker, "workspace_empty" => look.bars.empty, "workspace_size" => look.bars.slot,
+    "workspace_colors" => look.bars.workspace_colors, "bar_pad" => look.bars.pad, "bar_tips_after" => look.bars.tips_after, "bar_hide_after" => look.bars.hide_after,
     "workspace_letters" => look.workspace_letters,
     "menu_row" => look.lists.row, "menu_mark" => look.lists.mark, "menu_letter" => look.lists.letter, "menu_dim" => look.lists.dim,
     "apps_view" => look.lists.apps_view, "apps_rows" => look.lists.apps_rows, "apps_columns" => look.lists.apps_columns, "apps_width" => look.lists.apps_width,
     "apps_at" => look.lists.apps_at, "apps_icons" => look.lists.apps_icons, "apps_icon_size" => look.lists.apps_icon_size, "apps_notes" => look.lists.apps_notes,
     "apps_order" => look.lists.apps_order, "apps_first" => look.lists.apps_first, "apps_hidden" => look.lists.apps_hidden, "apps_more" => look.lists.apps_more,
-    "apps_sums" => look.lists.apps_sums, "apps_commands" => look.lists.apps_commands, "apps_web" => look.lists.apps_web,
+    "apps_sums" => look.lists.apps_sums, "apps_commands" => look.lists.apps_commands, "apps_web" => look.lists.apps_web, "apps_prompt" => look.lists.apps_prompt,
     "power_items" => look.lists.power_items, "power_view" => look.lists.power_view, "power_names" => look.lists.power_names, "power_ask" => look.lists.power_ask,
     "power_look" => look.lists.power_look, "power_labels" => look.lists.power_labels, "power_title" => look.lists.power_title, "power_colors" => look.lists.power_colors, "power_columns" => look.lists.power_columns,
     "power_lock" => look.lists.power_signs.0, "power_screen" => look.lists.power_signs.1, "power_suspend" => look.lists.power_signs.2, "power_hibernate" => look.lists.power_signs.3,
@@ -1390,7 +1484,7 @@ fields! {
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
     "screen_off" => screen.screen_off, "lock_after" => screen.lock_after, "suspend_after" => screen.suspend_after, "save_power" => screen.save_power,
     "notes" => notes, "notes_time" => notes_time,
-    "notes_style" => cards.style, "notes_width" => cards.width, "notes_lines" => cards.lines, "notes_most" => cards.most, "notes_picture" => cards.picture,
+    "notes_colors" => cards.colors, "notes_newest_first" => cards.newest_first, "notes_click" => cards.click, "notes_style" => cards.style, "notes_width" => cards.width, "notes_lines" => cards.lines, "notes_most" => cards.most, "notes_picture" => cards.picture,
     "notes_countdown" => cards.countdown, "notes_wait" => cards.wait, "notes_own_time" => cards.own_time, "notes_warn_time" => cards.warn_time, "notes_group" => cards.group,
     "notes_gap" => cards.gap, "notes_margin" => cards.margin, "quiet_fullscreen" => cards.quiet_full, "quiet_hours" => cards.quiet_hours, "quiet_apps" => cards.quiet_apps,
     "quiet" => quiet,
@@ -1423,11 +1517,11 @@ fields! {
     "wallpaper_time" => look.wallpaper_time,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
-    "cursor_shake" => pointer.shake, "cursor_trail" => pointer.trail, "cursor_trail_time" => pointer.trail_time, "cursor_trail_way" => pointer.trail_way,
+    "cursor_shake" => pointer.shake, "cursor_trail" => pointer.trail, "cursor_trail_time" => pointer.trail_time, "cursor_trail_colors" => pointer.trail_colors, "cursor_trail_size" => pointer.trail_size, "cursor_trail_way" => pointer.trail_way,
     "zoom_step" => zoom.step, "zoom_most" => zoom.most, "zoom_sharp" => zoom.sharp, "pick_as" => pick_as,
-    "float_place" => float_place, "float_remember" => float_remember, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
+    "float_place" => float_place, "float_remember" => float_remember, "float_size" => float_size, "drag_opacity" => drag_opacity, "settings_width" => panel_width, "settings_height" => panel_height, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
     "quick" => quick.show, "quick_for" => quick.of, "quick_style" => quick.style, "quick_letters" => quick.letters, "quick_at" => quick.at,
-    "quick_length" => quick.length, "quick_time" => quick.time, "volume_most" => volume_most,
+    "quick_length" => quick.length, "quick_time" => quick.time, "quick_colors" => quick.colors, "quick_words" => quick.words, "volume_most" => volume_most,
     "shots_folder" => shots.folder, "shots_name" => shots.name, "shots_save" => shots.save, "shots_copy" => shots.copy, "shots_pointer" => shots.pointer,
     "shots_delay" => shots.delay, "shots_note" => shots.note, "shots_then" => shots.then,
     "night_theme" => night_theme, "night_wallpaper" => night_wallpaper, "night_hours" => night_hours,
@@ -1497,9 +1591,13 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
         "button_text" if words.len() != 3 || words.iter().any(|w| !(1..=5).contains(&text_cols(w))) => {
             Some("needs three short words: minimize, maximize and close")
         }
+        "buttons_shown" if words.iter().enumerate().any(|(i, w)| !["minimize", "maximize", "close"].contains(w) || words[..i].contains(w)) => Some("needs some of the words minimize, maximize and close, each once"),
         "wallpaper_letters" if !narrow || value.is_empty() => Some("needs narrow letters, from dark to light"),
+        "workspace_letters" if words.len() > 1 => {
+            (words.len() > 10 || words.iter().any(|w| text_cols(w) > 12)).then_some("needs up to ten names, none longer than twelve letters")
+        }
         "workspace_letters" if value.chars().count() != 10 || value.chars().any(|c| !(1..=2).contains(&char_cols(c))) => {
-            Some("needs ten letters, one for each workspace")
+            Some("needs ten letters, one for each workspace, or names with spaces between")
         }
         "apps_icon" if !(1..=12).contains(&text_cols(value)) => Some("needs one to twelve letters"),
         "bar_separator" if text_cols(value) > 8 => Some("has room for eight letters"),
@@ -1612,6 +1710,17 @@ impl Config {
 
     /// Does what one line of the file says, or of an included one.
     fn set(&mut self, key: &str, value: &str, own: bool) -> Result<(), String> {
+        // the theme goes along with these, but colours the user has chosen don't
+        if !["theme_hue", "theme_strength", "theme_contrast", "theme_match", "wallpaper"].contains(&key) {
+            return self.take(key, value, own);
+        }
+        let old = self.look.base(&self.look.theme_name);
+        let done = self.take(key, value, own);
+        self.look.retune(old);
+        done
+    }
+
+    fn take(&mut self, key: &str, value: &str, own: bool) -> Result<(), String> {
         let setting = settings::find(key).ok_or(format!("unknown key {key:?}"))?;
         if setting.what == What::Lines {
             return self.add_line(setting.key, value, own);
@@ -1621,13 +1730,13 @@ impl Config {
         let one_of = |names: &[&str]| Err(format!("{key} is one of {}, not {value:?}", names.join(", ")));
         match setting.what {
             What::Theme => {
-                (self.look.theme, self.look.theme_name) = (theme::load(value)?, value.into());
+                (self.look.theme, self.look.theme_name) = (self.look.base(value)?, value.into());
                 return Ok(());
             }
             // back to what the theme says
             What::Colour if value.is_empty() => {
                 let mut plain = Self::default();
-                plain.look.theme = theme::load(&self.look.theme_name)?;
+                plain.look.theme = self.look.base(&self.look.theme_name)?;
                 if let Some(field) = self.field_mut(key) {
                     field.put(&plain.value(key));
                 }
@@ -1779,6 +1888,11 @@ impl Config {
                 let (name, icon) = value.split_once(char::is_whitespace).map(|(n, i)| (n, i.trim())).filter(|(_, i)| (1..=12).contains(&text_cols(i)))
                     .ok_or(format!("part_icon needs the name of a part and one to twelve letters, or none; got {value:?}"))?;
                 self.part_look(name)?.icon = Some(if icon == "none" { String::new() } else { icon.into() });
+            }
+            "part_text" => {
+                let (name, text) = value.split_once(char::is_whitespace).map(|(n, t)| (n, t.trim())).filter(|(_, t)| (1..=40).contains(&text_cols(t)))
+                    .ok_or(format!("part_text needs the name of a part and up to 40 letters, with {{}} for what it says by itself; got {value:?}"))?;
+                self.part_look(name)?.text = Some(text.into());
             }
             "sign" => {
                 let (symbol, letters) = value.split_once(char::is_whitespace).and_then(|(name, l)| Some((crate::signs::named_so(name)?, l.trim()))).filter(|(_, l)| (1..=2).contains(&text_cols(l)))
@@ -1946,11 +2060,13 @@ impl Config {
             return;
         }
         self.day = Some((self.look.theme, self.look.wallpaper.clone()));
-        if let Some(theme) = Some(&self.night_theme).filter(|t| !t.is_empty()).and_then(|name| theme::load(name).ok()) {
-            self.look.theme = theme;
-        }
+        let old = self.look.base(&self.look.theme_name);
         if !self.night_wallpaper.is_empty() {
             self.look.wallpaper.clone_from(&self.night_wallpaper);
+        }
+        match Some(&self.night_theme).filter(|t| !t.is_empty()).and_then(|name| self.look.base(name).ok()) {
+            Some(theme) => self.look.theme = theme,
+            None => self.look.retune(old),
         }
     }
 
@@ -1981,6 +2097,7 @@ impl Config {
             "widget" => then.widgets.own.clear(),
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
             "sign" => then.look.own_signs.clear(),
+            "part_text" => then.look.bars.parts.iter_mut().for_each(|p| p.text = None),
             "part_icon" => then.look.bars.parts.iter_mut().for_each(|p| p.icon = None),
             "part_click" => then.look.bars.parts.iter_mut().for_each(|p| p.clicks.clear()),
             "workspace_tiling" => then.plans.clear(),
@@ -2051,7 +2168,7 @@ impl Config {
         let saved = std::fs::create_dir_all(theme::folder()).and_then(|()| std::fs::write(&path, text)).and_then(|()| {
             Self::rewrite(|text| {
                 // they are in the theme now
-                let text = COLOURS.iter().fold(text.to_string(), |text, key| with_all(&text, key, &[]));
+                let text = COLOURS.iter().chain(&["theme_hue", "theme_strength", "theme_contrast", "theme_match"]).fold(text.to_string(), |text, key| with_all(&text, key, &[]));
                 with(&text, "theme", name)
             })
         });
@@ -2130,7 +2247,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "sign" | "widget" | "widget_click" | "on" => Vec::new(),
+        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

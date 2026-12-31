@@ -11,7 +11,7 @@ use zbus::{OwnedVariant, names::BusName};
 
 use crate::{
     canvas::{Canvas, Picture, Px, px, zoom},
-    config::{Cards, Config, Corner, Countdown, Effect, Look, NotePicture, NoteStyle},
+    config::{Cards, Config, Corner, Countdown, Effect, Look, NoteClick, NotePicture, NoteStyle},
     frame,
     motion::{Moves, Run},
     state::Rune,
@@ -371,9 +371,11 @@ impl Note {
         let steps = (w - 2 * PAD) / CW;
         let left_over = self.left(now).filter(|_| set.countdown != Countdown::Off).map(|t| (t * steps as f32).ceil() as i32);
         let (buttons, critical, close) = (&self.buttons, m.critical, self.close);
-        self.picture.show((look.stamp, self.stamp, hot, left_over, (w, h), set.style as u8, set.picture as u8), || {
+        let own = |n: usize| set.colors.colours.get(n).map(|_| set.colors.nth(n));
+        let alert = own(1).unwrap_or(t.alert);
+        let name = if critical { alert } else { own(0).unwrap_or(t.accent) };
+        self.picture.show((look.stamp, self.stamp, hot, left_over, (w, h), set.style as u8, set.picture as u8, name), || {
             let mut c = frame::sheet(look, w, h);
-            let name = if critical { t.alert } else { t.accent };
             if let Some(data) = picture {
                 let at = if line { (PAD, (h - big) / 2) } else { (PAD, if named { 14 } else { 10 }) };
                 show(&mut c, fonts, data, at, big, set.picture == NotePicture::Letters && !line, look);
@@ -402,7 +404,7 @@ impl Note {
             c.stroke((x - 4.0, y - 4.0), (x + 4.0, y + 4.0), 1.6, colour);
             c.stroke((x - 4.0, y + 4.0), (x + 4.0, y - 4.0), 1.6, colour);
             for (i, words) in summary.iter().chain(&body).enumerate() {
-                c.text(fonts, left, text + i as i32 * CH, words, if critical && !named && i == 0 { t.alert } else { t.text }, i < summary.len());
+                c.text(fonts, left, text + i as i32 * CH, words, if critical && !named && i == 0 { alert } else { t.text }, i < summary.len());
             }
             for (i, (r, label)) in buttons.iter().zip(&labels).enumerate() {
                 let lit = hot == Some(NotePart::Action(i));
@@ -421,7 +423,7 @@ impl Note {
                 }
                 _ => {}
             }
-            frame::framed(c, "", critical.then_some(t.alert), look, fonts)
+            frame::framed(c, "", critical.then_some(alert), look, fonts)
         });
     }
 }
@@ -502,7 +504,9 @@ pub fn draw(notes: &mut [Note], room: Px, config: &Config, hot: Option<(u32, Not
     let corner = config.notes;
     let low = matches!(corner, Corner::BottomLeft | Corner::Bottom | Corner::BottomRight);
     let mut used = edge;
-    for note in notes {
+    let count = notes.len();
+    for i in 0..count {
+        let note = &mut notes[if config.cards.newest_first { count - 1 - i } else { i }];
         let id = note.id();
         note.draw(hot.and_then(|(at, part)| (at == id).then_some(part)), config, fonts, now);
         if used > edge && used < room.size.h && used + note.rect.size.h > room.size.h {
@@ -724,6 +728,7 @@ impl Rune {
         let Some(note) = self.ui.notes.iter().find(|n| n.id() == id) else { return };
         let key = match part {
             NotePart::Close => None,
+            NotePart::Body if self.config.cards.click == NoteClick::Close => None,
             NotePart::Body => note.message.actions.iter().find(|(key, _)| key == "default").map(|(key, _)| key.clone()),
             NotePart::Action(i) => note.actions().nth(i).map(|(key, _)| key.clone()),
         };

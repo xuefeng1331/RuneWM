@@ -11,7 +11,7 @@ use crate::{
     layout::{Dir, MIN_H, MIN_W, Rect, Tree},
     shell::fixed_size,
     state::Rune,
-    text::{CH, CW, Fonts, runes},
+    text::{CH, CW, Fonts, char_cols},
     theme::mix,
     ui::{BarPart, cell_at},
 };
@@ -270,12 +270,13 @@ pub fn preview(size: (i32, i32), look: &Look, fonts: &mut Fonts) -> Canvas {
     let (t, gap) = (&look.theme, look.gaps / 2);
     let pane = px(gap, gap, w - 2 * gap, h - 2 * gap);
     let mut c = Canvas::new(w, h);
-    c.ring(pane, 12, 2, |x, y| mix(t.accent, t.accent2, (x + y) as f32 / (w + h) as f32));
-    let letters: Vec<char> = runes().collect();
+    c.ring(pane, crate::frame::radius(look), 2, |x, y| mix(t.accent, t.accent2, (x + y) as f32 / (w + h) as f32));
+    let letters = look.magic();
+    let step = letters.iter().map(|ch| char_cols(*ch)).max().unwrap_or(1);
     let (cols, rows) = ((pane.size.w - 2 * CW) / CW, (pane.size.h - CH) / CH);
     let (left, top) = (pane.loc.x + (pane.size.w - cols * CW) / 2, pane.loc.y + (pane.size.h - rows * CH) / 2);
     for y in 0..rows {
-        for x in 0..cols {
+        for x in (0..cols - step + 1).step_by(step as usize) {
             // thick at the edge, and gone a few letters in
             let deep = x.min(cols - 1 - x).min(2 * y.min(rows - 1 - y));
             let strength = 0.75 - deep as f32 * 0.11;

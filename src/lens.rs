@@ -63,7 +63,7 @@ pub struct Lens {
     /// since the last letter
     gone: f64,
     count: i32,
-    letters: HashMap<char, Picture>,
+    letters: HashMap<(char, usize), Picture>,
     pub picking: Option<Pick>,
 }
 
@@ -248,15 +248,19 @@ impl Rune {
                 TrailWay::Burst => (own(1) * 2.0 * far * part.sqrt(), own(2) * 2.0 * far * part.sqrt()),
                 TrailWay::Stay => (0.0, 0.0),
             };
-            let picture = self.lens.letters.entry(s.ch).or_default();
+            let hues = &c.trail_colors;
+            let hue = s.seed.rem_euclid(hues.colours.len().max(1) as i32) as usize;
+            let ink = if hues.is_empty() { look.theme.accent } else { hues.nth(hue) };
+            let picture = self.lens.letters.entry((s.ch, hue)).or_default();
             let fonts = &mut self.fonts;
-            picture.show((look.stamp, s.ch), || {
-                let mut c = Canvas::new(2 * CW, CH);
+            picture.show((look.stamp, s.ch, ink, c.trail_size.to_bits()), || {
+                let mut c = Canvas::zoomed(2 * CW, CH, crate::canvas::zoom() * c.trail_size);
                 let from = (2 - crate::text::char_cols(s.ch)) * CW / 2;
-                c.text(fonts, from, 0, &s.ch.to_string(), look.theme.accent, true);
+                c.text(fonts, from, 0, &s.ch.to_string(), ink, true);
                 c
             });
-            let at = (s.at.x + dx - CW as f64, s.at.y + dy - CH as f64 / 2.0);
+            let size = c.trail_size as f64;
+            let at = (s.at.x + dx - CW as f64 * size, s.at.y + dy - CH as f64 * size / 2.0);
             render::picture(renderer, &picture.buffer, Point::<f64, Logical>::from(at).to_i32_round(), None, (1.0 - part) as f32, out);
         }
     }

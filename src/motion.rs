@@ -471,6 +471,7 @@ pub struct Ghost {
     /// how solid it was
     pub alpha: f32,
     pub focused: bool,
+    pub floats: bool,
     pub look: Option<Rc<Look>>,
     pub trim: Trim,
     pub run: Run,

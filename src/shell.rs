@@ -723,6 +723,12 @@ impl Rune {
             }
             win.fit(drawn, at, area);
             let own_size = win.float_rect;
+            let part = self.config.float_size;
+            if part > 0 && before.is_none() && alone && rule.size.is_none() && fixed_size(&win.window).is_none() {
+                let (w, h) = (area.w * part / 100, area.h * part / 100);
+                let middle = (own_size.unwrap_or(area).x + own_size.unwrap_or(area).w / 2, own_size.unwrap_or(area).y + own_size.unwrap_or(area).h / 2);
+                win.float_rect = Some(Rect::new(middle.0 - w / 2, middle.1 - h / 2, w, h).clamp_to(area));
+            }
             if before.is_some() {
                 win.float_rect = Some(Rect::new(at.0, at.1, w, h).clamp_to(area));
             }

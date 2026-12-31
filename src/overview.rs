@@ -306,13 +306,13 @@ impl Pen<'_> {
                 let size = squeeze(Rectangle::from_size(whole_paper), screen, place).size;
                 picture(self.renderer, paper, place.loc, Some(size), 1.0, &mut cells);
             }
-            let letter = look.workspace_letters.chars().nth(small.ws).map_or_else(|| (small.ws + 1).to_string(), String::from);
+            let letter = look.workspace_name(small.ws);
             let (side, above, below) = rim(look);
             small.frame.show((look.stamp, small.ws, own, small.area.size.w, small.area.size.h), || {
-                let extra = frame::rim(look);
-                let c = frame::sheet(look, small.area.size.w + 2 * (side - extra.0), small.area.size.h + above + below - 2 * extra.1);
+                let extra = frame::rim_as(look);
+                let c = frame::sheet_as(look, small.area.size.w + 2 * (side - extra.0), small.area.size.h + above + below - 2 * extra.1, crate::canvas::zoom());
                 let other = (!own).then_some(if look.frame.written() { t.dim } else { t.line });
-                let mut c = frame::framed(c, "", other, look, self.fonts);
+                let mut c = frame::framed_as(c, "", other, look, self.fonts);
                 let (front, back) = if own { (crate::theme::ink(t.accent), t.accent) } else { (t.text, t.surface) };
                 let text = format!(" {letter} ");
                 c.rect(px(2 * CW, 0, text_cols(&text) * CW, CH), back);

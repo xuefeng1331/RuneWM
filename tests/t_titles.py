@@ -166,6 +166,29 @@ def test_where_it_opens(n):
     assert a[0] + a[2] <= b[0] or b[0] + b[2] <= a[0] or a[1] + a[3] <= b[1] or b[1] + b[3] <= a[1], (a, b)
 
 
+def test_buttons_of_your_own(n):
+    """only close, on the left, and unseen until the mouse is on the title"""
+    n.app("one", "--color", "#804040"), n.app("two", "--color", "#408040"), n.still()
+    x, y, w, _ = n.window("two").area
+    # the close button is where the first one from the left would be
+    at = (x + 34, y + 12)
+    # its cross, and the plate behind it
+    look = lambda: n.pixels(x + 22, y + 4, 24, 16)
+    n.go(x + w // 2, y + 200), n.still()
+    hidden = look()
+    n.go(x + w // 2, y + 12), n.still()
+    assert look() != hidden, "nothing to see with the mouse on the title"
+    do(n, "set buttons_when always"), n.go(x + w // 2, y + 200), time.sleep(.3), n.still()
+    assert look() != hidden, "always isn't always"
+    do(n, "set buttons_when pointer"), time.sleep(.3), n.still()
+    # one that can't be seen can still be clicked
+    n.click(*at), n.until(lambda: len(n.state()) == 1, "two to go")
+    # what doesn't name a button changes nothing
+    do(n, "set buttons_shown close closed"), time.sleep(.3)
+    assert n.msg("get", "buttons_shown").strip() == "close", n.msg("get", "buttons_shown")
+
+
+test_buttons_of_your_own.nest = dict(config=FREE + "buttons_side = left\nbuttons_shown = close\nbuttons_when = pointer\n")
 test_small_and_far.nest = dict(config=FREE + "float_remember = on\n")
 for test in [test_window_menu, test_title_clicks, test_where_it_opens, test_wheel_on_titles]:
     test.nest = dict(config=FREE)

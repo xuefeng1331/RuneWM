@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     signs::Signs,
     ways::{Pattern, Travel, Way},
@@ -198,16 +198,22 @@ pub const PAGES: &[Page] = &[
             s("night_wallpaper", "Wallpaper at night", Pick(List::Pictures), "Takes turns with the wallpaper of the day").empty("the same"),
             s("night_hours", "Night is", Ideas(&["19:00-07:00", "18:00-06:00", "22:00-08:00"]), "When the night begins and ends").when("night_theme!=||night_wallpaper!="),
         ]),
+        g("All colors at once", &[
+            s("theme_match", "Match the wallpaper", ON, "The accent becomes the main color of your picture").when(OF_PICTURES),
+            s("theme_hue", "Turn the colors", n(-180.0, 180.0, 5.0, "°|as they are"), "Around the color wheel; warnings stay red"),
+            s("theme_strength", "Strength of the colors", n(0.0, 200.0, 5.0, "%"), "0% is grey, 100% is as the theme has them"),
+            s("theme_contrast", "Contrast", n(-50.0, 50.0, 5.0, "%|as it is"), "More makes text stand out from what is behind it"),
+        ]),
         g("Colors", &[
             s("accent", "Accent", Colour, "The active window, buttons and everything that is marked").note("your own colors, on top of the theme"),
             s("accent2", "Second accent", Colour, "The other end of color blends"),
             s("background", "Background", Colour, "The wallpaper behind the letters"),
             s("surface", "Panels", Colour, "The bar, menus and notifications"),
-            s("raised", "Buttons", Colour, "Whatever lies on top of a panel"),
-            s("line", "Lines", Colour, "Frames of windows that are not active"),
+            s("raised", "Buttons", Colour, "Whatever lies on top of a panel").expert(),
+            s("line", "Lines", Colour, "Frames of windows that are not active").expert(),
             s("text", "Text", Colour, "Everything there is to read"),
-            s("dim", "Quiet text", Colour, "What is less important"),
-            s("alert", "Alert", Colour, "Warnings, and the button that closes a window"),
+            s("dim", "Quiet text", Colour, "What is less important").expert(),
+            s("alert", "Alert", Colour, "Warnings, and the button that closes a window").expert(),
         ]),
     ]},
     Page { name: "Wallpaper", icon: '\u{f0e09}', groups: &[
@@ -236,7 +242,8 @@ pub const PAGES: &[Page] = &[
             s("wallpaper_time", "Time to change", n(0.0, 10000.0, 100.0, "ms"), "1000 ms are one second").when(MOVES).expert(),
         ]),
         g("Sigil", &[
-            s("signature", "Sigil", Text, "Your name or your sign on the wallpaper"),
+            s("signature", "Sigil", Ideas(&["", "{user}", "{user}@{host}", "%H:%M", "%A", "ᛉ {user} ᛉ"]), "Your name, your sign, or a clock, on the wallpaper")
+                .empty("none").note("knows {user}, {host}, {up} and the codes of a clock"),
             s("signature_place", "Place", Ideas(&["topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"]), "Where on the wallpaper it is").when("signature!=")
                 .note("a corner or a side, or percent from the left and the top such as 20,75"),
             s("signature_size", "Size", n(1.0, 12.0, 0.5, "x"), "1 is as big as normal text").when("signature!="),
@@ -276,16 +283,16 @@ pub const PAGES: &[Page] = &[
             s("icons_reverse", "The other way round", ON, "Z before A, old before new, small before big").when("icons=on&icons_order!=own"),
             s("icons_side", "Begin at", Names(Side::NAMES), "The side of the screen where the icons start").when("icons=on"),
             s("icons_bottom", "Begin at the bottom", ON, "They grow upwards from the lower corner").when("icons=on"),
-            s("icons_rows", "Fill rows first", ON, "Side by side first, and only then below each other").when("icons=on"),
+            s("icons_rows", "Fill rows first", ON, "Side by side first, and only then below each other").when("icons=on").expert(),
             s("icons_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "0 is as close as their names allow").when("icons=on"),
-            s("icons_margin", "Space to the edge", n(0.0, 400.0, 10.0, "px"), "How far they stay away from the edge of the screen").when("icons=on"),
+            s("icons_margin", "Space to the edge", n(0.0, 400.0, 10.0, "px"), "How far they stay away from the edge of the screen").when("icons=on").expert(),
         ]),
         g("Names of the icons", &[
             s("icons_names", "Names", ON, "Write the name of each icon").when("icons=on"),
             s("icons_name_at", "Where", Names(NameAt::NAMES), "Beside looks like a list").when("icons=on&icons_names=on"),
-            s("icons_name_width", "Letters in a line", n(4.0, 40.0, 1.0, ""), "Longer names go on in the next line").when("icons=on&icons_names=on"),
-            s("icons_name_lines", "Lines", n(1.0, 5.0, 1.0, ""), "What doesn't fit ends with three dots").when("icons=on&icons_names=on"),
-            s("icons_name_shade", "Shade behind names", ON, "Keeps them readable on any wallpaper").when("icons=on&icons_names=on"),
+            s("icons_name_width", "Letters in a line", n(4.0, 40.0, 1.0, ""), "Longer names go on in the next line").when("icons=on&icons_names=on").expert(),
+            s("icons_name_lines", "Lines", n(1.0, 5.0, 1.0, ""), "What doesn't fit ends with three dots").when("icons=on&icons_names=on").expert(),
+            s("icons_name_shade", "Shade behind names", ON, "Keeps them readable on any wallpaper").when("icons=on&icons_names=on").expert(),
             s("icons_name_color", "Color of the names", Text, "One or more, from the first letter to the last").empty("the color of the text").when("icons=on&icons_names=on"),
             s("icons_endings", "Endings", ON, "Show the .png in picture.png").when("icons=on&icons_names=on"),
         ]),
@@ -314,8 +321,8 @@ pub const PAGES: &[Page] = &[
             s("widget_size", "Size of all", n(0.5, 4.0, 0.25, "x"), "1 is as big as normal text"),
             s("widget_colors", "Colors", Text, "Two or more, instead of the accents of your theme").empty("the colors of the theme"),
             s("widget_titles", "Titles", ON, "The name of a widget in its frame").when("widget_frame=frame"),
-            s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "px"), "For those that share a corner"),
-            s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "px"), "How far they stay away from the edge of the screen"),
+            s("widget_gap", "Space between them", n(0.0, 200.0, 4.0, "px"), "For those that share a corner").expert(),
+            s("widget_margin", "Space to the edge", n(0.0, 400.0, 4.0, "px"), "How far they stay away from the edge of the screen").expert(),
             s("widget_fixed", "Lock their places", What::Switch, "Widgets can't be dragged by accident"),
         ]),
         g("Size of a single widget", &[
@@ -328,11 +335,11 @@ pub const PAGES: &[Page] = &[
         g("Rune, PC, graph and countdown", &[
             s("widget_rune_letter", "Rune", Ideas(&["", "ᚠ", "ᚢ", "ᚦ", "ᚨ", "ᚱ", "ᚲ", "ᚷ", "ᚹ", "ᚺ", "ᚾ", "ᛁ", "ᛃ", "ᛇ", "ᛈ", "ᛉ", "ᛊ", "ᛏ", "ᛒ", "ᛖ", "ᛗ", "ᛚ", "ᛜ", "ᛞ", "ᛟ"]),
                 "Always this one").empty("another one every day").when("widget_rune!=off"),
-            s("widget_rune_size", "Height of the rune", n(5.0, 40.0, 1.0, "lines"), "How many lines of letters it is made of").when("widget_rune!=off"),
+            s("widget_rune_size", "Height of the rune", n(5.0, 40.0, 1.0, "lines"), "How many lines of letters it is made of").when("widget_rune!=off").expert(),
             s("widget_pc_logo", "Logo", ON, "The rune stone beside what is in your computer").when("widget_pc!=off"),
             s("widget_graph_of", "Graph of", Names(GraphOf::NAMES), "What it shows").when("widget_graph!=off"),
-            s("widget_graph_width", "Width of the graph", n(10.0, 120.0, 5.0, "letters"), "One letter is two seconds").when("widget_graph!=off"),
-            s("widget_graph_height", "Height of the graph", n(1.0, 30.0, 1.0, "lines"), "More lines show smaller changes").when("widget_graph!=off"),
+            s("widget_graph_width", "Width of the graph", n(10.0, 120.0, 5.0, "letters"), "One letter is two seconds").when("widget_graph!=off").expert(),
+            s("widget_graph_height", "Height of the graph", n(1.0, 30.0, 1.0, "lines"), "More lines show smaller changes").when("widget_graph!=off").expert(),
             s("widget_countdown_to", "Count down to", Ideas(&["01-01", "12-24", "2027-01-01 00:00"]), "Month and day, or year, month and day").when("widget_countdown!=off")
                 .note("a day such as 2027-01-01, or 12-24 for every year; with a time such as 18:00 after it if you want"),
             s("widget_countdown_text", "What happens then", Text, "Shown below the number of days").when("widget_countdown!=off"),
@@ -340,14 +347,14 @@ pub const PAGES: &[Page] = &[
         g("Clock widget", &[
             s("widget_clock_style", "Digits", Names(ClockStyle::NAMES), "What the big digits are made of").when("widget_clock!=off"),
             s("widget_clock_size", "Size", n(1.0, 4.0, 1.0, "x"), "How big the digits are").when("widget_clock!=off&widget_clock_style!=plain|lines|binary"),
-            s("widget_clock_letter", "Letter", Ideas(&["█", "▓", "▒", "#", "@", "0", "*", "ᚱ"]), "Blocks are drawn with this letter").when("widget_clock!=off&widget_clock_style=blocks"),
+            s("widget_clock_letter", "Letter", Ideas(&["█", "▓", "▒", "#", "@", "0", "*", "ᚱ"]), "Blocks are drawn with this letter").when("widget_clock!=off&widget_clock_style=blocks").expert(),
             s("widget_clock_text", "Time", Ideas(&["%H:%M", "%I:%M %p", "%H:%M:%S", "%H.%M"]), "How the time is written").when("widget_clock!=off")
-                .note("the codes of strftime, as in clock"),
+                .note("the codes of strftime, as in clock").expert(),
             s("widget_clock_date", "Date", Ideas(&["%A, %d %B", "%a %d %b", "%d/%m/%Y", "%Y-%m-%d", ""]), "The line below the time").when("widget_clock!=off"),
         ]),
         g("Notes and Letterscape", &[
             s("widget_notes_file", "Notes file", Text, "The text file that the notes show").when("widget_notes!=off")
-                .note("a path; one without a / at the start is beside the config file"),
+                .note("a path; one without a / at the start is beside the config file").expert(),
             s("widget_picture_file", "Picture", Pick(List::Pictures), "The picture that is turned into letters").when("widget_picture!=off")
                 .note("a picture file (needs ImageMagick), or your own art in a .txt file"),
             s("widget_picture_size", "Height", n(4.0, 50.0, 2.0, "lines"), "How many lines of letters it has").when("widget_picture!=off"),
@@ -370,10 +377,10 @@ pub const PAGES: &[Page] = &[
             s("tiling", "Layout", Names(Tiling::NAMES), "How windows share the screen").when("window_mode=tiles"),
             s("main_side", "Big window", Names(MainSide::NAMES), "The others share the rest of the screen").when("window_mode=tiles&tiling=main"),
             s("main_size", "Size of the big window", n(10.0, 90.0, 5.0, "%"), "Dragging its edge changes it, too").when("window_mode=tiles&tiling=main"),
-            s("main_count", "How many big windows", n(1.0, 5.0, 1.0, ""), "They share the big part of the screen").when("window_mode=tiles&tiling=main"),
+            s("main_count", "How many big windows", n(1.0, 5.0, 1.0, ""), "They share the big part of the screen").when("window_mode=tiles&tiling=main").expert(),
             s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("window_mode=tiles&tiling=halves"),
             s("new_place", "New tiles go", Names(NewPlace::NAMES), "Their place in the row of windows").when("window_mode=tiles&tiling!=halves"),
-            s("tab_width", "Width of a tab", n(0.0, 80.0, 2.0, " letters|all the room"), "Tabs get narrower when there are many").when("window_mode=tiles&tiling=tabs"),
+            s("tab_width", "Width of a tab", n(0.0, 80.0, 2.0, " letters|all the room"), "Tabs get narrower when there are many").when("window_mode=tiles&tiling=tabs").expert(),
             s("alone", "A window on its own", Names(Alone::NAMES), "Only one tile, or a maximized window"),
             s("workspace_tiling", "Workspaces with their own layout", Lines, "The number of a workspace and a layout").expert()
                 .note("workspace_tiling = 3 columns"),
@@ -385,12 +392,12 @@ pub const PAGES: &[Page] = &[
             s("border", "Frame width", n(1.0, 4.0, 1.0, "px"), "How thick the line is").when("frame!=own|retro"),
             s("radius", "Round corners", n(0.0, 60.0, 1.0, "px|square"), "How round the corners of windows are").when("frame=round"),
             s("frame_colors", "Frame colors", Ideas(&["", "#ff9ec4 #9fd8ff 45deg", "#f5c2e7 #cba6f7 #89b4fa 90deg", "#ffd166 #ef476f 0deg"]),
-                "One to four colors and an angle, for the active window").empty("from the theme").expert()
+                "One to four colors and an angle, for the active window").empty("from the theme")
                 .note("such as #ff9ec4 #9fd8ff 45deg"),
             s("frame_colors_inactive", "Frame colors of other windows", Ideas(&["", "#444444", "#44444480"]),
                 "The same for windows that are not active").empty("from the theme").expert()
                 .note("two more letters make a color see-through, such as #44444480"),
-            s("frame_spin", "Runelight", n(0.0, 120.0, 1.0, "s|still"), "Seconds the frame colors take to travel once around").expert(),
+            s("frame_spin", "Runelight", n(0.0, 120.0, 1.0, "s|still"), "Seconds the frame colors take to travel once around"),
         ]),
         g("Space", &[
             s("gaps", "Gap between windows", n(0.0, 40.0, 2.0, "px"), "0 puts them side by side"),
@@ -400,10 +407,19 @@ pub const PAGES: &[Page] = &[
             s("title", "Title", Names(Title::NAMES), "Where the name of the window stands"),
             s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]),
                 "{title}, {app} and {ws} (its workspace) are filled in").when("title!=off").expert(),
+            s("title_most", "Longest title", n(0.0, 200.0, 5.0, "letters|as long as it is"), "The rest of a longer one is cut off").when("title!=off").expert(),
+            s("title_bold", "Bold title", Names(TitleBold::NAMES), "Which windows have their name in thick letters").when("title!=off").expert(),
+            s("title_colors", "Colors of the title", Text, "What is behind the name, and then the name itself").when("title!=off").empty("as in the theme").note("#ff9ec4 #1b1016"),
+            s("title_colors_inactive", "Colors without the focus", Text, "The same for all other windows").when("title!=off").empty("as in the theme").expert(),
             s("buttons", "Buttons", Names(Buttons::NAMES), "For minimize, maximize and close").note("text shows what is in button_text"),
             s("button_text", "Letters on the buttons", Ideas(&["_ + x", "− □ ×", "ᛚ ᛟ ᚷ", "▁ ▢ ✕", "[_] [+] [x]"]),
                 "Minimize, maximize and close, with spaces between").when("buttons=text"),
             s("buttons_side", "Side of the buttons", Names(Side::NAMES), "Left is where Macs have them, right is where Windows has them").when("buttons!=off"),
+            s("buttons_shown", "Which buttons, from left to right", Ideas(&["", "close", "maximize close", "minimize close", "minimize maximize close", "close minimize maximize"]),
+                "All three work with the keyboard too").when("buttons!=off").empty("all three"),
+            s("buttons_when", "Buttons are seen", Names(ButtonsWhen::NAMES), "They stay where they are and can always be clicked").when("buttons!=off"),
+            s("buttons_width", "Room for a button", n(16.0, 80.0, 2.0, "px"), "A wide one is easier to hit").when("buttons!=off").expert(),
+            s("buttons_colors", "Colors of the buttons", Text, "For minimize, maximize and close").when("buttons!=off").empty("the usual ones").note("#febc2e #28c840 #ff5f57").expert(),
         ]),
         g("Clicks on the title", &[
             s("title_double", "Two quick clicks", Names(TitleDoes::NAMES), "The first of them already takes hold of the window").when("title!=off"),
@@ -413,33 +429,38 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Floating windows", &[
             s("float_place", "They open", Names(FloatPlace::NAMES), "Dialogs always open over their window"),
+            s("float_size", "Size of a new window", n(0.0, 100.0, 5.0, "% of the screen|as the app wants"), "Dialogs stay as big as they are"),
+            s("drag_opacity", "Opacity while you move it", n(20.0, 100.0, 5.0, "%"), "Less than 100% shows what is behind it").expert(),
             s("float_remember", "Remember their place", ON, "An app opens where and as big as you closed it"),
         ]),
         g("Overview", &[
             s("overview_shows", "Small workspaces show", Names(OverviewShows::NAMES), "Super+O shows all workspaces at once"),
             s("overview_empty", "Empty workspaces", ON, "To put a window there, or to go there"),
             s("overview_paper", "Wallpaper", ON, "In every small workspace and behind them"),
-            s("overview_dim", "Darken the wallpaper behind", n(0.0, 100.0, 5.0, "%"), "So that the small workspaces stand out").when("overview_paper=on"),
-            s("overview_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "Less space makes them bigger"),
+            s("overview_dim", "Darken the wallpaper behind", n(0.0, 100.0, 5.0, "%"), "So that the small workspaces stand out").when("overview_paper=on").expert(),
+            s("overview_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "Less space makes them bigger").expert(),
             s("overview_columns", "Beside each other", n(0.0, 10.0, 1.0, " |as many as fit best"), "How many workspaces are in a row").expert(),
             s("overview_time", "Time to open", n(0.0, 3000.0, 20.0, "ms"), "The way from one workspace to all of them").when("animations=on").expert(),
         ]),
         g("Shadow", &[
             s("shadow", "Shadow size", n(0.0, 100.0, 2.0, "px|none"), "How far the shadow under a window reaches"),
             s("shadow_strength", "Shadow strength", n(0.0, 100.0, 5.0, "%"), "100% is as dark as it gets").when("shadow!=0"),
-            s("shadow_color", "Shadow color", Colour, "Something bright makes windows glow").when("shadow!=0").expert(),
+            s("shadow_of", "Shadows for", Names(ShadowOf::NAMES), "Which windows have one").when("shadow!=0").expert(),
+            s("shadow_down", "Shadow falls down", n(-100.0, 100.0, 5.0, "%|not at all"), "In parts of its size; less than 0 is up").when("shadow!=0").expert(),
+            s("shadow_right", "Shadow falls to the right", n(-100.0, 100.0, 5.0, "%|not at all"), "In parts of its size; less than 0 is to the left").when("shadow!=0").expert(),
+            s("shadow_color", "Shadow color", Colour, "Something bright makes windows glow").when("shadow!=0"),
         ]),
         g("See-through windows", &[
             s("opacity", "Opacity of the active window", n(20.0, 100.0, 5.0, "%"), "Less than 100% lets the wallpaper shine through"),
             s("opacity_inactive", "Opacity of other windows", n(20.0, 100.0, 5.0, "%"), "The same for windows that are not active"),
             s("darken", "Darken other windows", n(0.0, 80.0, 5.0, "%|not at all"), "Makes it easier to see which window is active"),
-            s("behind", "Behind see-through windows", Names(Behind::NAMES), "Clear shows what is there, color is only the background color"),
+            s("behind", "Behind see-through windows", Names(Behind::NAMES), "Clear shows what is there, color is only the background color").expert(),
         ]),
         g("Behavior", &[
             s("follow_mouse", "Mouse picks the window", ON, "The window under the mouse is active, without a click"),
             s("mouse_along", "Mouse goes along", ON, "It jumps to the window you pick with the keyboard"),
             s("new_focus", "New windows are active", ON, "Off lets you go on typing where you are"),
-            s("focus_edge", "After the last window", Names(Beyond::NAMES), "Where the keys for the next window go from there"),
+            s("focus_edge", "After the last window", Names(Beyond::NAMES), "Where the keys for the next window go from there").expert(),
         ]),
     ]},
     Page { name: "Snapping", icon: '\u{f056f}', groups: &[
@@ -448,14 +469,14 @@ pub const PAGES: &[Page] = &[
             s("snap_distance", "Pull of edges", n(0.0, 200.0, 2.0, "px|none"), "From how far away a dragged window sticks to an edge").when("snap=on"),
         ]),
         g("Where a window lands", &[
-            s("snap_left", "At the left edge", ZONES, "When you drag a window there and let go").when("snap=on").note("left, top, width and height in percent; or maximize, or off"),
-            s("snap_right", "At the right edge", ZONES, "The numbers are left, top, width and height in percent").when("snap=on"),
-            s("snap_top", "At the top edge", ZONES, "The whole screen, or only a half").when("snap=on"),
-            s("snap_bottom", "At the bottom edge", ZONES, "Off is safest if your windows often touch it").when("snap=on"),
-            s("snap_topleft", "In the top left corner", ZONES, "Corners win over edges").when("snap=on"),
-            s("snap_topright", "In the top right corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
-            s("snap_bottomleft", "In the bottom left corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
-            s("snap_bottomright", "In the bottom right corner", ZONES, "Such as a quarter of the screen").when("snap=on"),
+            s("snap_left", "At the left edge", ZONES, "When you drag a window there and let go").when("snap=on").note("left, top, width and height in percent; or maximize, or off").expert(),
+            s("snap_right", "At the right edge", ZONES, "The numbers are left, top, width and height in percent").when("snap=on").expert(),
+            s("snap_top", "At the top edge", ZONES, "The whole screen, or only a half").when("snap=on").expert(),
+            s("snap_bottom", "At the bottom edge", ZONES, "Off is safest if your windows often touch it").when("snap=on").expert(),
+            s("snap_topleft", "In the top left corner", ZONES, "Corners win over edges").when("snap=on").expert(),
+            s("snap_topright", "In the top right corner", ZONES, "Such as a quarter of the screen").when("snap=on").expert(),
+            s("snap_bottomleft", "In the bottom left corner", ZONES, "Such as a quarter of the screen").when("snap=on").expert(),
+            s("snap_bottomright", "In the bottom right corner", ZONES, "Such as a quarter of the screen").when("snap=on").expert(),
         ]),
     ]},
     Page { name: "Animations", icon: '\u{f070e}', groups: &[
@@ -523,20 +544,23 @@ pub const PAGES: &[Page] = &[
             s("bar_margin", "Distance from the edge", n(0.0, 100.0, 2.0, "px"), "Lifts the bar off the edges of the screen").when("bar!=off"),
             s("bar_hide", "Hide it", ON, "It comes when the pointer is at that edge of the screen").when("bar!=off"),
             s("bar_opacity", "Opacity", n(0.0, 100.0, 5.0, "%"), "0% leaves only the text").when("bar!=off"),
+            s("bar_hide_after", "It goes away after", n(0.0, 5000.0, 100.0, "ms|at once"), "Once the pointer has left it").when("bar!=off&bar_hide=on").expert(),
             s("bar_length", "Length", n(20.0, 100.0, 5.0, "%"), "Of the side of the screen it is on").when("bar!=off"),
             s("bar_align", "Position", Names(Align::NAMES), "Start is the left, or the top on a side").when("bar!=off&bar_length!=100||bar!=off&bar_style=island"),
         ]),
         g("Look of the bar", &[
             s("bar_shows", "Icons or text", Names(Shows::NAMES), "Only icons take less room, the rest is in their tips").when("bar!=off"),
             s("bar_tips", "Tips", ON, "Says what a part is when the pointer rests on it").when("bar!=off"),
+            s("bar_tips_after", "Tips come after", n(0.0, 3000.0, 100.0, "ms|at once"), "How long the pointer has to rest first").when("bar!=off&bar_tips=on").expert(),
             s("bar_icon_size", "Size of icons", n(10.0, 40.0, 1.0, "px"), "18 fits the usual bar").when("bar!=off"),
             s("bar_gap", "Space between parts", n(0.0, 40.0, 1.0, "px"), "0 puts them side by side").when("bar!=off&bar_style=pills|boxes|solid"),
+            s("bar_pad", "Space inside of parts", n(0.0, 40.0, 1.0, "px|as the style has it"), "Before and after what a part says").when("bar!=off").expert(),
             s("bar_radius", "Round corners", n(0.0, 40.0, 1.0, "px|square"), "Of the pills, and of what the pointer is on").when("bar!=off&bar_style=pills|solid|island"),
             s("bar_border", "Border", n(0.0, 6.0, 1.0, "px|none"), "A line around the pills or the whole bar").when("bar!=off&bar_style=pills|island|solid"),
-            s("bar_border_colors", "Colors of the border", Text, "Two or more run from one end of the bar to the other").empty("the accent colors").when("bar!=off&bar_border!=0"),
+            s("bar_border_colors", "Colors of the border", Text, "Two or more run from one end of the bar to the other").empty("the accent colors").when("bar!=off&bar_border!=0").expert(),
             s("bar_colors", "Color of the bar", Text, "Two or more run from one end of the bar to the other").empty("the color of the theme").when("bar!=off"),
-            s("bar_text_colors", "Color of the text", Text, "Pick one that can be read on the bar").empty("the color of the theme").when("bar!=off"),
-            s("bar_icon_colors", "Color of the icons", Text, "Two or more run from one end of the bar to the other").empty("the accent color").when("bar!=off"),
+            s("bar_text_colors", "Color of the text", Text, "Pick one that can be read on the bar").empty("the color of the theme").when("bar!=off").expert(),
+            s("bar_icon_colors", "Color of the icons", Text, "Two or more run from one end of the bar to the other").empty("the accent color").when("bar!=off").expert(),
             s("bar_bold", "Bold text", ON, "Easier to read from far away").when("bar!=off"),
             s("bar_separator", "Between the parts", Ideas(&["", "|", "·", "᛫", "/", "»", "::", "✦"]), "A letter or a few").empty("nothing").when("bar!=off"),
             s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "What it changes on the bar; sound and light have their own").when("bar!=off"),
@@ -545,23 +569,24 @@ pub const PAGES: &[Page] = &[
             s("apps_icon", "Icon of the app menu", Ideas(&["❄", "ᛟ", "ᚱ", "ᛉ", "λ", "◆", "≡", "MENU", "RUNEWM"]), "One letter, or a word").when("bar!=off&part_apps!=off"),
             s("cpu_shows", "Processor", Names(CpuShows::NAMES), "The graph, the number, or both").when("bar!=off&part_cpu!=off"),
             s("graph_style", "Style of the graph", Names(GraphStyle::NAMES), "Letters get thicker when there is more to do").when("bar!=off&part_cpu!=off&cpu_shows!=number"),
-            s("graph_length", "Length of the graph", n(5.0, 60.0, 5.0, ""), "Each step is two seconds").when("bar=top|bottom&part_cpu!=off&cpu_shows!=number"),
+            s("graph_length", "Length of the graph", n(5.0, 60.0, 5.0, ""), "Each step is two seconds").when("bar=top|bottom&part_cpu!=off&cpu_shows!=number").expert(),
             s("ram_shows", "Memory", Names(RamShows::NAMES), "In use, in use of all, in percent, or what is left").when("bar!=off&part_ram!=off"),
             s("title_shows", "Title", Names(TitleShows::NAMES), "The title of the window, the name of the app, or both").when("bar=top|bottom&part_title!=off"),
-            s("title_length", "Longest title", n(10.0, 200.0, 5.0, ""), "In letters; a longer one is cut").when("bar=top|bottom&part_title!=off"),
+            s("title_length", "Longest title", n(10.0, 200.0, 5.0, ""), "In letters; a longer one is cut").when("bar=top|bottom&part_title!=off").expert(),
         ]),
         g("Workspaces and clock", &[
             s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off&workspace_empty!=hidden"),
             s("workspace_marker", "Mark of the current one", Names(Marker::NAMES), "It slides over when you go to another one").when("bar!=off"),
+            s("workspace_colors", "Colors of the workspaces", Text, "The current one, those in use, and the empty ones").empty("as in the theme").when("bar!=off").note("#ff9ec4 #ffffff #5a3a4c").expert(),
             s("workspace_empty", "Workspaces without windows", Names(Empty::NAMES), "A dot, their letter, or not there at all").when("bar!=off&workspace_marker!=dots||bar!=off&workspace_empty=hidden"),
-            s("workspace_size", "Room for each workspace", n(16.0, 80.0, 2.0, "px"), "More is easier to click on").when("bar!=off"),
-            s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●"]), "One letter for each of the ten").when("bar!=off"),
+            s("workspace_size", "Room for each workspace", n(16.0, 80.0, 2.0, "px"), "More is easier to click on").when("bar!=off").expert(),
+            s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●", "web chat code music"]), "Ten letters, or names with spaces between").when("bar!=off"),
             s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%H:%M:%S", "%I:%M %p", "%A, %d %B  %H:%M", "%d/%m/%Y  %H:%M", "%Y-%m-%d  %H:%M", "ᛏ %H:%M"]),
                 "How the bar shows the date and the time").when("bar=top|bottom").note("the same letters as `date` uses"),
             s("clock_side", "Clock on a side", Ideas(&["%H:%M %a %d", "%H %M", "%H:%M", "%I:%M %p", "%H %M %d.%m"]), "Each word is a line of its own").when("bar=left|right"),
             s("sunday", "Weeks begin on Sunday", ON, "In the calendar of the clock"),
             s("tray_theme", "Tray icons in one color", ON, "They get the color of the text").when("bar!=off"),
-            s("tray_size", "Size of tray icons", n(10.0, 40.0, 1.0, "px"), "The icons of the apps in the background").when("bar!=off&part_tray!=off"),
+            s("tray_size", "Size of tray icons", n(10.0, 40.0, 1.0, "px"), "The icons of the apps in the background").when("bar!=off&part_tray!=off").expert(),
         ]),
         g("Parts", &[
             part("part_apps", "App menu", "Opens the list of all apps"),
@@ -600,6 +625,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Single parts", &[
             s("part_icon", "Other icons", Lines, "The name of a part, and one or more letters").expert().note("part_icon = volume ᛒ, or none to have no icon"),
+            s("part_text", "Other texts", Lines, "The name of a part, and what it says, with {} for the usual").expert().note("part_text = cpu CPU {}"),
             s("part_color", "Other colors", Lines, "The name of a part, then its icon, its text, what is behind").expert().note("part_color = cpu #ff8899 #ffffff #402030"),
             s("part_click", "Other clicks", Lines, "A part, left, middle, right, up or down, and what a key can do").expert()
                 .note("up and down are the wheel. part_click = clock right run kitty -e calcurse"),
@@ -613,18 +639,22 @@ pub const PAGES: &[Page] = &[
     ]},
     Page { name: "Menus", icon: '\u{f0bab}', groups: &[
         g("All menus", &[
-            s("menu_row", "Height of a line", n(22.0, 80.0, 2.0, "px"), "More room makes lines easier to hit"),
+            s("menu_row", "Height of a line", n(22.0, 80.0, 2.0, "px"), "More room makes lines easier to hit").expert(),
             s("menu_mark", "Marked line", Names(MenuMark::NAMES), "What shows the line that Enter would take"),
             s("menu_letter", "Letter in front of it", Ideas(&["›", "»", ">", "▶", "ᛏ", "ᚱ", "❄", "→", "•"]), "One letter").when("menu_mark=letter"),
+            s("menu_frame", "Frame of menus", Names(PanelFrame::NAMES), "For menus, notifications and widgets with a frame"),
+            s("menu_border", "Width of this frame", n(1.0, 8.0, 1.0, "px"), "How thick the line is").when("menu_frame=round||menu_frame=square").expert(),
+            s("menu_radius", "Corners of this frame", n(0.0, 40.0, 2.0, "px|sharp"), "How round they are").when("menu_frame=round"),
+            s("menu_frame_colors", "Colors of the frame", Text, "One or more, and the way they go").empty("as around the windows").note("#ff9ec4 #8be9fd 45deg").expert(),
             s("menu_dim", "Darken the screen behind", n(0.0, 95.0, 5.0, "%|no"), "So that the menu stands out"),
         ]),
         g("App menu", &[
             s("apps_view", "Shown as", Names(AppsView::NAMES), "Super+Space, or the first button of the bar"),
             s("apps_icons", "Icons", Names(AppIcons::NAMES), "Rune tiles have the first letter of the app as a rune"),
             s("apps_icon_size", "Size of the icons", n(24.0, 160.0, 4.0, "px"), "In a list they are as big as the line").when("apps_view=grid"),
-            s("apps_columns", "Beside each other", n(2.0, 12.0, 1.0, ""), "How many apps are in a row").when("apps_view=grid"),
-            s("apps_rows", "Height", n(3.0, 40.0, 1.0, "lines"), "As long as it fits on the screen"),
-            s("apps_width", "Width", n(300.0, 3000.0, 20.0, "px"), "More room for long names, or for bigger icons"),
+            s("apps_columns", "Beside each other", n(2.0, 12.0, 1.0, ""), "How many apps are in a row").when("apps_view=grid").expert(),
+            s("apps_rows", "Height", n(3.0, 40.0, 1.0, "lines"), "As long as it fits on the screen").expert(),
+            s("apps_width", "Width", n(300.0, 3000.0, 20.0, "px"), "More room for long names, or for bigger icons").expert(),
             s("apps_at", "Place", Names(MenuAt::NAMES), "Where on the screen it opens"),
             s("apps_notes", "What an app is", ON, "A few words next to the name").when("apps_view=list"),
             s("apps_order", "Order", Names(AppOrder::NAMES), "By name, or the ones you need the most first"),
@@ -635,6 +665,7 @@ pub const PAGES: &[Page] = &[
         g("Typing in the app menu", &[
             s("apps_sums", "Sums", ON, "Type 12*7 and press Enter to copy the result"),
             s("apps_commands", "Commands", ON, "Begin with > to run anything, such as >htop"),
+            s("apps_prompt", "Words in the empty field", Ideas(&["", "Type to search", "What now, {user}?", "ᚱᚢᚾ", "%H:%M"]), "They go away as you type").empty("none"),
             s("apps_web", "Search the web", Ideas(&["", "https://duckduckgo.com/?q=", "https://www.google.com/search?q=", "https://www.startpage.com/do/search?q=", "https://en.wikipedia.org/w/index.php?search=", "https://wiki.archlinux.org/index.php?search=", "https://www.youtube.com/results?search_query="]),
                 "When no app has that name, or after a ?").empty("off").note("the address of a search, up to where the words go"),
         ]),
@@ -642,37 +673,37 @@ pub const PAGES: &[Page] = &[
             s("power_items", "What is in it", Ideas(&["lock suspend logout restart shutdown", "restart shutdown", "lock screen suspend hibernate logout restart shutdown", "lock logout restart firmware shutdown"]),
                 "In this order").note("some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
             s("power_view", "Side by side or a list", Names(PowerView::NAMES), "How the choices are shown"),
-            s("power_look", "Icons of the power menu", Names(PowerLook::NAMES), "Typed, drawn with lines, one big rune each, or plain symbols"),
+            s("power_look", "Icons of the power menu", Names(PowerLook::NAMES), "Typed, drawn with lines, one big rune each, symbols, or your own"),
             s("power_size", "Size of the icons", n(16.0, 200.0, 2.0, "px"), "Of the big ones, side by side").when("power_view=row"),
-            s("power_colors", "Colors of the icons", Text, "One, or more of them that go from the first to the last").empty("as in the theme").note("#ff9ec4 #8be9fd"),
-            s("power_columns", "Beside each other", n(0.0, 8.0, 1.0, "|all of them"), "The others go to the next line").when("power_view=row"),
+            s("power_colors", "Colors of the icons", Text, "One, or more of them that go from the first to the last").empty("as in the theme").note("#ff9ec4 #8be9fd").expert(),
+            s("power_columns", "Beside each other", n(0.0, 8.0, 1.0, "|all of them"), "The others go to the next line").when("power_view=row").expert(),
             s("power_names", "Names below the icons", ON, "Or only the icons").when("power_view=row"),
-            s("power_labels", "Other names", Text, "In the order of what is in it, with commas between them").empty("the usual ones").note("Lock, Nap, Bye, Again, Off"),
+            s("power_labels", "Other names", Text, "In the order of what is in it, with commas between them").empty("the usual ones").note("Lock, Nap, Bye, Again, Off").expert(),
             s("power_title", "A word above it", Ideas(&["", "See you, {user}", "Good bye", "%H:%M", "On for {up}"]), "Knows {user}, {host}, {up} and the codes of a clock").empty("nothing"),
             s("power_ask", "Ask before it is too late", ON, "Log out, restart and shut down need a second press"),
             s("power_at", "Place of the power menu", Names(MenuAt::NAMES), "Where on the screen it opens"),
         ]),
         g("Icons of the power menu", &[
-            s("power_lock", "Icon of Lock", Text, "Any letters, and \\n where a new line begins").empty("the usual one"),
-            s("power_screen", "Icon of Screen off", Text, "Shown as big as the others, however many letters it has").empty("the usual one"),
-            s("power_suspend", "Icon of Suspend", Text, "The computer sleeps, and wakes up fast").empty("the usual one"),
-            s("power_hibernate", "Icon of Hibernate", Text, "The computer is off, and comes back with everything open").empty("the usual one"),
-            s("power_logout", "Icon of Log out", Text, "Ends RuneWM").empty("the usual one"),
-            s("power_restart", "Icon of Restart", Text, "The computer starts again").empty("the usual one"),
-            s("power_firmware", "Icon of Firmware", Text, "The settings of the mainboard").empty("the usual one"),
-            s("power_shutdown", "Icon of Shut down", Text, "The computer is off").empty("the usual one"),
+            s("power_lock", "Icon of Lock", Text, "Any letters, and \\n where a new line begins").empty("the usual one").when("power_look=own"),
+            s("power_screen", "Icon of Screen off", Text, "Shown as big as the others, however many letters it has").empty("the usual one").when("power_look=own"),
+            s("power_suspend", "Icon of Suspend", Text, "The computer sleeps, and wakes up fast").empty("the usual one").when("power_look=own"),
+            s("power_hibernate", "Icon of Hibernate", Text, "The computer is off, and comes back with everything open").empty("the usual one").when("power_look=own"),
+            s("power_logout", "Icon of Log out", Text, "Ends RuneWM").empty("the usual one").when("power_look=own"),
+            s("power_restart", "Icon of Restart", Text, "The computer starts again").empty("the usual one").when("power_look=own"),
+            s("power_firmware", "Icon of Firmware", Text, "The settings of the mainboard").empty("the usual one").when("power_look=own"),
+            s("power_shutdown", "Icon of Shut down", Text, "The computer is off").empty("the usual one").when("power_look=own"),
         ]),
         g("List of windows", &[
             s("windows_view", "Windows are shown as", Names(WindowsView::NAMES), "Alt+Tab goes through them"),
             s("windows_size", "Width of a picture", n(120.0, 800.0, 20.0, "px"), "Each one is a small live window").when("windows_view=pictures"),
-            s("windows_width", "Width of the list", n(300.0, 3000.0, 20.0, "px"), "More room for long titles").when("windows_view=list"),
+            s("windows_width", "Width of the list", n(300.0, 3000.0, 20.0, "px"), "More room for long titles").when("windows_view=list").expert(),
             s("windows_of", "Which windows", Names(WindowsOf::NAMES), "All there are, or those you see"),
             s("windows_at", "Place of the windows", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens"),
         ]),
         g("Clipboard", &[
             s("clips", "Copied texts to remember", n(0.0, 200.0, 10.0, "|none"), "For Super+V, until you log out; never what is marked secret"),
-            s("clips_rows", "Height of the list", n(3.0, 40.0, 1.0, "lines"), "Delete takes the marked text out of it").when("clips!=0"),
-            s("clips_width", "Width of the texts", n(300.0, 3000.0, 20.0, "px"), "More room shows more of each text").when("clips!=0"),
+            s("clips_rows", "Height of the list", n(3.0, 40.0, 1.0, "lines"), "Delete takes the marked text out of it").when("clips!=0").expert(),
+            s("clips_width", "Width of the texts", n(300.0, 3000.0, 20.0, "px"), "More room shows more of each text").when("clips!=0").expert(),
             s("clips_at", "Place of the list", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens").when("clips!=0"),
         ]),
     ]},
@@ -698,9 +729,9 @@ pub const PAGES: &[Page] = &[
             s("save_power", "Save power", Names(SavePower::NAMES), "Snow, moving wallpapers and the light on frames stand still"),
         ]),
         g("Magnifier", &[
-            s("zoom_step", "One step", n(5.0, 200.0, 5.0, "%"), "Hold Super and Ctrl and turn the wheel, or press Super and ="),
-            s("zoom_most", "Biggest", n(2.0, 30.0, 1.0, "x"), "It doesn't get closer than this"),
-            s("zoom_sharp", "Sharp pixels", ON, "Off makes them soft, which is nicer for pictures"),
+            s("zoom_step", "One step", n(5.0, 200.0, 5.0, "%"), "Hold Super and Ctrl and turn the wheel, or press Super and =").expert(),
+            s("zoom_most", "Biggest", n(2.0, 30.0, 1.0, "x"), "It doesn't get closer than this").expert(),
+            s("zoom_sharp", "Sharp pixels", ON, "Off makes them soft, which is nicer for pictures").expert(),
         ]),
         g("Color picker", &[
             s("pick_as", "Copy colors as", Names(ColorAs::NAMES), "Press Super+Shift+C and click on any color on the screen"),
@@ -709,12 +740,12 @@ pub const PAGES: &[Page] = &[
             s("shots_save", "Save them", ON, "As a file, in the folder below"),
             s("shots_folder", "Folder", Text, "It is made if it isn't there yet").note("a path such as ~/Pictures/Shots").empty("Screenshots, in your pictures").when("shots_save=on"),
             s("shots_name", "File name", Ideas(&["%Y-%m-%d_%H-%M-%S", "Screenshot %d-%m-%Y %H.%M.%S", "shot-%s"]), "Letters after a % stand for the date and the time").when("shots_save=on")
-                .note("as for the program date"),
+                .note("as for the program date").expert(),
             s("shots_copy", "Copy them", ON, "So you can paste them right away"),
             s("shots_pointer", "With the pointer", ON, "The arrow of the mouse is in the picture, too"),
             s("shots_delay", "Wait before", n(0.0, 30.0, 1.0, "s|no"), "Time to open a menu that should be in the picture"),
             s("shots_note", "Say when it is done", ON, "A notification with the name of the file"),
-            s("shots_then", "Open with", Ideas(&["", "satty -f", "swappy -f", "gimp"]), "A program to draw on it, right after it was taken").empty("nothing"),
+            s("shots_then", "Open with", Ideas(&["", "satty -f", "swappy -f", "gimp"]), "A program to draw on it, right after it was taken").empty("nothing").expert(),
         ]),
     ]},
     Page { name: "Sound", icon: '\u{f057e}', groups: &[
@@ -735,14 +766,17 @@ pub const PAGES: &[Page] = &[
             s("notes_width", "Width", n(240.0, 1000.0, 20.0, "px"), "More fits on a wide one"),
             s("notes_lines", "Lines of text", n(1.0, 20.0, 1.0, ""), "Longer messages are cut").when("notes_style!=line"),
             s("notes_picture", "Pictures", Names(NotePicture::NAMES), "The icon or the photo that comes with a message"),
-            s("notes_most", "At most at once", n(1.0, 20.0, 1.0, ""), "The oldest one makes room for a new one"),
+            s("notes_newest_first", "Newest one first", ON, "Or a new one comes after those that are there"),
+            s("notes_click", "A click on one", Names(NoteClick::NAMES), "Opens what it is about, or only takes it away"),
+            s("notes_colors", "Colors", Text, "Of the name of the app, and of a warning").empty("as in the theme").note("#ff9ec4 #ff6b6b").expert(),
+            s("notes_most", "At most at once", n(1.0, 20.0, 1.0, ""), "The oldest one makes room for a new one").expert(),
             s("notes_group", "One for each app", ON, "A new message takes the place of the last one of that app"),
-            s("notes_gap", "Space between them", n(0.0, 60.0, 2.0, "px|as windows"), "From one notification to the next"),
-            s("notes_margin", "Distance from the edge", n(0.0, 200.0, 4.0, "px|as windows"), "From the side of the screen, and from the bar"),
+            s("notes_gap", "Space between them", n(0.0, 60.0, 2.0, "px|as windows"), "From one notification to the next").expert(),
+            s("notes_margin", "Distance from the edge", n(0.0, 200.0, 4.0, "px|as windows"), "From the side of the screen, and from the bar").expert(),
         ]),
         g("Time", &[
             s("notes_time", "Time on screen", n(1.0, 120.0, 1.0, "s"), "Unless the program wants something else"),
-            s("notes_own_time", "Programs may choose the time", ON, "Off treats all of them the same"),
+            s("notes_own_time", "Programs may choose the time", ON, "Off treats all of them the same").expert(),
             s("notes_warn_time", "Warnings stay for", n(0.0, 600.0, 10.0, "s|until you click"), "Things that can't wait, such as an empty battery"),
             s("notes_wait", "Wait while you read", ON, "They stay as long as the pointer is on one"),
             s("notes_countdown", "Time that is left", Names(Countdown::NAMES), "A line that gets shorter, or letters that run out"),
@@ -750,11 +784,13 @@ pub const PAGES: &[Page] = &[
         g("Quick display", &[
             s("quick", "Show it", Names(QuickShow::NAMES), "After a key for the volume or the light, for a moment"),
             s("quick_for", "What it shows", Text, "Volume, mic, brightness, language, caps and workspace").when("quick!=off")
-                .note("some of the words volume, mic, brightness, language, caps and workspace"),
+                .note("some of the words volume, mic, brightness, language, caps and workspace").expert(),
             s("quick_at", "Place", Names(QuickAt::NAMES), "It stands upright at the left and at the right").when("quick!=off"),
             s("quick_style", "Style", Names(QuickStyle::NAMES), "Runes light up one after the other").when("quick!=off"),
             s("quick_letters", "Its letters", Ideas(&["█░", "▮▯", "●○", "■□", "◆◇", "=-", "#."]), "A full one, and an empty one").when("quick!=off&quick_style=blocks"),
-            s("quick_length", "Length", n(6.0, 60.0, 2.0, ""), "In letters").when("quick!=off&quick_style!=number"),
+            s("quick_length", "Length", n(6.0, 60.0, 2.0, ""), "In letters").when("quick!=off&quick_style!=number").expert(),
+            s("quick_words", "Number beside it", ON, "Such as 45%").when("quick!=off&quick_style!=number"),
+            s("quick_colors", "Colors of the display", Text, "From its beginning to its end").empty("the accent colors").when("quick!=off&quick_style!=number").expert(),
             s("quick_time", "Time on screen", n(0.5, 10.0, 0.5, "s"), "It starts again with every key").when("quick!=off"),
         ]),
         g("Do not disturb", &[
@@ -809,7 +845,9 @@ pub const PAGES: &[Page] = &[
         g("Rune trail", &[
             s("cursor_trail", "Letters behind the pointer", Ideas(&["", "ᚠᚢᚦᚨᚱᚲ", "❄ * ·", "✦ ✧ ·", "♥ ♡", "01"]), "They fade away, and games and films don't get them").empty("none"),
             s("cursor_trail_way", "They", Names(TrailWay::NAMES), "The way of each letter after the pointer has left it").when("cursor_trail!="),
-            s("cursor_trail_time", "They last", n(100.0, 5000.0, 100.0, "ms"), "Until a letter is gone").when("cursor_trail!="),
+            s("cursor_trail_size", "Size of the letters", n(0.5, 4.0, 0.5, "x"), "1 is as big as normal text").when("cursor_trail!=").expert(),
+            s("cursor_trail_colors", "Colors of the trail", Text, "One or more, each letter takes one").empty("the accent color").when("cursor_trail!=").expert(),
+            s("cursor_trail_time", "They last", n(100.0, 5000.0, 100.0, "ms"), "Until a letter is gone").when("cursor_trail!=").expert(),
         ]),
     ]},
     Page { name: "Keyboard", icon: '\u{f030c}', groups: &[
@@ -855,11 +893,13 @@ pub const PAGES: &[Page] = &[
                 .note("first whose they are, then what happens. app: and title: look for a part of the name.\n\
                 # float, tile, top (over everything), maximize, fullscreen, workspace 3, stay (don't go there with it),\n\
                 # size 800 600 or size 50% 50%, at 100 100 or at 10% 10%, opacity 90, and settings such as frame=double\n\
-                # rule = app:mpv title:\"my film\" float top size 40% 40% at 58% 56%"),
+                # rule = app:mpv title:\"my film\" float top size 40% 40% at 58% 56%").expert(),
         ]),
     ]},
     Page { name: "System", icon: '\u{f02fd}', groups: &[
         g("This window", &[
+            s("settings_width", "Width of the settings", n(800.0, 3000.0, 20.0, "px"), "As far as the screen has room").expert(),
+            s("settings_height", "Height of the settings", n(480.0, 2000.0, 20.0, "px"), "A higher one shows more lines at once").expert(),
             s("descriptions", "Descriptions", ON, "These lines under the settings"),
             s("runesmith", "Runesmith", ON, "Shows the settings for people who forge their own desktop"),
         ]),
@@ -1089,6 +1129,20 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), many);
+    }
+
+    /// What needs a language of its own to be written is for runesmiths, and so is every finer point of something simple.
+    #[test]
+    fn who_sees_what() {
+        for s in all().filter(|s| s.what == What::Lines && !["bind", "start"].contains(&s.key)) {
+            assert!(s.expert, "{} needs a syntax", s.key);
+        }
+        // whoever chooses something is not left without the setting that belongs to it
+        for key in ["frame_text", "button_text", "power_lock", "quick_letters", "menu_letter", "night_hours"] {
+            assert!(!find(key).unwrap().expert, "{key}");
+        }
+        let (deep, many) = (all().filter(|s| s.expert).count(), all().count());
+        assert!(deep * 5 > many && deep * 2 < many, "{deep} of {many}");
     }
 
     #[test]

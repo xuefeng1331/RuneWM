@@ -90,8 +90,8 @@ impl Power {
     fn drawn(self, set: &Lists) -> Option<String> {
         let own = set.power_signs.all()[self as usize];
         match set.power_look {
-            _ if !own.is_empty() => Some(own.into()),
-            PowerLook::Ascii => Some(signs::TYPED[self as usize].into()),
+            PowerLook::Own if !own.is_empty() => Some(own.into()),
+            PowerLook::Ascii | PowerLook::Own => Some(signs::TYPED[self as usize].into()),
             PowerLook::Lines => Some(signs::LINES[self as usize].into()),
             PowerLook::Runes => Some(signs::RUNES[self as usize].into()),
             PowerLook::Symbols => None,
@@ -1002,6 +1002,9 @@ impl Menu {
             }
             let x = c.text(fonts, left + 32, y, tail, t.text, true);
             c.round(px(x + 1, y + 1, 2, CH - 2), 1, t.accent);
+            if self.query.is_empty() && self.kind == Kind::Apps {
+                c.text(fonts, x + 6, y, &fit(&crate::stats::filled(&self.set.apps_prompt), (end - x) / CW - 2), t.dim, false);
+            }
         } else if self.head == HEAD {
             c.text(fonts, left, y, &fit(&self.title, (right - left) / CW), t.text, true);
         }

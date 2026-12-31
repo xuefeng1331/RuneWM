@@ -251,7 +251,7 @@ impl Panel {
             config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), lists: Default::default(), app,
             looks: Vec::new(), ours: 0, worn: None, look: 0, all: false, small: Default::default(), wanted: Default::default(),
             page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
-            edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(room), spots: Vec::new(), hot: None,
+            edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(config, room), spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
         panel.looked();
@@ -264,10 +264,10 @@ impl Panel {
     /// The room for the keys of a shortcut: three to hold, and one to press.
     const KEYS: i32 = 4 * (5 * CW + 12) + 15;
 
-    pub fn fits(room: Px) -> (i32, i32) {
+    fn fits(config: &Config, room: Px) -> (i32, i32) {
         // whole letters, for the frames that are made of them
         let whole = |n: i32, one: i32| (n / one * one).max(1);
-        (whole(1040.min(room.size.w - 2 * PAD), CW), whole(760.min(room.size.h - 2 * PAD), CH))
+        (whole(config.panel_width.min(room.size.w - 2 * PAD), CW), whole(config.panel_height.min(room.size.h - 2 * PAD), CH))
     }
 
     /// Shows the settings as they are now, on a screen that may have changed with them.
@@ -281,7 +281,7 @@ impl Panel {
             self.looked();
         }
         self.themes = theme::all();
-        self.size = Self::fits(room);
+        self.size = Self::fits(config, room);
         // the marked line stays marked, even if others came or went above it
         let (marked, at) = (self.rows.get(self.at).cloned(), self.at);
         self.fill();
@@ -498,11 +498,16 @@ impl Panel {
                 if lines.is_empty() {
                     continue;
                 }
-                let about = group.all.iter().find(|s| s.what == What::Lines).map_or("", |s| s.about);
+                // one thing that can be there many times says what it is above all of them
+                let about = group.all.first().filter(|s| s.what == What::Lines && group.all.len() == 1).map_or("", |s| s.about);
                 if page.groups.len() > 1 || !about.is_empty() || matches!(page.name, "System" | "Looks") {
                     rows.push(Row::Head(group.name, about));
                 }
                 rows.extend(lines);
+            }
+            if rows.is_empty() {
+                rows.push(Row::Nothing("Everything here is for runesmiths"));
+                rows.push(Row::Hidden(page.groups.iter().map(|g| g.all.len()).sum()));
             }
             if page.name == "System" {
                 let others: Vec<Row> = OTHERS.iter().filter_map(|(name, programs)| {
@@ -550,6 +555,7 @@ impl Panel {
     fn about(&self, row: &Row) -> Vec<String> {
         let text = match row {
             Row::One(s) if self.mixing.is_none() => s.about,
+            Row::Add(s) if !PAGES.iter().flat_map(|p| p.groups).any(|g| g.all.len() == 1 && g.all[0].key == s.key) => s.about,
             Row::Head(_, about) => about,
             _ => "",
         };
@@ -1620,7 +1626,7 @@ impl Panel {
         let y = (HEAD - 10 - CH) / 2;
         pen.c.rect(px(PAD, HEAD - 9, self.size.0 - 2 * PAD, 1), t.line);
         // a frame of letters says it already
-        let titled = pen.look.frame.written();
+        let titled = frame::rim(pen.look).1 > 0;
         if self.side() > 100 && !titled {
             pen.c.text(pen.fonts, PAD + 10, y, "Settings", t.text, true);
         }
@@ -1848,7 +1854,7 @@ impl Panel {
                 let text = fit(&self.says_of(s, &value), room / CW - 1 - 2 * dots);
                 let x = field.loc.x + 10 + (room - 10 - text_cols(&text) * CW - dots * 16).max(0) / 2;
                 let after = pen.say(x, y, &text, if hot(Spot::Field(i)) { t.accent } else { front }, on);
-                if let Some(theme) = theme::load(&value).ok().filter(|_| dots > 0) {
+                if let Some(theme) = self.config.look.base(&value).ok().filter(|_| dots > 0) {
                     for (n, colour) in [theme.accent, theme.accent2, theme.alert].into_iter().enumerate() {
                         pen.c.round(px(after + 8 + n as i32 * 16, r.loc.y + ROW / 2 - 6, 12, 12), 6, colour);
                     }
@@ -1925,7 +1931,7 @@ impl Panel {
 /// Everything as it is at first, except for the theme.
 fn usual(config: &Config) -> Config {
     let mut usual = Config::default();
-    (usual.look.theme, usual.look.theme_name) = (theme::load(&config.look.theme_name).unwrap_or(usual.look.theme), config.look.theme_name.clone());
+    (usual.look.theme, usual.look.theme_name) = (config.look.base(&config.look.theme_name).unwrap_or(usual.look.theme), config.look.theme_name.clone());
     usual
 }
 
@@ -2171,6 +2177,7 @@ mod tests {
     #[test]
     fn lists_grow_and_shrink() {
         let mut p = panel("");
+        p.config.runesmith = true;
         p.go(PAGES.iter().position(|p| p.name == "Rules").unwrap());
         p.key(Key::Choose);
         // rules for the app in front are there to be picked
@@ -2281,13 +2288,17 @@ mod tests {
         let mut p = panel("");
         let shown = |p: &Panel, key: &str| p.rows.iter().any(|r| matches!(r, Row::One(s) if s.key == key));
         p.go(PAGES.iter().position(|p| p.name == "Windows").unwrap());
-        assert!(shown(&p, "gaps") && !shown(&p, "frame_spin") && !shown(&p, "frame_text"));
+        assert!(shown(&p, "gaps") && !shown(&p, "frame_colors_inactive") && !shown(&p, "frame_text"));
         p.config.runesmith = true;
         p.config.look.frame = crate::config::Frame::Own;
         p.fill();
-        assert!(shown(&p, "frame_spin") && shown(&p, "frame_text") && !shown(&p, "radius"));
+        assert!(shown(&p, "frame_colors_inactive") && shown(&p, "frame_text") && !shown(&p, "radius"));
+        // a page with nothing for others says so
+        let mut p = panel("");
+        p.go(PAGES.iter().position(|p| p.name == "Rules").unwrap());
+        assert_eq!(p.rows, [Row::Nothing("Everything here is for runesmiths"), Row::Hidden(1)]);
         // looking for one tells that there is more
-        let mut p = panel("runelight");
+        let mut p = panel("length of the graph");
         assert_eq!(p.rows, [Row::Nothing("Nothing here has a name like that"), Row::Hidden(1)]);
         assert_eq!((p.at, p.key(Key::Choose)), (1, set("runesmith", "on")));
         // lines get lower without their descriptions

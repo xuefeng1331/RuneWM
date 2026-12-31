@@ -129,6 +129,31 @@ def test_snow_your_way(n):
 test_snow_your_way.nest = dict(config=BASE)
 
 
+def test_colors_from_a_picture(n):
+    """the accent goes along with the picture, and a color of the user's own doesn't"""
+    def hue(at):
+        r, g, b = n.pixel(*at)
+        return "red" if r > g + 20 and r > b + 20 else "green" if g > r + 20 and g > b + 20 else "blue" if b > r + 20 else "grey"
+
+    for colour in ["#e02020", "#20c020"]:
+        subprocess.run(["magick", "-size", "200x100", "xc:" + colour, n.dir / f"{colour[1:]}.png"], check=True)
+    # the mark of the workspace we are on is the accent
+    n.still()
+    x, y = n.bar("workspace0")
+    mark = (x - 9, y - 7)
+    assert hue(mark) == "blue", n.pixel(*mark)
+    n.msg("do", f"set wallpaper {n.dir}/e02020.png"), n.msg("do", "set theme_match on")
+    n.until(lambda: hue(mark) == "red", "a red accent", 5)
+    n.msg("do", f"set wallpaper {n.dir}/20c020.png")
+    n.until(lambda: hue(mark) == "green", "a green accent", 5)
+    n.msg("do", "set accent #ff2020"), n.until(lambda: hue(mark) == "red", "our own accent", 5)
+    n.msg("do", f"set wallpaper {n.dir}/e02020.png"), n.msg("do", "set theme_hue 90"), time.sleep(.6), n.still()
+    assert n.pixel(*mark) == (255, 32, 32), n.pixel(*mark)
+    # and back to the usual
+    [n.msg("do", f"set {k}") for k in ("accent", "wallpaper stars", "theme_hue 0")]
+    n.until(lambda: hue(mark) == "blue", "the theme as it is", 5)
+
+
 def test_a_random_turn_is_never_the_same(n):
     folder = n.dir / "home/walls"
     folder.mkdir()

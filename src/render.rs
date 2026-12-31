@@ -43,7 +43,7 @@ use crate::{
     art,
     backend::Backend,
     canvas::{Picture, Px, px},
-    config::{Behind, Corner, Effect, Look, Paper, Switch},
+    config::{Behind, Corner, Effect, Look, Paper, ShadowOf, Switch},
     frame::{self, Part},
     input::{Drag, Hit},
     menu::Kind as MenuKind,
@@ -175,6 +175,8 @@ pub struct Pen<'a> {
     pub pointer: Point<i32, Logical>,
     /// the colours of a frame go around
     turning: bool,
+    /// a window that is moved by hand, and how solid it is then
+    carried: Option<(u64, f32)>,
 }
 
 impl Pen<'_> {
@@ -230,13 +232,14 @@ impl Pen<'_> {
 
     /// What a window throws on those behind it. `focus` is how much it has the keyboard.
     #[allow(clippy::too_many_arguments)]
-    fn shadow(&self, look: &Look, trim: &Trim, whole: Px, radius: f32, focus: f32, alpha: f32, out: &mut Vec<Elem>) {
+    fn shadow(&self, look: &Look, trim: &Trim, whole: Px, radius: f32, (focus, floats): (f32, bool), alpha: f32, out: &mut Vec<Elem>) {
         let soft = look.shadow;
         // retro is flat
-        if soft == 0 || look.shadow_strength == 0 || look.frame == crate::config::Frame::Retro {
+        let wanted = match look.shadow_of { ShadowOf::All => true, ShadowOf::Active => focus > 0.0, ShadowOf::Floating => floats };
+        if soft == 0 || !wanted || look.shadow_strength == 0 || look.frame == crate::config::Frame::Retro {
             return;
         }
-        let area = Px::new(whole.loc + Point::from((0, soft / 5)), whole.size);
+        let area = Px::new(whole.loc + Point::from((soft * look.shadow_right / 100, soft * look.shadow_down / 100)), whole.size);
         let paint = Paint { area, hole: whole, radius, soft: soft as f32, blend: Blend::of(&[look.shadow_color], 0.0), ..Paint::default() };
         let strength = look.shadow_strength as f32 / 100.0 * (0.6 + 0.4 * focus);
         self.shape(&trim.shadow, shapes::around(inset(area, -soft), inset(whole, radius.ceil() as i32)), &paint, alpha * strength, out);
@@ -292,7 +295,7 @@ impl Pen<'_> {
         }
         let line = frame::line(look, area.size.w, area.size.h);
         let below = if win.floating && !win.maximized { out } else { under };
-        self.shadow(look, &win.trim, Px::new(area.loc + line.loc, line.size), frame::radius(look) as f32, win.had_focus as u8 as f32, coming * coming, below);
+        self.shadow(look, &win.trim, Px::new(area.loc + line.loc, line.size), frame::radius(look) as f32, (win.had_focus as u8 as f32, win.floating), coming * coming, below);
         true
     }
 
@@ -324,6 +327,7 @@ impl Pen<'_> {
         let (at, alpha) = pose(effect, win.course, area, look.open_curve.unwrap_or(look.curve).at(coming), look);
         let focus = if win.had_focus { lit } else { 1.0 - lit };
         let (solid_part, dark) = look.seen(focus, win.opacity);
+        let solid_part = solid_part * self.carried.filter(|(id, _)| *id == win.id).map_or(1.0, |(_, part)| part);
         self.turning |= win.had_focus && look.frame_spin > 0.0 && look.endless();
         let whole = squeeze(frame::line(look, area.size.w, area.size.h), area, at);
         let radius = frame::radius(look) as f32 * at.size.w as f32 / area.size.w.max(1) as f32;
@@ -400,7 +404,7 @@ impl Pen<'_> {
             win.drift = Default::default();
         }
         let moving = moving || win.drift.falls();
-        self.shadow(look, &win.trim, whole, radius, focus, alpha * coming, below);
+        self.shadow(look, &win.trim, whole, radius, (focus, win.floating), alpha * coming, below);
         moving
     }
 
@@ -435,7 +439,7 @@ impl Pen<'_> {
                 out.push(self.fx.magic(effect, course, true, whole, area, left, ghost.alpha, look, self.now));
                 let line = frame::line(look, area.size.w, area.size.h);
                 let shown = ghost.alpha * left * left;
-                return self.shadow(look, &ghost.trim, Px::new(area.loc + line.loc, line.size), frame::radius(look) as f32, ghost.focused as u8 as f32, shown, out);
+                return self.shadow(look, &ghost.trim, Px::new(area.loc + line.loc, line.size), frame::radius(look) as f32, (ghost.focused as u8 as f32, ghost.floats), shown, out);
             }
         }
         let (at, alpha) = match ghost.into {
@@ -449,7 +453,7 @@ impl Pen<'_> {
         self.left_over(ghost, look, area, at, alpha, out);
         let whole = squeeze(frame::line(look, area.size.w, area.size.h), area, at);
         let radius = frame::radius(look) as f32 * at.size.w as f32 / area.size.w.max(1) as f32;
-        self.shadow(look, &ghost.trim, whole, radius, ghost.focused as u8 as f32, ghost.alpha * alpha, out);
+        self.shadow(look, &ghost.trim, whole, radius, (ghost.focused as u8 as f32, ghost.floats), ghost.alpha * alpha, out);
     }
 
     /// What there is to see of a window that is gone, without its shadow.
@@ -746,7 +750,7 @@ impl Rune {
             _ => {}
         }
         ui.preview.take_if(|p| p.going.is_some_and(|run| run.over(now)));
-        let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen, turning: false, pointer };
+        let mut pen = Pen { renderer, fonts, fx: fx.as_ref().unwrap(), look, now, screen, turning: false, carried: carried.map(|id| (id, config.drag_opacity as f32 / 100.0)), pointer };
         let mut pane = Vec::new();
         if let Some(p) = &ui.preview {
             let (t, shown) = (p.came.at(now), p.moves.shown(now));
@@ -1055,7 +1059,7 @@ impl Rune {
         let Some(win) = self.wm.get_mut(id) else { return };
         let Some(shot) = win.last.take() else { return };
         let area = win.moves.shown(now);
-        let (ws, content, frame, focused, own) = (win.ws, win.geo.content(area), pieces(win), win.had_focus, win.look.clone());
+        let (ws, content, frame, focused, floats, own) = (win.ws, win.geo.content(area), pieces(win), win.had_focus, win.floating, win.look.clone());
         let look = own.as_deref().unwrap_or(&self.config.look);
         if look.closes() == Effect::Off && into.is_none() {
             return;
@@ -1064,7 +1068,7 @@ impl Rune {
         let there = win.open.map_or(1.0, |run| run.at(now));
         let alpha = look.seen(focused as u8 as f32, win.opacity).0;
         let run = Run::new(now, if into.is_some() { 380 } else { look.close_time as u32 }, look).after(there);
-        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, focused, look: own, trim: Trim::default(), run, into, whole: None });
+        self.ghosts.push(Ghost { ws, area, content, shot, frame, alpha, focused, floats, look: own, trim: Trim::default(), run, into, whole: None });
     }
 
     /// Called when a surface is about to lose its picture.
@@ -1119,6 +1123,14 @@ impl Rune {
         if art::ours(&look.wallpaper) {
             (self.ui.paper, self.ui.paper_of) = (None, None);
             return;
+        }
+        if look.theme_match && !art::hue(&look).1 {
+            let file = art::file_of(&look);
+            let (out, incoming) = channel::channel::<()>();
+            let added = self.handle.insert_source(incoming, |event, _, state| if let channel::Event::Msg(()) = event { state.reload() });
+            if added.is_ok() {
+                std::thread::spawn(move || (art::find_hue(file), out.send(())));
+            }
         }
         let source = art::source(&look, cells);
         if self.ui.paper_of.as_ref() == Some(&source) {
