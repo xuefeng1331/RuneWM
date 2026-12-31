@@ -726,7 +726,8 @@ impl Ui {
                                     c.text(fonts, from.0, from.1, &number, if set.marker == Marker::Block { ink(current) } else { current }, true);
                                 } else if *used {
                                     c.text(fonts, from.0, from.1, &number, busy, false);
-                                } else if set.empty == Empty::Letter {
+                                // a dot in the room for a whole word looks lost
+                                } else if set.empty == Empty::Letter || text_cols(&number) > 2 {
                                     c.text(fonts, from.0, from.1, &number, empty, false);
                                 } else {
                                     c.round(px(x - 2, y - 2, 4, 4), 2, empty);

@@ -580,7 +580,7 @@ pub const PAGES: &[Page] = &[
             s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off&workspace_empty!=hidden"),
             s("workspace_marker", "Mark of the current one", Names(Marker::NAMES), "It slides over when you go to another one").when("bar!=off"),
             s("workspace_colors", "Colors of the workspaces", Text, "The current one, those in use, and the empty ones").empty("as in the theme").when("bar!=off").note("#ff9ec4 #ffffff #5a3a4c").expert(),
-            s("workspace_empty", "Workspaces without windows", Names(Empty::NAMES), "A dot, their letter, or not there at all").when("bar!=off&workspace_marker!=dots||bar!=off&workspace_empty=hidden"),
+            s("workspace_empty", "Workspaces without windows", Names(Empty::NAMES), "A dot, their letter, or not there; whole words always show").when("bar!=off&workspace_marker!=dots||bar!=off&workspace_empty=hidden"),
             s("workspace_size", "Room for each workspace", n(16.0, 80.0, 2.0, "px"), "More is easier to click on").when("bar!=off").expert(),
             s("workspace_letters", "Names of the workspaces", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●", "web chat code music"]), "Ten letters, or names with spaces between").when("bar!=off"),
             s("clock", "Clock", Ideas(&["%a %d %b  %H:%M", "%H:%M", "%H:%M:%S", "%I:%M %p", "%A, %d %B  %H:%M", "%d/%m/%Y  %H:%M", "%Y-%m-%d  %H:%M", "ᛏ %H:%M"]),

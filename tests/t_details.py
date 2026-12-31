@@ -28,6 +28,14 @@ def test_the_bar(n):
     # names need more room than letters, and those that aren't there are numbers
     do(n, "workspace_letters web chat music")
     assert part(n, "workspaces")[2] > spaces + 100, part(n, "workspaces")
+    # all of them can be read, not only the current one: with a word the last one has more in it than a dot
+    def last():
+        x, y, w, h = part(n, "workspaces")
+        there = n.pixels(x + w - 40, y + 6, 30, h - 12)
+        return sum(p != there[0] for p in there)
+    dot = last()
+    do(n, "workspace_letters web chat code music games")
+    assert dot < 40 < last(), (dot, last())
     do(n, "workspace_letters " + "w" * 13 + " b"), n.still()
     assert "chat" in n.msg("get", "workspace_letters")
     do(n, "bar left"), do(n, "bar bottom"), do(n, "bar top")
