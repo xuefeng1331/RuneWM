@@ -423,5 +423,34 @@ if "tray" in WHICH:
 
     BUS.watch_name_owner("org.kde.StatusNotifierWatcher", register)
 
+if "polkit" in WHICH or "polkit-taken" in WHICH:
+    KIT, AGENT = "org.freedesktop.PolicyKit1", "org.freedesktop.PolicyKit1.AuthenticationAgent"
+
+    class Refused(dbus.DBusException):
+        _dbus_error_name = KIT + ".Error.Failed"
+
+    class Authority(dbus.service.Object):
+        agent = None
+
+        @dbus.service.method(KIT + ".Authority", in_signature="(sa{sv})ss", sender_keyword="who")
+        def RegisterAuthenticationAgent(self, subject, language, path, who):
+            if "polkit-taken" in WHICH:
+                raise Refused("An authentication agent already exists for the given subject")
+            log("agent", subject[0], subject[1]["session-id"], language, path)
+            self.agent = BUS.get_object(who, path, introspect=False)
+
+        @dbus.service.method("test.Say", in_signature="ssa{ss}au")
+        def Ask(self, message, cookie, details, who):
+            people = dbus.Array([("unix-user", dbus.Dictionary({"uid": U(uid)}, signature="sv")) for uid in who], signature="(sa{sv})")
+            self.agent.BeginAuthentication("org.test.do", message, "", dbus.Dictionary(details, signature="ss"), cookie, people, dbus_interface=AGENT, signature="sssa{ss}sa(sa{sv})",
+                                           reply_handler=lambda: log("yes", cookie), error_handler=lambda e: log("no", cookie, e.get_dbus_name()), timeout=3600)
+
+        @dbus.service.method("test.Say", in_signature="s")
+        def Cancel(self, cookie):
+            self.agent.CancelAuthentication(cookie, dbus_interface=AGENT)
+
+    kit_name = dbus.service.BusName(KIT, BUS)
+    kit = Authority(BUS, "/org/freedesktop/PolicyKit1/Authority")
+
 log("ready")
 GLib.MainLoop().run()

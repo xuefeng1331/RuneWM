@@ -271,12 +271,43 @@ pub fn rules() -> Option<&'static str> {
         .find(|name| ["/etc/pam.d", "/usr/lib/pam.d"].iter().any(|dir| Path::new(dir).join(name).is_file()))
 }
 
+/// Whether this service knows ways without a password, such as a finger or a key that is plugged in. Somebody has to ask for those first.
+pub fn without_typing(service: &str) -> bool {
+    finger_in(&["/etc/pam.d".as_ref(), "/usr/lib/pam.d".as_ref()], service)
+}
+
+fn finger_in(dirs: &[&Path], service: &str) -> bool {
+    fn look(dirs: &[&Path], name: &str, deep: u8) -> bool {
+        let Some(text) = dirs.iter().find_map(|dir| std::fs::read_to_string(dir.join(name)).ok()) else { return false };
+        text.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            match words.next().map(|w| w.trim_start_matches('-')) {
+                Some("auth") => match (words.next(), words.next()) {
+                    (Some("include" | "substack"), Some(other)) => deep > 0 && look(dirs, other, deep - 1),
+                    _ => ["fprint", "u2f", "howdy", "fingwit", "pkcs11"].iter().any(|m| line.contains(m)),
+                },
+                Some("@include") => words.next().is_some_and(|other| deep > 0 && look(dirs, other, deep - 1)),
+                _ => false,
+            }
+        })
+    }
+    look(dirs, service, 4)
+}
+
 /// Whose session this is.
 pub fn me() -> Option<String> {
-    // SAFETY: the entry is only read before anybody asks for another one
+    // SAFETY: only a number
+    name_of(unsafe { libc::getuid() })
+}
+
+/// The one with this number, if there is such an account.
+pub fn name_of(uid: u32) -> Option<String> {
+    let mut room = vec![0; 16 * 1024];
+    // SAFETY: zeros are a valid entry; it only points into `room`, which is still there when the name is read
     unsafe {
-        let entry = libc::getpwuid(libc::getuid());
-        (!entry.is_null()).then(|| CStr::from_ptr((*entry).pw_name).to_string_lossy().into_owned())
+        let (mut entry, mut found) = (std::mem::zeroed::<libc::passwd>(), std::ptr::null_mut());
+        libc::getpwuid_r(uid, &mut entry, room.as_mut_ptr(), room.len(), &mut found);
+        (!found.is_null()).then(|| CStr::from_ptr(entry.pw_name).to_string_lossy().into_owned())
     }
 }
 
@@ -351,6 +382,19 @@ mod tests {
         }
         let said = String::from_utf8(paper.0.borrow().clone()).unwrap();
         (status, answers, said)
+    }
+
+    #[test]
+    fn fingers() {
+        let dir = std::env::temp_dir().join(format!("runewm-pam-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text) in [("plain", "auth required pam_unix.so"), ("finger", "# hello\n-auth sufficient pam_fprintd.so"), ("far", "auth include finger"),
+            ("not", "#auth sufficient pam_fprintd.so\nsession optional pam_u2f.so\nauth include plain"), ("round", "auth include round\n@include plain")] {
+            std::fs::write(dir.join(name), text).unwrap();
+        }
+        let has: Vec<bool> = ["plain", "finger", "far", "not", "round", "none"].iter().map(|s| finger_in(&[&dir], s)).collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(has, [false, true, true, false, false, false]);
     }
 
     #[test]

@@ -55,7 +55,7 @@ impl Rune {
     /// Whether it is for the desktop. If not, the app under the pointer gets it.
     pub fn swipe_begins(&mut self, fingers: u32) -> bool {
         let ours = (3..=4).contains(&fingers) && self.deeds(fingers).iter().any(|d| !d.is_empty());
-        if !ours || self.lock.on || self.drag.is_some() || !self.held_buttons.is_empty() {
+        if !ours || self.barred() || self.drag.is_some() || !self.held_buttons.is_empty() {
             return false;
         }
         self.moved();

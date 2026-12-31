@@ -818,14 +818,14 @@ impl Rune {
             let sym = key.raw_latin_sym_or_raw_current_sym();
             // a key like Super does something of its own when nothing else happened while it was down
             let tap = this.tap.take();
-            // the lock screen knows no modes
-            let mode = if this.lock.on { String::new() } else { this.mode.clone() };
+            // where a password goes there are no modes
+            let mode = if this.barred() { String::new() } else { this.mode.clone() };
             if state == KeyState::Released {
                 // keys like Ctrl and Space may have switched the input method
                 if sym.is_some_and(|sym| sym.is_modifier_key()) && let Some(line) = &this.lines.ime {
                     line.look();
                 }
-                if tap == Some(code) && !this.lock.on && this.ui.menu.is_none() {
+                if tap == Some(code) && !this.barred() && this.ui.menu.is_none() {
                     // both of a kind are the same here
                     let left = |sym: Keysym| match sym { Keysym::Super_R => Keysym::Super_L, Keysym::Alt_R => Keysym::Alt_L, Keysym::Control_R => Keysym::Control_L, Keysym::Shift_R => Keysym::Shift_L, _ => sym };
                     tapped = sym.and_then(|sym| this.config.binds.find(&mode, ModifiersState::default(), left(sym), true)).map(|b| b.action.clone());
@@ -870,6 +870,10 @@ impl Rune {
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
                     return FilterResult::Forward;
                 }
+            }
+            if this.asks.gate.is_some() && !this.lock.on && !locked && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_) | Action::Lock)) {
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Gate));
             }
             if this.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.listening()) && !away && !this.lock.on {
                 this.held_keys.insert(code);
@@ -1051,7 +1055,7 @@ impl Rune {
     }
 
     fn mouse_bind(&mut self, sym: Keysym) -> bool {
-        if self.ui.menu.is_some() || self.lock.on {
+        if self.ui.menu.is_some() || self.barred() {
             return false;
         }
         let mods = self.mods(self.keyboard.modifier_state());
@@ -1081,6 +1085,9 @@ impl Rune {
                 under_from_surface_tree(s.wl_surface(), at, (0, 0), WindowSurfaceType::ALL)
             });
             return under.map_or(Hit::Nothing, |(surface, origin)| Hit::App(surface, origin.to_f64()));
+        }
+        if let Some(gate) = &self.asks.gate {
+            return Hit::Gate(gate.spot_at(x, y));
         }
         // a note may be a warning, or ask about what was just set
         if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
@@ -1243,7 +1250,7 @@ impl Rune {
         if hit != self.hover && let Some(menu) = &mut self.ui.menu {
             menu.point_at(if let Hit::Menu(line) = &hit { *line } else { None });
         }
-        if self.lock.gate.is_some() {
+        if self.barred() {
             self.gate_points(if let Hit::Gate(spot) = &hit { *spot } else { None });
         }
         self.hover = hit;

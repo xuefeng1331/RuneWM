@@ -46,10 +46,10 @@ type Results = HashMap<&'static str, Variant<'static>>;
 type Slot<T> = (Option<Option<T>>, Option<Waker>);
 
 /// One answer from the main loop to a call that waits for it. Without one, the call hears nothing.
-struct Answer<T>(Arc<Mutex<Slot<T>>>);
+pub struct Answer<T>(Arc<Mutex<Slot<T>>>);
 
 impl<T> Answer<T> {
-    fn new() -> (Self, impl Future<Output = Option<T>>) {
+    pub fn new() -> (Self, impl Future<Output = Option<T>>) {
         let slot = Arc::new(Mutex::new(Slot::<T>::default()));
         let theirs = slot.clone();
         let wait = poll_fn(move |cx| {
@@ -62,7 +62,7 @@ impl<T> Answer<T> {
         (Self(slot), wait)
     }
 
-    fn send(self, value: T) {
+    pub fn send(self, value: T) {
         self.0.lock().unwrap().0 = Some(Some(value));
     }
 }

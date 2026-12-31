@@ -192,7 +192,7 @@ impl Rune {
         self.cursor_away = true;
         self.lock.gate = Some(gate);
         self.usual_desktop();
-        self.ask_guard();
+        self.ask_guard(crate::gate::Door::Lock);
         self.fetch_faces();
         self.lines.profiles = Some(crate::profiles::start(self));
         self.queue_redraw();

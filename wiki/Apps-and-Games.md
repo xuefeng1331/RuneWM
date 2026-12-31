@@ -47,12 +47,26 @@ Works. When RuneWM runs next to another desktop, file dialogs of Flatpak apps st
 
 ## Passwords
 
-Apps that need more rights ask through a **polkit agent**. If `polkit-kde-agent`, or one of the others, is installed, RuneWM starts it for you. Have your own
-`start =` lines? Then it has to be one of them:
+Some things need the password of an administrator: installing software, changing the clock, mounting a drive. RuneWM asks for it itself, in a window that
+looks like the lock screen. It says what is wanted and who wants it. **Allow** or Enter says yes, **Cancel** or Escape says no.
+
+- Nothing else gets a key while it is open, not even a game. The desktop behind it gets darker.
+- Can more than one account say yes? The arrows beside the name choose between them.
+- Two programs ask at once? They wait in line.
+- A wrong password counts, like everywhere on Linux. After three of them most systems lock the account for ten minutes. Closing the window doesn't count.
+- Do you use a fingerprint reader or a security key for this? RuneWM notices and asks for it right away.
+
+RuneWM never keeps the password. It goes straight to `polkit`, which is what Linux uses for this, and all RuneWM hears back is yes or no.
+
+The settings are on the page **Lock screen**, below **When a program needs your password**:
 
 ```
-start = /usr/lib/polkit-kde-authentication-agent-1
+ask_place = top
+ask_sign = ᚦ
+ask_dim = 60
 ```
+
+Would you rather have the window of KDE or GNOME? Write `ask = other`. RuneWM then starts the first one it finds, for example from `polkit-kde-agent`.
 
 ## Dark mode, icons, fonts of apps
 

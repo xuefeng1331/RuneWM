@@ -110,7 +110,8 @@ Still not right? Is your password store running? `busctl --user list | grep -iE 
 
 ### No window asks for my password
 
-A program for that has to be installed and started: `polkit-kde-agent`. The same as above counts for your own `start` lines.
+RuneWM does that itself, as long as `polkit` is installed and `ask` is `own`, which is the usual. Another program may have been faster: only one can do it.
+`~/.local/state/runewm/log` says so then. With `ask = other` you need a program for it, such as `polkit-kde-agent`.
 
 ### A game grabs the mouse, or doesn't
 

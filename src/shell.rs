@@ -980,7 +980,7 @@ impl Rune {
         });
         let focus = if self.lock.on {
             self.lock.surface.as_ref().map(|s| KeyFocus::Lock(s.wl_surface().clone()))
-        } else if self.ui.modal() {
+        } else if self.asks.gate.is_some() || self.ui.modal() {
             None
         } else if let Some(layer) = layer {
             Some(KeyFocus::Layer(layer))

@@ -188,6 +188,8 @@ pub struct Rune {
     pub opened: Opened,
 
     pub lock: Lock,
+    /// programs that need a password
+    pub asks: crate::asks::Asks,
     pub logind: Option<crate::logind::Logind>,
     /// only in the login screen
     pub login: Option<crate::login::Login>,
@@ -409,6 +411,7 @@ impl Rune {
             past: VecDeque::new(),
             opened: Opened::default(),
             lock: Lock::default(),
+            asks: Default::default(),
             logind: None,
             login: None,
             seamless: crate::login::handed_over(),
@@ -469,6 +472,9 @@ impl Rune {
         self.clips.at_most(self.config.look.lists.clips as usize);
         if self.config.look.gate.sleep != old.look.gate.sleep {
             self.hold_sleep();
+        }
+        if self.config.look.ask.by != old.look.ask.by {
+            self.start_asking();
         }
         let new = &mut self.config;
         if new.look != old.look {

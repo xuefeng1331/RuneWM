@@ -738,7 +738,7 @@ impl Rune {
         let was = std::mem::replace(&mut self.corner, corner < 4);
         let Some(text) = self.config.deeds[..4].get(corner).filter(|t| !was && !t.is_empty()) else { return };
         // not in the middle of something else, and not in a game
-        if self.lock.on || self.drag.is_some() || self.holds_desk() || self.pointer.is_grabbed() || self.wm.has_fullscreen() || !self.held_buttons.is_empty() {
+        if self.barred() || self.drag.is_some() || self.holds_desk() || self.pointer.is_grabbed() || self.wm.has_fullscreen() || !self.held_buttons.is_empty() {
             return;
         }
         if let Ok(action) = crate::keys::action(text) {

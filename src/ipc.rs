@@ -262,6 +262,9 @@ impl Rune {
         if self.lock.on {
             let _ = writeln!(out, "locked {}", self.lock.surface.is_some());
             out += &self.lock.gate.as_ref().map(|g| g.report()).unwrap_or_default();
+        } else if let Some(gate) = &self.asks.gate {
+            let _ = writeln!(out, "asking {}\nasking-by {}", gate.message, gate.wanted);
+            out += &gate.report();
         }
         let seen: Vec<_> = self.wm.visible().iter().map(|w| w.id).collect();
         for w in &self.wm.wins {

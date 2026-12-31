@@ -107,7 +107,14 @@ impl Rune {
         if self.session == Session::Alone {
             self.spawn(&format!("dbus-update-activation-environment --systemd {VARS}; systemctl --user try-restart {PORTALS}"));
         }
+        self.start_asking();
+        let own = self.config.look.ask.by == crate::asks::Asker::Own;
         for command in self.config.start.clone() {
+            // only one can do it, and that is us
+            if own && crate::config::AGENTS.iter().any(|a| command.contains(a)) {
+                tracing::info!("RuneWM asks for passwords itself, so this doesn't start: {command}");
+                continue;
+            }
             self.spawn(&command);
         }
     }

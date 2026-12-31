@@ -91,6 +91,15 @@ const TURN: u128 = 70;
 pub enum Why {
     Lock,
     Login,
+    /// a program needs more rights: see `asks`
+    Ask,
+}
+
+/// There can be two of them: the lock, and a question that waits behind it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Door {
+    Lock,
+    Ask,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -113,6 +122,8 @@ pub enum Spot {
     Power(Power),
     /// of the list that is open
     Line(usize),
+    Cancel,
+    Allow,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -221,6 +232,12 @@ pub struct Gate {
     sure: Option<Power>,
     pub people: Vec<Person>,
     pub who: usize,
+    /// somebody is asked at once, not only when there is a password. polkit's helper counts a question without an answer
+    /// as a wrong password, and a few of those lock the account
+    pub early: bool,
+    /// what a program wants to do, and which one it is
+    pub message: String,
+    pub wanted: String,
     pub desktops: Choice,
     pub modes: Choice,
     faces: HashMap<String, Option<Canvas>>,
@@ -257,7 +274,7 @@ impl Gate {
     pub fn new(why: Why, hear: Sender<(u32, Word)>, came: Run) -> Self {
         Self {
             why, typed: String::with_capacity(LONGEST * 4), dice: Vec::new(), state: State::Waiting, says: Default::default(), asks: "Password".into(), secret: true, eager: false,
-            guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, leaves: None, fresh: true, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0,
+            guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, leaves: None, fresh: true, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0, early: true, message: String::new(), wanted: String::new(),
             desktops: Choice::default(), modes: Choice::default(), faces: HashMap::new(), free: Duration::ZERO, clock: Default::default(), panel: Default::default(),
             list: Default::default(), paper: crate::text::Panel::new(), paper_is: PaperIs::There, under: Id::new(), spots: Vec::new(),
         }
@@ -269,6 +286,12 @@ impl Gate {
 
     pub fn is_open(&self) -> bool {
         self.state == State::Open
+    }
+
+    /// Nobody is asked anymore, and nothing of what was typed is left.
+    pub fn close(&mut self) {
+        self.forget();
+        (self.guard, self.state) = (None, State::Open);
     }
 
     /// It was the right password.
@@ -324,6 +347,9 @@ impl Gate {
 
     /// Everything the keys can go to, in order.
     fn stops(&self) -> Vec<Spot> {
+        if self.why == Why::Ask {
+            return vec![Spot::Word, Spot::Cancel, Spot::Allow];
+        }
         let chips = [Spot::Desktop, Spot::Mode].into_iter().filter(|s| self.list_of(*s).is_some_and(|c| c.all.len() > 1));
         std::iter::once(Spot::Word).chain(chips).chain(self.spots.iter().map(|(_, s)| *s).filter(|s| matches!(s, Spot::Power(_)))).collect()
     }
@@ -353,17 +379,20 @@ impl Gate {
         );
         let mut picture = std::mem::take(&mut self.panel.0);
         let mut spots = Vec::new();
-        picture.show(what, || self.paint(look, fonts, turn, lit, caps, language, &mut spots));
+        let ask = self.why == Why::Ask;
+        picture.show(what, || if ask { self.paint_ask(look, fonts, turn, lit, caps, language, &mut spots) } else { self.paint(look, fonts, turn, lit, caps, language, &mut spots) });
         let size = picture.size();
         self.panel.0 = picture;
-        let at = stand(look.gate.place, size, screen);
+        let at = stand(if ask { look.ask.place } else { look.gate.place }, size, screen);
         if !spots.is_empty() {
             let (across, down) = frame::rim(look);
             self.spots = spots.into_iter().map(|(r, s): (Px, Spot)| (px(at.x + across + r.loc.x, at.y + down + r.loc.y, r.size.w, r.size.h), s)).collect();
         }
         self.panel.1 = at;
-        self.draw_list(look, fonts, screen);
-        self.draw_clock(config, fonts, screen, px(at.x, at.y, size.0, size.1));
+        if !ask {
+            self.draw_list(look, fonts, screen);
+            self.draw_clock(config, fonts, screen, px(at.x, at.y, size.0, size.1));
+        }
         if let Some(run) = self.shaken {
             let t = run.at(now);
             self.panel.1.x += ((t * std::f32::consts::TAU * 3.0).sin() * (1.0 - t) * 12.0) as i32;
@@ -483,10 +512,6 @@ impl Gate {
             + if chips.is_empty() { 0 } else { 6 + 36 } + if set.power { 8 + LINE } else { 0 } + 18;
         let mut c = frame::sheet(look, WIDE, high);
         let (middle, inner) = (WIDE / 2, WIDE - 2 * EDGE);
-        let centred = |c: &mut Canvas, fonts: &mut Fonts, y: i32, text: &str, colour: Rgb, bold: bool| {
-            let text = fit(text, inner / CW);
-            c.text(fonts, middle - text_cols(&text) * CW / 2, y, &text, colour, bold);
-        };
         let hot = |spot: Spot| self.hot == Some(spot) || self.focus == spot && spot != Spot::Word;
         let mut y = 24;
         let count = self.people.len() as i32;
@@ -518,49 +543,9 @@ impl Gate {
             y += CH + 4;
         }
         y += 14;
-
-        // the field
-        let field = px(EDGE, y, inner, 42);
-        let bad = matches!(self.state, State::Wrong);
-        c.round(field, 8, t.raised);
-        c.ring(field, 8, 2, |_, _| if bad { t.alert } else if self.focus == Spot::Word { t.accent } else { t.line });
-        spots.push((field, Spot::Word));
-        c.icon(fonts, '\u{f033e}', (field.loc.x + 22, y + 21), 18, if bad { t.alert } else { t.accent });
-        let end = field.loc.x + inner - 14 - if language.is_empty() { 0 } else { (text_cols(language) + 1) * CW };
-        if !language.is_empty() {
-            c.text(fonts, end + CW, y + 11, language, t.dim, false);
-        }
-        let start = field.loc.x + 42;
-        let letters: Vec<char> = if self.secret { self.masked(look, turn) } else { self.typed.chars().collect() };
-        let step = if self.secret { 14 } else { CW };
-        // the end of it is what matters
-        let room = ((end - start - 6) / step).max(1) as usize;
-        let hidden = letters.len().saturating_sub(room);
-        let mut x = start;
-        for (i, letter) in letters.iter().enumerate().skip(hidden) {
-            let newest = i + 1 == letters.len() && lit > 0;
-            let colour = if turn.is_some() { mix(t.accent, t.accent2, crate::art::noise(i as i32, turn.unwrap_or(0) as i32, 3)) } else if newest { mix(t.text, t.accent, lit as f32 / 6.0) } else { t.text };
-            c.text(fonts, x, y + 11, &letter.to_string(), colour, true);
-            x += step * if self.secret { 1 } else { crate::text::char_cols(*letter).max(1) };
-        }
-        if letters.is_empty() && self.dice.is_empty() {
-            c.text(fonts, start + 6, y + 11, &fit(&self.asks, room as i32), t.dim, false);
-        }
-        if self.focus == Spot::Word && turn.is_none() {
-            c.round(px(x, y + 11, 2, CH - 1), 1, t.accent);
-        }
+        self.paint_field(&mut c, y, look, fonts, turn, lit, language, spots);
         y += 42 + 8;
-
-        // there is always room for a word, so nothing jumps
-        let (says, bad) = match &self.says {
-            (says, bad) if !says.is_empty() => (says.as_str(), *bad),
-            _ if matches!(self.state, State::Checking(_)) && turn.is_none() => ("Checking", false),
-            _ if caps => ("Caps Lock is on", false),
-            _ => ("", false),
-        };
-        for (row, line) in crate::notes::wrap(says, inner / CW).iter().take(2).enumerate() {
-            centred(&mut c, fonts, y + row as i32 * CH, line, if bad { t.alert } else { t.dim }, false);
-        }
+        self.paint_says(&mut c, y, look, fonts, turn.is_some(), caps);
         y += 2 * CH;
 
         if !chips.is_empty() {
@@ -593,8 +578,134 @@ impl Gate {
                 spots.push((r, spot));
             }
         }
-        frame::framed(c, &crate::stats::filled(&set.title), bad.then_some(t.alert), look, fonts)
+        frame::framed(c, &crate::stats::filled(&set.title), matches!(self.state, State::Wrong).then_some(t.alert), look, fonts)
     }
+
+    /// Where the password goes, as wide as the panel lets it.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_field(&self, c: &mut Canvas, y: i32, look: &Look, fonts: &mut Fonts, turn: Option<u32>, lit: u32, language: &str, spots: &mut Vec<(Px, Spot)>) {
+        let (t, inner) = (&look.theme, WIDE - 2 * EDGE);
+        let field = px(EDGE, y, inner, 42);
+        let bad = matches!(self.state, State::Wrong);
+        c.round(field, 8, t.raised);
+        c.ring(field, 8, 2, |_, _| if bad { t.alert } else if self.focus == Spot::Word { t.accent } else { t.line });
+        spots.push((field, Spot::Word));
+        c.icon(fonts, '\u{f033e}', (field.loc.x + 22, y + 21), 18, if bad { t.alert } else { t.accent });
+        let end = field.loc.x + inner - 14 - if language.is_empty() { 0 } else { (text_cols(language) + 1) * CW };
+        if !language.is_empty() {
+            c.text(fonts, end + CW, y + 11, language, t.dim, false);
+        }
+        let start = field.loc.x + 42;
+        let letters: Vec<char> = if self.secret { self.masked(look, turn) } else { self.typed.chars().collect() };
+        let step = if self.secret { 14 } else { CW };
+        // the end of it is what matters
+        let room = ((end - start - 6) / step).max(1) as usize;
+        let hidden = letters.len().saturating_sub(room);
+        let mut x = start;
+        for (i, letter) in letters.iter().enumerate().skip(hidden) {
+            let newest = i + 1 == letters.len() && lit > 0;
+            let colour = if turn.is_some() { mix(t.accent, t.accent2, crate::art::noise(i as i32, turn.unwrap_or(0) as i32, 3)) } else if newest { mix(t.text, t.accent, lit as f32 / 6.0) } else { t.text };
+            c.text(fonts, x, y + 11, &letter.to_string(), colour, true);
+            x += step * if self.secret { 1 } else { crate::text::char_cols(*letter).max(1) };
+        }
+        // a question has it above the field
+        if letters.is_empty() && self.dice.is_empty() && self.why != Why::Ask {
+            c.text(fonts, start + 6, y + 11, &fit(&self.asks, room as i32), t.dim, false);
+        }
+        if self.focus == Spot::Word && turn.is_none() {
+            c.round(px(x, y + 11, 2, CH - 1), 1, t.accent);
+        }
+    }
+
+    /// Two lines for what there is to say. There is always room for them, so nothing jumps.
+    fn paint_says(&self, c: &mut Canvas, y: i32, look: &Look, fonts: &mut Fonts, turning: bool, caps: bool) {
+        let t = &look.theme;
+        let (says, bad) = match &self.says {
+            (says, bad) if !says.is_empty() => (says.as_str(), *bad),
+            _ if matches!(self.state, State::Checking(_)) && !turning => ("Checking", false),
+            _ if caps => ("Caps Lock is on", false),
+            _ => ("", false),
+        };
+        for (row, line) in crate::notes::wrap(says, (WIDE - 2 * EDGE) / CW).iter().take(2).enumerate() {
+            centred(c, fonts, y + row as i32 * CH, line, if bad { t.alert } else { t.dim }, false);
+        }
+    }
+
+    /// A program wants something: what it is, whose password that takes, and the two answers.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_ask(&self, look: &Look, fonts: &mut Fonts, turn: Option<u32>, lit: u32, caps: bool, language: &str, spots: &mut Vec<(Px, Spot)>) -> Canvas {
+        const SIGN: i32 = 52;
+        const BUTTON: i32 = 40;
+        let (t, set, inner) = (&look.theme, &look.ask, WIDE - 2 * EDGE);
+        let lines = |text: &str, most: usize| -> Vec<String> {
+            let mut all = crate::notes::wrap(text, inner / CW);
+            if all.len() > most {
+                all.truncate(most);
+                let last = all.pop().unwrap_or_default();
+                all.push(fit(&format!("{last}…"), inner / CW));
+            }
+            all.into_iter().filter(|l| !l.is_empty()).collect()
+        };
+        let (message, wanted) = (lines(&self.message, 6), lines(&self.wanted, 3));
+        let sign = set.sign.trim();
+        let high = 24 + if sign.is_empty() { 0 } else { SIGN + 14 } + message.len() as i32 * CH + if wanted.is_empty() { 0 } else { 6 + wanted.len() as i32 * CH }
+            + 18 + CH + 6 + 42 + 8 + 2 * CH + 8 + BUTTON + 20;
+        let mut c = frame::sheet(look, WIDE, high);
+        let mut y = 24;
+        if !sign.is_empty() {
+            match sign.chars().next().filter(|_| sign.chars().count() == 1) {
+                Some(one) => c.icon(fonts, one, (WIDE / 2, y + SIGN / 2), SIGN, t.accent),
+                None => centred(&mut c, fonts, y + (SIGN - CH) / 2, sign, t.accent, true),
+            }
+            y += SIGN + 14;
+        }
+        for line in &message {
+            centred(&mut c, fonts, y, line, t.text, true);
+            y += CH;
+        }
+        for (row, line) in wanted.iter().enumerate() {
+            y += if row == 0 { 6 } else { 0 };
+            centred(&mut c, fonts, y, line, t.dim, false);
+            y += CH;
+        }
+        y += 18;
+
+        // what goes into the field, and whose it is
+        let several = self.people.len() > 1;
+        let room = (inner - if several { 2 * LINE + CW } else { 0 }) / CW;
+        c.text(fonts, EDGE, y, &fit(&format!("{} of {}", self.asks, self.person().map_or("", |p| &p.says)), room), t.dim, false);
+        if several {
+            for (n, (by, sign)) in [(-1, "‹"), (1, "›")].into_iter().enumerate() {
+                let r = px(WIDE - EDGE - (2 - n as i32) * LINE, y - 6, LINE, CH + 12);
+                c.text(fonts, r.loc.x + (LINE - CW) / 2, y, sign, if self.hot == Some(Spot::Person(by)) { t.accent } else { t.text }, true);
+                spots.push((r, Spot::Person(by)));
+            }
+        }
+        y += CH + 6;
+        self.paint_field(&mut c, y, look, fonts, turn, lit, language, spots);
+        y += 42 + 8;
+        self.paint_says(&mut c, y, look, fonts, turn.is_some(), caps);
+        y += 2 * CH + 8;
+
+        let wide = (inner - 12) / 2;
+        for (n, (spot, label)) in [(Spot::Cancel, "Cancel"), (Spot::Allow, "Allow")].into_iter().enumerate() {
+            let r = px(EDGE + n as i32 * (wide + 12), y, wide, BUTTON);
+            let (hot, main) = (self.hot == Some(spot), spot == Spot::Allow);
+            // it stands out as soon as there is something to send
+            let ready = main && (!self.dice.is_empty() || !self.secret);
+            c.round(r, 8, if ready { mix(t.surface, t.accent, if hot { 0.45 } else { 0.3 }) } else if hot { mix(t.raised, t.text, 0.1) } else { t.raised });
+            c.ring(r, 8, if self.focus == spot { 2 } else { 1 }, |_, _| if self.focus == spot || ready { t.accent } else { t.line });
+            c.text(fonts, r.loc.x + (wide - text_cols(label) * CW) / 2, y + (BUTTON - CH) / 2, label, if main && !ready { t.dim } else { t.text }, main);
+            spots.push((r, spot));
+        }
+        frame::framed(c, &crate::stats::filled(&set.title), matches!(self.state, State::Wrong).then_some(t.alert), look, fonts)
+    }
+}
+
+/// One line in the middle of a panel.
+fn centred(c: &mut Canvas, fonts: &mut Fonts, y: i32, text: &str, colour: Rgb, bold: bool) {
+    let text = fit(text, (WIDE - 2 * EDGE) / CW);
+    c.text(fonts, (WIDE - text_cols(&text) * CW) / 2, y, &text, colour, bold);
 }
 
 impl Look {
@@ -665,7 +776,7 @@ impl Rune {
         self.lock.gone = None;
         // the mouse isn't needed to type
         self.cursor_away = true;
-        self.ask_guard();
+        self.ask_guard(Door::Lock);
         self.fetch_faces();
         self.refocus();
         self.pointer_moved();
@@ -676,8 +787,7 @@ impl Rune {
     pub fn unlock_own(&mut self) {
         let Some(mut gate) = self.lock.gate.take() else { return };
         info!("unlocked");
-        gate.forget();
-        (gate.guard, gate.state) = (None, State::Open);
+        gate.close();
         let look = &self.config.look;
         // it turns back where it is
         let there = gate.came.at(self.time());
@@ -692,23 +802,26 @@ impl Rune {
         self.queue_redraw();
     }
 
-    /// Somebody begins to ask for the password.
-    pub fn ask_guard(&mut self) {
-        let test = (self.session == Session::Test).then(|| std::env::var_os("RUNEWM_PAM")).flatten();
-        let Some(gate) = &mut self.lock.gate else { return };
-        // never the same twice: a late answer to an older lock mustn't open this one
-        static COUNT: AtomicU32 = AtomicU32::new(1);
-        gate.number = COUNT.fetch_add(1, Ordering::Relaxed);
-        gate.guard = None;
-        let (number, hear) = (gate.number, gate.hear.clone());
-        if gate.why == Why::Login {
-            let line = format!("login {number} {}", gate.person().map_or("", |p| &p.name));
-            let to = self.ask_service(&line);
-            if let (Ok(to), Some(gate)) = (to, &mut self.lock.gate) {
-                gate.guard = Some(Guard { to: Box::new(to), head: format!("answer {number} "), asked: false, given: false });
-            }
-            return;
+    fn gate_at(&mut self, door: Door) -> Option<&mut Gate> {
+        match door {
+            Door::Lock => self.lock.gate.as_mut(),
+            Door::Ask => self.asks.gate.as_mut(),
         }
+    }
+
+    /// The one that hears the keys and the mouse.
+    fn front(&self) -> Door {
+        if self.lock.on { Door::Lock } else { Door::Ask }
+    }
+
+    /// Whether something stands in front of the desktop, and nothing else gets a key or a click.
+    pub fn barred(&self) -> bool {
+        self.lock.on || self.asks.gate.is_some()
+    }
+
+    /// Our own program that checks the password of whoever sits here.
+    fn own_guard(&self) -> std::io::Result<crate::asks::Ends> {
+        let test = (self.session == Session::Test).then(|| std::env::var_os("RUNEWM_PAM")).flatten();
         // a program of its own: a broken PAM module mustn't take the desktop down, or worse, open it
         let mut command = match test {
             Some(program) => Command::new(program),
@@ -716,26 +829,52 @@ impl Rune {
         };
         // SAFETY: prctl may be called between fork and exec
         unsafe { command.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL); Ok(()) }) };
-        let mut child = match command.stdin(Stdio::piped()).stdout(Stdio::piped()).process_group(0).spawn() {
-            Ok(child) => child,
+        let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).process_group(0).spawn()?;
+        let gone = std::io::ErrorKind::BrokenPipe;
+        let (to, from) = (child.stdin.take().ok_or(gone)?, child.stdout.take().ok_or(gone)?);
+        Ok((Box::new(to), Box::new(from), Some(child)))
+    }
+
+    /// Somebody begins to ask for the password.
+    pub fn ask_guard(&mut self, door: Door) {
+        let Some(gate) = self.gate_at(door) else { return };
+        // never the same twice: a late answer to an older lock mustn't open this one
+        static COUNT: AtomicU32 = AtomicU32::new(1);
+        gate.number = COUNT.fetch_add(1, Ordering::Relaxed);
+        gate.guard = None;
+        let (number, hear, why, name) = (gate.number, gate.hear.clone(), gate.why, gate.person().map_or(String::new(), |p| p.name.clone()));
+        if why == Why::Login {
+            let to = self.ask_service(&format!("login {number} {name}"));
+            if let (Ok(to), Some(gate)) = (to, &mut self.lock.gate) {
+                gate.guard = Some(Guard { to: Box::new(to), head: format!("answer {number} "), asked: false, given: false });
+            }
+            return;
+        }
+        let ask = why == Why::Ask;
+        let ends = if ask { self.ask_helper(&name) } else { self.own_guard() };
+        let Some(gate) = self.gate_at(door) else { return };
+        let (to, from, mut child) = match ends {
+            Ok(ends) => ends,
             Err(err) => {
                 warn!("nobody checks the password: {err}");
                 gate.says = ("The password can't be checked right now".into(), true);
+                if matches!(gate.state, State::Checking(_)) {
+                    (gate.state, gate.eager) = (State::Wrong, false);
+                }
                 return;
             }
         };
-        if let (Some(to), Some(from)) = (child.stdin.take(), child.stdout.take()) {
-            gate.guard = Some(Guard { to: Box::new(to), head: String::new(), asked: false, given: false });
-            listen(from, move |line| {
-                let word = line.map_or(Some(Word::Gone), Word::read);
-                let going = word.is_none_or(|word| hear.send((number, word)).is_ok()) && line.is_some();
-                if !going {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                going
-            });
-        }
+        gate.guard = Some(Guard { to, head: String::new(), asked: false, given: false });
+        let read = if ask { crate::asks::word } else { Word::read };
+        listen(from, move |line| {
+            let word = line.map_or(Some(Word::Gone), read);
+            let going = word.is_none_or(|word| hear.send((number, word)).is_ok()) && line.is_some();
+            if !going && let Some(child) = &mut child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            going
+        });
     }
 
     pub fn gate_hears(&mut self, number: u32, word: Word) {
@@ -744,20 +883,26 @@ impl Rune {
             gate.dice.clear();
             (gate.state, gate.leaves, gate.says) = (State::Waiting, None, (text.clone(), true));
             gate.came = Run::new(now, look.gate.time as u32, &look);
-            self.ask_guard();
+            self.ask_guard(Door::Lock);
             return self.queue_redraw();
         }
-        let Some(gate) = self.lock.gate.as_mut().filter(|g| g.number == number && g.state != State::Open) else { return };
+        let door = if self.lock.gate.as_ref().is_some_and(|g| g.number == number) { Door::Lock } else { Door::Ask };
+        let Some(gate) = self.gate_at(door).filter(|g| g.number == number && g.state != State::Open) else { return };
         match word {
             Word::Ask { secret, text } => {
                 // the usual question needs no other words
                 let text = if text.is_empty() || secret && text.eq_ignore_ascii_case("password") { "Password".into() } else { text };
+                // a password was typed before anybody asked, and that mustn't be the answer to a question everybody can read
+                if gate.eager && !secret {
+                    gate.call_off();
+                    gate.state = State::Waiting;
+                }
                 (gate.asks, gate.secret) = (text, secret);
                 if let Some(guard) = &mut gate.guard {
                     guard.asked = true;
                 }
                 if gate.eager {
-                    return self.hand_over();
+                    return self.hand_over(door);
                 }
                 // one more question, after the password
                 if matches!(gate.state, State::Checking(_)) {
@@ -772,7 +917,7 @@ impl Rune {
                 gate.said = number;
             }
             Word::Back(_) => return,
-            Word::Yes => return self.gate_opens(),
+            Word::Yes => return self.gate_opens(door),
             Word::No(_) | Word::Gone => {
                 let tried = matches!(gate.state, State::Checking(_));
                 // it left before it took what was typed, and that mustn't go to the next one by itself
@@ -789,36 +934,38 @@ impl Rune {
                         gate.dice.clear();
                     }
                     if gate.says.0.is_empty() {
-                        gate.says = (if word == Word::Gone { "The password can't be checked right now" } else { "That doesn't open it. Try again" }.into(), true);
+                        let no = if gate.why == Why::Ask { "That password doesn't work. Try again" } else { "That doesn't open it. Try again" };
+                        gate.says = (if word == Word::Gone { "The password can't be checked right now" } else { no }.into(), true);
                     }
                 }
                 // not again and again by itself, if it can't even ask; the next letter starts it
-                if tried && word != Word::Gone {
-                    self.ask_guard();
+                if tried && gate.early && word != Word::Gone {
+                    self.ask_guard(door);
                 }
             }
         }
         self.queue_redraw();
     }
 
-    fn gate_opens(&mut self) {
-        match self.lock.gate.as_ref().map(|g| g.why) {
+    fn gate_opens(&mut self, door: Door) {
+        match self.gate_at(door).map(|g| g.why) {
             Some(Why::Lock) => self.unlock_own(),
             Some(Why::Login) => self.come_in(),
+            Some(Why::Ask) => self.stop_asking(true),
             None => {}
         }
     }
 
     /// Hands over what was typed.
-    fn hand_over(&mut self) {
+    fn hand_over(&mut self, door: Door) {
         let now = self.time();
-        let Some(gate) = &mut self.lock.gate else { return };
+        let Some(gate) = self.gate_at(door) else { return };
         gate.says = Default::default();
         gate.sure = None;
         if gate.guard.is_none() {
             gate.eager = true;
             gate.state = State::Checking(now);
-            return self.ask_guard();
+            return self.ask_guard(door);
         }
         let guard = gate.guard.as_mut().unwrap();
         gate.state = State::Checking(now);
@@ -836,8 +983,8 @@ impl Rune {
     }
 
     pub fn gate_key(&mut self, key: Key) {
-        let (now, look) = (self.time(), self.config.look.clone());
-        let Some(gate) = &mut self.lock.gate else { return };
+        let (now, look, door) = (self.time(), self.config.look.clone(), self.front());
+        let Some(gate) = self.gate_at(door) else { return };
         if gate.state == State::Open {
             return;
         }
@@ -860,13 +1007,14 @@ impl Rune {
                     _ => {}
                 }
             }
+            Key::Close if gate.why == Why::Ask => return self.stop_asking(false),
             Key::Type(' ') | Key::Choose if gate.focus != Spot::Word => {
                 let spot = gate.focus;
                 return self.gate_click(spot);
             }
             Key::Type(c) => {
                 gate.focus = Spot::Word;
-                asleep = gate.guard.is_none() && gate.typed.is_empty() && gate.state == State::Waiting;
+                asleep = gate.early && gate.guard.is_none() && gate.typed.is_empty() && gate.state == State::Waiting;
                 if stale {
                     gate.dice.clear();
                 }
@@ -895,7 +1043,7 @@ impl Rune {
                 if matches!(gate.state, State::Checking(_)) {
                     gate.eager = true;
                 } else if !gate.typed.is_empty() || !gate.secret {
-                    return self.hand_over();
+                    return self.hand_over(door);
                 }
             }
             Key::Tab(by) | Key::Move(by) => gate.step(by),
@@ -904,7 +1052,7 @@ impl Rune {
             _ => {}
         }
         if asleep {
-            self.ask_guard();
+            self.ask_guard(door);
         }
         self.queue_redraw();
     }
@@ -921,19 +1069,24 @@ impl Rune {
     }
 
     fn other_person(&mut self, by: i32) {
-        let Some(gate) = self.lock.gate.as_mut().filter(|g| g.people.len() > 1 && !matches!(g.state, State::Checking(_) | State::Open)) else { return };
+        let door = self.front();
+        let Some(gate) = self.gate_at(door).filter(|g| g.people.len() > 1 && !matches!(g.state, State::Checking(_) | State::Open)) else { return };
         gate.who = (gate.who as i32 + by).rem_euclid(gate.people.len() as i32) as usize;
         gate.forget();
         gate.dice.clear();
         (gate.state, gate.says, gate.asks, gate.secret, gate.eager) = (State::Waiting, Default::default(), "Password".into(), true, false);
+        gate.guard = None;
+        let early = gate.early;
         self.usual_desktop();
-        self.ask_guard();
+        if early {
+            self.ask_guard(door);
+        }
         self.queue_redraw();
     }
 
     pub fn gate_click(&mut self, spot: Spot) {
-        let now = self.time();
-        let Some(gate) = &mut self.lock.gate else { return };
+        let (now, door) = (self.time(), self.front());
+        let Some(gate) = self.gate_at(door) else { return };
         if gate.state == State::Open {
             return;
         }
@@ -950,6 +1103,12 @@ impl Rune {
                 gate.open = if gate.open.is_some_and(|(s, _)| s == spot) { None } else { Some((spot, at)) };
             }
             Spot::Line(at) => if let Some((spot, _)) = gate.open { return self.gate_picks(spot, at) },
+            Spot::Cancel => return self.stop_asking(false),
+            Spot::Allow => {
+                // without a password it shows where that goes
+                gate.focus = Spot::Word;
+                return self.gate_key(Key::Choose);
+            }
             Spot::Power(power) => {
                 (gate.focus, gate.open) = (spot, None);
                 // at the login too: somebody else's desktop may still be open behind it
@@ -966,7 +1125,8 @@ impl Rune {
 
     /// The pointer is on something else now.
     pub fn gate_points(&mut self, spot: Option<Spot>) {
-        let Some(gate) = &mut self.lock.gate else { return };
+        let door = self.front();
+        let Some(gate) = self.gate_at(door) else { return };
         if let (Some(Spot::Line(n)), Some((of, _))) = (spot, gate.open) {
             gate.open = Some((of, n));
         }
@@ -1108,7 +1268,8 @@ impl Rune {
 
     /// Clicks anywhere else close what is open.
     pub fn gate_aside(&mut self) {
-        if let Some(gate) = &mut self.lock.gate {
+        let door = self.front();
+        if let Some(gate) = self.gate_at(door) {
             (gate.open, gate.sure) = (None, None);
         }
         self.queue_redraw();

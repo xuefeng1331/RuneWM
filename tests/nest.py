@@ -46,6 +46,23 @@ case "$word" in
 esac
 """
 
+# polkit's own helper, as far as RuneWM can tell
+KIT = """#!/bin/sh
+IFS= read -r cookie
+echo "start $1 $cookie" >> ASKED
+echo "PAM_PROMPT_ECHO_OFF Password: "
+IFS= read -r word || { echo "left $cookie" >> ASKED; exit; }
+printf '%s\\n' "$word" >> ASKED
+case "$word" in
+    runes) echo SUCCESS ;;
+    late) sleep 1; echo SUCCESS ;;
+    code) echo "PAM_PROMPT_ECHO_ON Code: "; IFS= read -r word; [ "$word" = 42 ] && echo SUCCESS || echo FAILURE ;;
+    locked) echo 'PAM_ERROR_MSG The account is \\"locked\\"'; echo FAILURE ;;
+    gone) exit ;;
+    *) echo FAILURE ;;
+esac
+"""
+
 
 class Service:
     """What runewm-login says and hears, played by a test."""
@@ -132,8 +149,11 @@ class Nest:
         pam = self.dir / "pam"
         pam.write_text(PAM.replace("ASKED", f"{self.dir}/asked"))
         pam.chmod(0o755)
+        kit = self.dir / "kit"
+        kit.write_text(KIT.replace("ASKED", f"{self.dir}/kit-asked"))
+        kit.chmod(0o755)
         self.env = {
-            "RUNEWM_PAM": str(pam),
+            "RUNEWM_PAM": str(pam), "RUNEWM_POLKIT": str(kit),
             "PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": f"{self.dir}/home", "XDG_RUNTIME_DIR": f"{self.dir}/run",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/run/bus", "LANG": "C.UTF-8", "USER": "test", "SHELL": "/bin/sh",
             "XDG_DATA_DIRS": f"{self.dir}/share",

@@ -174,19 +174,19 @@ pub struct Pen<'a> {
     pub screen: Size<i32, Logical>,
     pub pointer: Point<i32, Logical>,
     /// the colours of a frame go around
-    turning: bool,
+    pub turning: bool,
     /// a window that is moved by hand, and how solid it is then
-    carried: Option<(u64, f32)>,
+    pub carried: Option<(u64, f32)>,
 }
 
 impl Pen<'_> {
     /// Where something on the screen comes from or goes to.
-    fn course(&self, way: Way, area: Px, button: Option<Px>, run: Option<Run>) -> Course {
+    pub fn course(&self, way: Way, area: Px, button: Option<Px>, run: Option<Run>) -> Course {
         way.course(&Place { area, room: Rectangle::from_size(self.screen), button, pointer: self.pointer, dice: run.map_or(0, |run| run.dice()) })
     }
 
     /// A picture that comes (`t` from 0 to 1) or goes (from 1 to 0).
-    fn appear(&mut self, effect: Effect, course: Course, buffer: &MemoryRenderBuffer, area: Px, t: f32, out: &mut Vec<Elem>) {
+    pub fn appear(&mut self, effect: Effect, course: Course, buffer: &MemoryRenderBuffer, area: Px, t: f32, out: &mut Vec<Elem>) {
         if t >= 1.0 || effect == Effect::Off {
             return picture(self.renderer, buffer, area.loc, None, 1.0, out);
         }
@@ -704,6 +704,7 @@ impl Rune {
         if self.gate_elements(renderer, now, &mut out) {
             return out;
         }
+        self.ask_elements(renderer, now, &mut out);
         let layers = |renderer: &mut GlesRenderer, layer: Layer, out: &mut Vec<Elem>| {
             let map = layer_map_for_output(&output);
             for surface in map.layers_on(layer).rev() {

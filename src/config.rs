@@ -654,6 +654,7 @@ pub struct Look {
     pub screen_code: String,
     /// the lock screen
     pub gate: crate::gate::GateLook,
+    pub ask: crate::asks::AskLook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1239,12 +1240,13 @@ impl Default for Look {
             effect_code: String::new(),
             screen_code: String::new(),
             gate: Default::default(),
+            ask: Default::default(),
         }
     }
 }
 
-/// Programs that ask for the password when another one needs to be root, in the places where systems have them.
-const AGENTS: &[&str] = &[
+/// Other programs that ask for the password when one needs to be root, in the places where systems have them.
+pub const AGENTS: &[&str] = &[
     "/usr/lib/polkit-kde-authentication-agent-1", "/usr/libexec/kf6/polkit-kde-authentication-agent-1",
     "/usr/lib/x86_64-linux-gnu/libexec/polkit-kde-authentication-agent-1", "/usr/lib/hyprpolkitagent/hyprpolkitagent",
     "/usr/libexec/hyprpolkitagent", "/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1",
@@ -1313,8 +1315,7 @@ impl Default for Config {
             env: [("fcitx5", "XMODIFIERS", "@im=fcitx"), ("fcitx5", "QT_IM_MODULE", "fcitx"), ("fcitx5", "SDL_IM_MODULE", "fcitx"),
                 ("fcitx5", "GLFW_IM_MODULE", "ibus"), ("qt6ct", "QT_QPA_PLATFORMTHEME", "qt6ct")]
                 .into_iter().filter(|(program, ..)| installed(program)).map(|(_, k, v)| (k.into(), v.into())).collect(),
-            start: installed("fcitx5").then(|| "fcitx5 -d".into()).into_iter()
-                .chain(AGENTS.iter().find(|a| installed(a)).map(|a| a.to_string())).collect(),
+            start: installed("fcitx5").then(|| "fcitx5 -d".into()).into_iter().collect(),
             on: Vec::new(),
             binds: Binds::default(),
             screen: Screen::default(),
@@ -1545,6 +1546,8 @@ fields! {
     "lock_wallpaper" => look.gate.wallpaper, "lock_dim" => look.gate.dim, "lock_place" => look.gate.place, "lock_clock_place" => look.gate.clock_place,
     "lock_clock" => look.gate.clock, "lock_clock_size" => look.gate.clock_size, "lock_clock_text" => look.gate.clock_text, "lock_clock_date" => look.gate.clock_date,
     "lock_mask" => look.gate.mask, "lock_face" => look.gate.face, "lock_text" => look.gate.text, "lock_title" => look.gate.title,
+    "ask" => look.ask.by, "ask_place" => look.ask.place, "ask_dim" => look.ask.dim, "ask_sign" => look.ask.sign, "ask_title" => look.ask.title,
+    "ask_open" => look.ask.open, "ask_close" => look.ask.close,
     "lock_power" => look.gate.power, "lock_grace" => look.gate.grace, "lock_sleep" => look.gate.sleep, "lock_off" => look.gate.off,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,

@@ -49,7 +49,7 @@ impl Rune {
     }
 
     pub fn walk_bar(&mut self) {
-        if self.ui.walk.is_some() || self.lock.on || self.bar_covered() || self.config.look.bar == Bar::Off {
+        if self.ui.walk.is_some() || self.barred() || self.bar_covered() || self.config.look.bar == Bar::Off {
             return self.leave_bar();
         }
         self.close_menu();

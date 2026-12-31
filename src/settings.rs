@@ -166,6 +166,7 @@ const ON: What = What::Switch;
 const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 100 50", "0 50 100 50", "0 0 50 50", "50 0 50 50", "0 50 50 50", "50 50 50 50", "0 0 33 100", "25 10 50 80", "maximize", "off"]);
 /// the lock screen is RuneWM's own
 const OWN_LOCK: &str = "lock=own";
+const OWN_ASK: &str = "ask=own";
 const SPOTS: &[&str] = &["off", "topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"];
 const WHERE: &str = "a corner or a side, or percent from the left and the top such as 50,62";
 const MOVES: &str = "animations=on&calm=off";
@@ -767,6 +768,15 @@ pub const PAGES: &[Page] = &[
             s("lock_clock_text", "Time", Ideas(&["%H:%M", "%H:%M:%S", "%I:%M"]), "The codes of a clock").when("lock=own&lock_clock_place!=off").expert(),
             s("lock_clock_date", "Date", Ideas(&["", "%A, %d %B", "%A", "%d.%m.%Y", "Week %V"]), "Stands below the time").when("lock=own&lock_clock_place!=off").empty("none"),
         ]),
+        g("When a program needs your password", &[
+            s("ask", "Who asks for it", Names(crate::asks::Asker::NAMES), "RuneWM itself, or another program such as KDE's"),
+            s("ask_place", "Where it asks", Ideas(SPOTS.split_at(1).1), "Where on the screen the window is").when(OWN_ASK).note(WHERE),
+            s("ask_dim", "Desktop behind it darker by", n(0.0, 100.0, 5.0, "%"), "So nothing takes your eyes off the question").when(OWN_ASK),
+            s("ask_sign", "Sign above the question", Ideas(&["ᛉ", "ᚦ", "ᚱ", "\u{f033e}", ""]), "A rune, a symbol or a word. The usual one stands for protection").when(OWN_ASK).empty("none"),
+            s("ask_title", "Words on its frame", Ideas(&["", "Who goes there?", "ᛉ", "{host}"]), "Like the title of a window").when(OWN_ASK).empty("nothing").expert(),
+            s("ask_open", "The question comes", Names(Effect::OR_SAME), "How the window opens; same is like a menu").when("ask=own&animations=on&calm=off").expert(),
+            s("ask_close", "The question goes", Names(Effect::OR_SAME), "How the window closes; same is like a menu").when("ask=own&animations=on&calm=off").expert(),
+        ]),
         g("Coming and going", &[
             s("lock_open", "The lock comes", Names(Effect::OR_SAME), "How it covers the desktop").when("lock=own&animations=on&calm=off"),
             s("lock_close", "The lock goes", Names(Effect::OR_SAME), "What the right password does").when("lock=own&animations=on&calm=off"),
@@ -989,9 +999,12 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("frame", "own") => "Runeframe",
         ("open" | "close", "runes") => "Runecast",
         ("open" | "close", "own") => "own shader",
-        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "runes") => "Runecast",
+        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "welcome" | "farewell", "runes") => "Runecast",
+        ("ask_open" | "ask_close", "same") => "same as menus",
+        ("ask", "own") => "RuneWM",
+        ("ask", "other") => "another program",
         ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "same") => "same as windows",
-        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "own") => "own shader",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "welcome" | "farewell", "own") => "own shader",
         ("login_look", "usual") => "the usual one",
         ("login_look", "mine") => "yours",
         ("login_look", "older") => "an older one of yours",

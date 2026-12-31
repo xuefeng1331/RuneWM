@@ -179,8 +179,17 @@ fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result
 
 impl Drm {
     pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<Self, Box<dyn Error>> {
-        let (mut session, mut session_events) = LibSeatSession::new()
-            .map_err(|err| format!("can't take over the screen, is this a text console (Ctrl+Alt+F3)? {err}"))?;
+        let mut tries = 0;
+        let (mut session, mut session_events) = loop {
+            match LibSeatSession::new() {
+                // seatd lets nobody in while the consoles are being switched
+                Err(_) if tries < 5 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                done => break done.map_err(|err| format!("can't take over the screen, is this a text console (Ctrl+Alt+F3)? {err}"))?,
+            }
+        };
         let seat = session.seat();
 
         let cards: Vec<_> = primary_gpu(&seat)?.into_iter().chain(all_gpus(&seat)?).filter(|path| DrmNode::from_path(path).is_ok()).collect();

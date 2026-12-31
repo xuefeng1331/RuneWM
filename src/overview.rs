@@ -343,7 +343,7 @@ impl Rune {
         if self.ui.map.as_ref().is_some_and(|m| m.open()) {
             return self.leave_map(self.wm.ws);
         }
-        if self.output.is_none() || self.lock.on {
+        if self.output.is_none() || self.barred() {
             return;
         }
         if self.ui.menu.is_some() {

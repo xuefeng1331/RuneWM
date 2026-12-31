@@ -70,9 +70,15 @@ impl Rune {
     pub fn shut(&mut self) {
         self.lock.on = true;
         self.tell_locked(true);
+        self.clear_way();
+    }
+
+    /// Puts away whatever is open or in the hand, for something that comes in front of it all.
+    pub fn clear_way(&mut self) {
         self.leave_bar();
         self.put_back();
         self.desk.takes = None;
+        self.lens.picking = None;
         (self.ui.menu, self.ui.menu_gone, self.ui.map) = (None, None, None);
         self.end_drag();
     }

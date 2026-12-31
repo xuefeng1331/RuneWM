@@ -158,6 +158,12 @@ def test_two_people(v):
     until("the lock", lambda: "gate" in talk(v, "tess", "state"))
     v.key("ctrl", "alt", "f1")
     login_screen(v)
+    # looking through the people isn't a wrong password: a few of those would lock an account
+    for _ in range(4):
+        click(v, "gate-person1"), until("Ann", lambda: comes(v)[0] == "ann")
+        click(v, "gate-person-1"), until("Tess", lambda: comes(v)[0] == "tess")
+    time.sleep(3)
+    assert "V" not in v.run("faillock --user tess; faillock --user ann").replace("Valid", ""), v.run("faillock --user tess; faillock --user ann")
     click(v, "gate-person1")
     until("Ann", lambda: comes(v)[0] == "ann")
     v.type("runes\n")
@@ -327,6 +333,44 @@ def test_use_and_leave(v):
     v.run("runewm-login leave")
     assert not link() and v.run("systemctl get-default") == "multi-user.target"
     assert "root" in v.run("setpriv --reuid 1000 --clear-groups runewm-login use; setpriv --reuid 1000 --clear-groups runewm-login"), "only root"
+
+
+def test_a_program_asks(v):
+    """pkexec, the real polkit and the real password: RuneWM asks, and what is wanted happens or doesn't"""
+    login_screen(v)
+    v.run("gpasswd -a tess wheel")
+    v.type("runes\n")
+    inside(v, "tess")
+    state = lambda: talk(v, "tess", "state")
+    says = lambda: next((l.split(" ", 3)[1:] for l in state().splitlines() if l.startswith("gate ")), None)
+
+    def want(what):
+        talk(v, "tess", "do", "run", "pkexec", "touch", what)
+        until("the question", lambda: "asking " in state())
+
+    until("RuneWM to be known", lambda: v.run("pgrep -x polkitd"))
+    time.sleep(1)
+    want("/run/first")
+    assert "/usr/bin/touch /run/first" in state() and "asking-by asked by pkexec" in state(), state()
+    v.shot("target/check/ask-vm.png")
+    v.type("wrong\n")
+    until("no", lambda: says()[0] == "wrong", 15)
+    assert not v.run("ls /run/first 2>/dev/null")
+    v.type("runes\n")
+    until("it to happen", lambda: v.run("ls /run/first 2>/dev/null"), 15)
+    until("the desktop", lambda: "asking" not in state())
+    # one that is left is not a wrong password: five of them would lock the account
+    tries = lambda: v.run("faillock --user tess | grep -c V").strip()
+    before = tries()
+    for n in range(5):
+        want(f"/run/no{n}")
+        v.key("esc")
+        until("the desktop", lambda: "asking" not in state())
+    time.sleep(3)
+    assert not v.run("ls /run/no* 2>/dev/null") and tries() == before, (before, tries(), v.run("faillock --user tess"))
+    want("/run/last"), v.type("runes\n")
+    until("it to happen", lambda: v.run("ls /run/last 2>/dev/null"), 15)
+    fine(v)
 
 
 def test_power_off(v):
