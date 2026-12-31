@@ -30,7 +30,9 @@ Ask them about every single detail, not about the feature as a whole.
 - **Letters first.** RuneWM is made of text. No glass, no blur.
 - **Old configs keep working.** A new setting starts out as what RuneWM did before, unless the old way was a bug.
 - **Everything can be turned off.** `animations = off` means off.
-- **Simple outside, deep inside.** Normal settings use normal words. What only a ricer needs sits behind Runesmith.
+- **Simple outside, deep inside.** Normal settings use normal words. A setting sits behind Runesmith if it has to be written in a certain way, if it only
+  fine-tunes something that already has a simple setting, or if it can easily make things look broken. Everything else is for everybody.
+- **What the user has set stays.** A look changes what it is about, never a size, a habit, or something the user chose. There is one button that resets, and it can be undone.
 - **Every setting says what it does** in one short line, and shows its effect at once.
 - **An animation tells where something came from.** It never makes anybody wait: keys and clicks work while it runs, and a new one takes over from where the old one was.
 - **Nothing jumps.** Numbers keep their width, parts of the bar keep their place.

@@ -92,12 +92,13 @@ Click it to see who, and to stop them.
 Press Super+comma, or click the gear in the bar. There are eighteen pages, and everything you change shows at once.
 
 - **Looks** comes first: twelve ready-made desktops. Click one and wear it, or go back to the one before.
-  Save your own and give it to a friend.
+  What you have set yourself stays, such as your sigil and the size of your icons. Save your own look and give it to a friend.
 - Type to search. All pages, all settings, even your shortcuts.
-- Left and right change a value. Enter opens the list, where you can also type. Delete or ↺ goes back to the usual one.
+- Left and right change a value. Enter opens the list, where you can also type. Delete goes back to the usual one.
+- **↺ Reset** at the top right does that for one setting, a page or everything, and can be undone.
 - Every setting has a line that says what it does. **Descriptions** at the top turns those lines off.
-- **Runesmith** next to it shows the deep end: own shaders, own bar parts, animation curves, things that run when
-  something happens. Leave it off and nobody will ever bother you with it.
+- **Runesmith** next to it shows the deep end: whatever has to be written in a certain way, only fine-tunes something else,
+  or can make things look broken. Leave it off and nobody will ever bother you with it.
 - Tab goes to the next page. Escape goes one step back.
 - On **Shortcuts**, press Enter on a line, then the new keys.
 - A new screen size, rate, scale or rotation asks if you can still see it. No answer in 12 seconds, and it goes back.
