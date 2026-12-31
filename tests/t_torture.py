@@ -261,7 +261,8 @@ def test_apps_go_first(n):
     kids = Path(f"/proc/{n.wm.pid}/task/{n.wm.pid}/children").read_text().split()
     x = [k for k in kids if "Xwayland" in Path(f"/proc/{k}/comm").read_text()]
     assert x and Path(f"/proc/{x[0]}/oom_score_adj").read_text().strip() == "500", (kids, x)
-    assert int(Path(f"/proc/{n.wm.pid}/oom_score_adj").read_text()) < 500
+    # it doesn't put itself among them; under RuneWM the tests are an app, too
+    assert Path(f"/proc/{n.wm.pid}/oom_score_adj").read_text() == Path("/proc/self/oom_score_adj").read_text()
 
 
 def test_flood_of_messages(n):

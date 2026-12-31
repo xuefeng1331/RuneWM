@@ -278,9 +278,13 @@ fn rim(set: &Set, look: &Look, upright: bool) -> i32 {
     if set.look != DockLook::Frame { 0 } else if upright { across } else { up }
 }
 
+fn needs(set: &Set, size: i32) -> i32 {
+    size + MARK + set.pad() + set.pad() / 4
+}
+
 /// The box without its frame, from one long side to the other.
 fn inside(set: &Set, look: &Look, size: i32) -> i32 {
-    let high = size + MARK + set.pad() + set.pad() / 4;
+    let high = needs(set, size);
     let letter = if set.upright() { CW } else { CH };
     // a frame of letters needs whole ones
     if rim(set, look, set.upright()) > 0 { (high + letter - 1) / letter * letter } else { high }
@@ -727,7 +731,7 @@ impl Rune {
         let hidden = ((deep + set.gap + MARK) as f32 * (1.0 - out)).round() as i32;
         // from the edge of the room to the box, and to the icons
         let off = set.gap - hidden;
-        let up = off + rims.1 + set.pad() / 4;
+        let up = off + rims.1 + set.pad() / 4 + (inside(set, look, size) - needs(set, size)) / 2;
         let across = |from: i32, deep: i32| match set.at {
             DockAt::Bottom => room.loc.y + room.size.h - from - deep,
             DockAt::Right => room.loc.x + room.size.w - from - deep,

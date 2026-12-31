@@ -301,8 +301,10 @@ def test_pick_from_a_list(n):
     press(n, "pick Only Workspaces shown")
     assert "bar_workspaces = 7" not in saved(n) and value(n, "Workspaces shown") == "5", saved(n)
     # the switch for the lines under the settings, which makes room for more
+    press(n, "page Bar")
+
     def tall():
-        at = next(i for i, r in enumerate(rows(n)) if r[2:].startswith("Workspaces shown"))
+        at = next(i for i, r in enumerate(rows(n)) if r[2:].startswith("Place"))
         return n.menu()[at + 1][1] - n.menu()[at][1]
     before = tall()
     press(n, "top descriptions")
