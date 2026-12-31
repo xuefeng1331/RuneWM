@@ -26,6 +26,7 @@ use crate::{
     rules::Rule,
     settings::{self, What},
     shapes::Blend,
+    signs::Signs,
     snap::{Snap, Zone},
     source,
     state::Rune,
@@ -108,6 +109,17 @@ named!(AppsView { List = "list", Grid = "grid" });
 named!(AppIcons { Off = "off", Runes = "runes", Signs = "signs", Pictures = "pictures" });
 named!(AppOrder { Name = "name", Often = "often", Last = "last" });
 named!(PowerView { Row = "row", List = "list" });
+named!(PowerLook { Ascii = "ascii", Lines = "lines", Runes = "runes", Symbols = "symbols" });
+
+/// What the user wants to see for each entry of the power menu; nothing is the usual.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PowerSigns(pub String, pub String, pub String, pub String, pub String, pub String, pub String, pub String);
+
+impl PowerSigns {
+    pub fn all(&self) -> [&str; 8] {
+        [&self.0, &self.1, &self.2, &self.3, &self.4, &self.5, &self.6, &self.7]
+    }
+}
 named!(WindowsView { List = "list", Pictures = "pictures" });
 named!(WindowsOf { All = "all", Workspace = "workspace" });
 named!(OverviewShows { Windows = "windows", Names = "names" });
@@ -427,6 +439,9 @@ pub struct Look {
     pub font: String,
     /// what things are made of on their way; empty is runes
     pub letters: String,
+    pub signs: Signs,
+    /// a symbol, and the user's own letters for it
+    pub own_signs: Vec<(char, String)>,
     pub frame: Frame,
     /// from the top left corner around, for a frame of the user's own
     pub frame_text: String,
@@ -763,6 +778,14 @@ pub struct Lists {
     pub apps_web: String,
     pub power_items: String,
     pub power_view: PowerView,
+    pub power_look: PowerLook,
+    pub power_signs: PowerSigns,
+    /// names for what is in it, in the same order, with commas between
+    pub power_labels: String,
+    pub power_title: String,
+    pub power_colors: Blend,
+    /// so many beside each other; 0 is all of them
+    pub power_columns: i32,
     pub power_names: bool,
     pub power_ask: bool,
     pub power_size: i32,
@@ -787,7 +810,8 @@ impl Default for Lists {
             apps_icon_size: 48, apps_notes: false, apps_order: AppOrder::Name, apps_first: String::new(), apps_hidden: String::new(),
             apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(),
             power_items: "lock suspend logout restart shutdown".into(), power_view: PowerView::Row, power_names: true, power_ask: false,
-            power_size: 38, power_at: MenuAt::Middle,
+            power_look: PowerLook::Ascii, power_signs: PowerSigns::default(), power_labels: String::new(), power_title: String::new(), power_colors: Blend::default(), power_columns: 0,
+            power_size: 80, power_at: MenuAt::Middle,
             windows_view: WindowsView::List, windows_of: WindowsOf::All, windows_width: 760, windows_size: 300, windows_at: MenuAt::Middle,
             clips: 0, clips_rows: 10, clips_width: 640, clips_at: MenuAt::Middle,
         }
@@ -998,7 +1022,7 @@ impl Default for Look {
             theme_name: "yuki".into(),
             theme: theme::THEMES[0].1,
             font: String::new(),
-            letters: String::new(),
+            letters: String::new(), signs: Signs::Symbols, own_signs: Vec::new(),
             frame: Frame::Round,
             frame_text: "╔═╗║╝═╚║".into(),
             gaps: 8,
@@ -1315,7 +1339,7 @@ macro_rules! fields {
 fields! {
     "background" => look.theme.background, "surface" => look.theme.surface, "raised" => look.theme.raised, "line" => look.theme.line,
     "text" => look.theme.text, "dim" => look.theme.dim, "accent" => look.theme.accent, "accent2" => look.theme.accent2, "alert" => look.theme.alert,
-    "font" => look.font, "letters" => look.letters,
+    "font" => look.font, "signs" => look.signs, "letters" => look.letters,
     "wallpaper" => look.wallpaper, "wallpaper_as" => look.wallpaper_as, "wallpaper_letters" => look.wallpaper_letters, "signature" => look.signature,
     "snow" => look.snow, "snow_letters" => look.snow_letters, "snow_amount" => look.snow_amount, "snow_speed" => look.snow_speed,
     "frame" => look.frame, "frame_text" => look.frame_text, "border" => look.border, "gaps" => look.gaps, "gaps_out" => look.gaps_out, "tab_width" => look.tab_width, "radius" => look.radius,
@@ -1354,6 +1378,9 @@ fields! {
     "apps_order" => look.lists.apps_order, "apps_first" => look.lists.apps_first, "apps_hidden" => look.lists.apps_hidden, "apps_more" => look.lists.apps_more,
     "apps_sums" => look.lists.apps_sums, "apps_commands" => look.lists.apps_commands, "apps_web" => look.lists.apps_web,
     "power_items" => look.lists.power_items, "power_view" => look.lists.power_view, "power_names" => look.lists.power_names, "power_ask" => look.lists.power_ask,
+    "power_look" => look.lists.power_look, "power_labels" => look.lists.power_labels, "power_title" => look.lists.power_title, "power_colors" => look.lists.power_colors, "power_columns" => look.lists.power_columns,
+    "power_lock" => look.lists.power_signs.0, "power_screen" => look.lists.power_signs.1, "power_suspend" => look.lists.power_signs.2, "power_hibernate" => look.lists.power_signs.3,
+    "power_logout" => look.lists.power_signs.4, "power_restart" => look.lists.power_signs.5, "power_firmware" => look.lists.power_signs.6, "power_shutdown" => look.lists.power_signs.7,
     "power_size" => look.lists.power_size, "power_at" => look.lists.power_at,
     "windows_view" => look.lists.windows_view, "windows_of" => look.lists.windows_of, "windows_width" => look.lists.windows_width,
     "windows_size" => look.lists.windows_size, "windows_at" => look.lists.windows_at,
@@ -1636,7 +1663,12 @@ impl Config {
             return Ok(());
         }
         // spaces at the ends count between quotes
-        let inner = matches!(setting.what, What::Ideas(_) | What::Pick(_)).then(|| value.strip_prefix('"')?.strip_suffix('"')).flatten().unwrap_or(value);
+        let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).filter(|inner| match setting.what {
+            What::Ideas(_) | What::Pick(_) => true,
+            // in a text of the user's they can be meant to be seen, unless there are spaces to hold
+            What::Text => inner.trim() != *inner,
+            _ => false,
+        }).unwrap_or(value);
         if let Some(why) = misfit(key, inner) {
             return Err(format!("{key} {why}, got {inner:?}"));
         }
@@ -1747,6 +1779,11 @@ impl Config {
                 let (name, icon) = value.split_once(char::is_whitespace).map(|(n, i)| (n, i.trim())).filter(|(_, i)| (1..=12).contains(&text_cols(i)))
                     .ok_or(format!("part_icon needs the name of a part and one to twelve letters, or none; got {value:?}"))?;
                 self.part_look(name)?.icon = Some(if icon == "none" { String::new() } else { icon.into() });
+            }
+            "sign" => {
+                let (symbol, letters) = value.split_once(char::is_whitespace).and_then(|(name, l)| Some((crate::signs::named_so(name)?, l.trim()))).filter(|(_, l)| (1..=2).contains(&text_cols(l)))
+                    .ok_or(format!("sign needs the name of a symbol and one or two letters, such as bell ♪; the names are {}; got {value:?}", crate::signs::names().collect::<Vec<_>>().join(", ")))?;
+                self.look.own_signs.push((symbol, letters.into()));
             }
             "part_click" => {
                 let mut words = value.splitn(3, char::is_whitespace);
@@ -1943,6 +1980,7 @@ impl Config {
             "module" => then.look.own.clear(),
             "widget" => then.widgets.own.clear(),
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
+            "sign" => then.look.own_signs.clear(),
             "part_icon" => then.look.bars.parts.iter_mut().for_each(|p| p.icon = None),
             "part_click" => then.look.bars.parts.iter_mut().for_each(|p| p.clicks.clear()),
             "workspace_tiling" => then.plans.clear(),
@@ -2092,7 +2130,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "widget" | "widget_click" | "on" => Vec::new(),
+        "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_click" | "sign" | "widget" | "widget_click" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

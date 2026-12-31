@@ -7,13 +7,15 @@ use smithay::{input::keyboard::{Keysym, ModifiersState}, utils::{Logical, Point}
 use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
-    config::{AppIcons, AppsView, Config, Effect, Lists, Look, MenuAt, MenuMark, PowerView, WindowsOf, WindowsView},
+    config::{AppIcons, AppsView, Config, Effect, Lists, Look, MenuAt, MenuMark, PowerLook, PowerView, WindowsOf, WindowsView},
     drops::Act,
     frame, launch,
     motion::Run,
     panel::Panel,
     resets::Reset,
     share::What,
+    signs,
+    stats::filled,
     shell::Wm,
     text::{CH, CW, Fonts, fit, text_cols},
     theme::{ink, mix},
@@ -81,6 +83,18 @@ impl Power {
             Self::Restart => ("Restart", '\u{f0709}'),
             Self::Firmware => ("Firmware", '\u{f061a}'),
             Self::ShutDown => ("Shut down", '\u{f0425}'),
+        }
+    }
+
+    /// What is drawn for it when nothing but the letters of a drawing will do.
+    fn drawn(self, set: &Lists) -> Option<String> {
+        let own = set.power_signs.all()[self as usize];
+        match set.power_look {
+            _ if !own.is_empty() => Some(own.into()),
+            PowerLook::Ascii => Some(signs::TYPED[self as usize].into()),
+            PowerLook::Lines => Some(signs::LINES[self as usize].into()),
+            PowerLook::Runes => Some(signs::RUNES[self as usize].into()),
+            PowerLook::Symbols => None,
         }
     }
 
@@ -332,7 +346,8 @@ impl Menu {
         } else if self.cards() {
             let inner = room.0 - 2 * PAD;
             self.head = match self.kind {
-                Kind::Power => PAD,
+                Kind::Power if self.title.is_empty() => PAD,
+                Kind::Power => PAD + CH + 10,
                 Kind::Windows if self.rim.1 > 0 => PAD / 2,
                 _ => HEAD,
             };
@@ -342,9 +357,10 @@ impl Menu {
                 Kind::Power => {
                     let least = if set.power_names { 124 } else { 0 };
                     let below = if set.power_names { 86 } else { 48 };
-                    let size = set.power_size.min(tall - below).max(8);
+                    let cols = if set.power_columns == 0 { count } else { set.power_columns.min(count) };
+                    let size = set.power_size.min(tall / ((count + cols - 1) / cols) - below).max(8);
                     // narrower where they wouldn't fit side by side
-                    (count, (size + 44).max(least).min(inner / count).max(1), size + below)
+                    (cols, (size + 44).max(least).min(inner / cols).max(1), size + below)
                 }
                 Kind::Windows => {
                     let wide = set.windows_size.min(inner).min((tall - CH - 3 * PAD) * 16 / 9 + 2 * PAD).max(40);
@@ -493,9 +509,15 @@ impl Menu {
     }
 
     pub fn power(look: &Look, screen: Px, open: Run) -> Self {
-        let item = |power: Power| Item { icon: power.says().1, ..Item::new(power.says().0, "", Choice::Power(power)) };
-        let items = look.lists.power_items.split_whitespace().filter_map(Power::named).map(item).collect();
-        Self::new(Kind::Power, "Power", items, POWER, look, screen, open)
+        let names: Vec<&str> = look.lists.power_labels.split(',').map(str::trim).collect();
+        let item = |(n, power): (usize, Power)| {
+            let (label, icon) = power.says();
+            Item { icon, ..Item::new(names.get(n).copied().filter(|l| !l.is_empty()).unwrap_or(label), "", Choice::Power(power)) }
+        };
+        let items = look.lists.power_items.split_whitespace().filter_map(Power::named).enumerate().map(item).collect();
+        // a list has a heading in any case
+        let title = if look.lists.power_title.is_empty() && look.lists.power_view == PowerView::List { "Power".into() } else { filled(&look.lists.power_title) };
+        Self::new(Kind::Power, &title, items, POWER, look, screen, open)
     }
 
     pub fn settings(panel: Panel, look: &Look, screen: Px, open: Run) -> Self {
@@ -939,15 +961,24 @@ impl Menu {
         if self.item(self.at).is_some_and(Item::can_be_marked) {
             self.paint_mark(&mut c, mark, look, fonts);
         }
+        let own = |place: usize| (!self.set.power_colors.is_empty()).then(|| self.set.power_colors.at(place as f32 / (self.items.len() - 1).max(1) as f32));
         if self.kind == Kind::Power && self.cards() {
+            if !self.title.is_empty() {
+                let title = fit(&self.title, (w - 2 * PAD) / CW);
+                c.text(fonts, (w - text_cols(&title) * CW) / 2, self.head - CH - 2, &title, t.text, true);
+            }
             for (row, (place, item)) in lines.iter().enumerate() {
                 let r = self.spot(row);
                 let below = if self.set.power_names { 86 } else { 48 };
                 let (on, middle, size) = (*place == self.at, r.loc.x + r.size.w / 2, (r.size.h - below).min(r.size.w - 8).max(8));
                 let (label, front) = if self.sure == Some(*place) { ("Sure?", t.alert) } else { (item.label.as_str(), if on && bright { ink(t.accent) } else if on { t.text } else { t.dim }) };
                 let top = if self.set.power_names { 29 } else { 24 };
-                let icon = if self.sure == Some(*place) { t.alert } else if on && bright { ink(t.accent) } else if on { t.accent } else { t.text };
-                c.icon(fonts, item.icon, (middle, r.loc.y + top + size / 2), size, icon);
+                let icon = if self.sure == Some(*place) { t.alert } else if on && bright { ink(t.accent) } else { own(*place).unwrap_or(if on { t.accent } else { t.text }) };
+                let at = (middle, r.loc.y + top + size / 2);
+                match if let Choice::Power(power) = &item.choice { power.drawn(&self.set) } else { None } {
+                    Some(drawing) => c.drawing(fonts, &drawing, at, size, |_| icon),
+                    None => c.icon(fonts, item.icon, at, size, icon),
+                }
                 if self.set.power_names {
                     let label = fit(label, r.size.w / CW);
                     c.text(fonts, middle - text_cols(&label) * CW / 2, r.loc.y + top + size + 17, &label, front, on);
@@ -1046,7 +1077,13 @@ impl Menu {
             if let Some(tile) = &item.tile {
                 self.paint_tile(&mut c, tile, (left, r.loc.y + (r.size.h - size) / 2), size, look, fonts);
             } else if item.icon != ' ' {
-                c.icon(fonts, item.icon, (left + size / 2, r.loc.y + r.size.h / 2), 18, if item.form == Form::Text { t.dim } else if lit { front } else { t.accent });
+                let (at, hue) = ((left + size / 2, r.loc.y + r.size.h / 2), if item.form == Form::Text { t.dim } else if lit || sure { front } else { own(*place).filter(|_| self.kind == Kind::Power).unwrap_or(t.accent) });
+                // a drawing of many letters would be nothing but dots here
+                match if let Choice::Power(power) = &item.choice { power.drawn(&self.set) } else { None } {
+                    Some(sign) if text_cols(&sign) <= 2 => c.drawing(fonts, &sign, at, 22, |_| hue),
+                    Some(_) => c.drawing(fonts, signs::letters(item.icon).unwrap_or("·"), at, 22, |_| hue),
+                    None => c.icon(fonts, item.icon, at, 18, hue),
+                }
             }
             if let Form::Slide(level) = item.form {
                 c.text(fonts, from, y, &fit(&item.label, NAME), front, on);

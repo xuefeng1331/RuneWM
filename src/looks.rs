@@ -34,14 +34,14 @@ const GROUPS: &[(&str, &[&str], &str)] = &[
     ("Windows", &["Frame", "Space", "Title and buttons", "Shadow", "See-through windows"], "look_windows"),
     ("Animations", &["Windows", "Menus and notifications", "Workspaces", "Runecast", "Timing", "Pop and slide"], "look_animations"),
     ("Bar", &["Bar", "Look of the bar", "What the parts show", "Workspaces and clock"], "look_bar"),
-    ("Menus", &["All menus", "App menu", "Power menu", "List of windows"], "look_menus"),
+    ("Menus", &["All menus", "App menu", "Power menu", "Icons of the power menu", "List of windows"], "look_menus"),
 ];
 
 /// What is in those groups, but a habit or a matter of the eyes, not of the look.
 const KEPT: &[&str] = &[
     "font", "icons", "icons_open", "icons_drawings", "icons_arrive", "widget_fixed", "buttons_side", "bar_hide", "bar_wheel", "bar_tips", "bar_shows", "bar_width",
     "clock", "clock_side", "sunday", "tray_theme", "tray_size", "title_length", "cpu_shows", "ram_shows", "title_shows", "apps_icon",
-    "apps_columns", "apps_rows", "apps_width", "apps_notes", "apps_order", "apps_first", "apps_hidden", "apps_more", "power_items", "power_names", "power_ask",
+    "apps_columns", "apps_rows", "apps_width", "apps_notes", "apps_order", "apps_first", "apps_hidden", "apps_more", "power_items", "power_names", "power_ask", "power_labels", "power_title",
     "windows_size", "windows_width", "windows_of",
 ];
 

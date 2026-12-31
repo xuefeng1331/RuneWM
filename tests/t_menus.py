@@ -148,6 +148,47 @@ def test_power(n):
     assert n.msg("get", "power_items").strip().endswith("firmware shutdown")
 
 
+def test_power_in_letters(n):
+    """the icons of the power menu are typed, can be anything else, and nothing the user writes breaks it"""
+    def look(*sets):
+        for one in sets:
+            do(n, "set " + one)
+        do(n, "power"), n.still(), n.state()
+        area = tuple(int(v) for v in n.raw["menu"][1:]) if n.menu() else None
+        there, seen = [t for _, _, t in n.menu()], n.pixels(*area)
+        n.keys("esc"), n.still()
+        return there, seen, area
+    seen = [look(f"power_look {kind}")[1] for kind in ("ascii", "lines", "runes", "symbols")]
+    assert all(a != b for i, a in enumerate(seen) for b in seen[i + 1:]), "each kind looks different"
+    # own names, one of them left out; the first letter of a name picks it
+    there, _, _ = look("power_look ascii", "power_labels Hide, , Bye")
+    assert [t.lstrip("*- ") for t in there if t][:4] == ["Hide", "Suspend", "Bye", "Restart"], there
+    # own drawings: with spaces at the ends, very long, very wide, with nothing to see, with letters nobody has
+    usual = look()[1]
+    for own in ['" .-. \\n | OO| \\n |==| "', "a" * 3000, "\\n" * 500, "x\\n" * 500, '"   "', "雪風", "\U0001f512", "%s{user}%n", "\\"]:
+        there, seen, _ = look("power_lock " + own)
+        assert len([t for t in there if t]) == 5 and seen != usual, own[:20]
+    do(n, "set power_lock"), n.still()
+    assert look()[1] == usual
+    # lines of three, and a word above them that knows the user
+    _, _, one = look()
+    _, _, three = look("power_columns 3", "power_title See you, {user} {up} 100% %H")
+    assert three[2] < one[2] and three[3] > one[3] * 1.5, (one, three)
+    assert look("power_size 200", "power_columns 1")[2][3] <= 1080
+    # letters instead of all symbols, and one of the user's own
+    bell = n.bar("notifications")
+    area = (bell[0] - 12, bell[1] - 12, 24, 24)
+    n.still()
+    first = n.pixels(*area)
+    do(n, "set signs letters"), n.still()
+    second = n.pixels(*area)
+    with open(n.dir / "home/.config/runewm/config", "a") as f:
+        f.write("sign = bell ♪\nsign = nonsense x\nsign = bell toolong\n")
+    n.until(lambda: n.pixels(*area) not in (first, second), "the own sign")
+    do(n, "set signs symbols"), n.still()
+    assert n.pixels(*area) != first, "the own one stays"
+
+
 def test_windows_as_pictures(n):
     do(n, "set windows_view pictures")
     n.app("red", "--color", "#c04040"), n.app("green", "--color", "#40c040"), do(n, "workspace 2"), n.app("blue", "--color", "#4060c0"), n.still()
@@ -261,5 +302,5 @@ def test_drawings(n):
 
 
 test_drawings.nest = dict(config=NEW, before=drawings)
-for test in [test_grid, test_order, test_typing, test_power, test_windows_as_pictures, test_window_list_without_alt, test_places_and_sizes, test_icons_come]:
+for test in [test_grid, test_order, test_typing, test_power, test_power_in_letters, test_windows_as_pictures, test_window_list_without_alt, test_places_and_sizes, test_icons_come]:
     test.nest = dict(config=NEW, before=many)

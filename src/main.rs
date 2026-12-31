@@ -46,6 +46,7 @@ mod settings;
 mod shapes;
 mod share;
 mod shell;
+mod signs;
 mod snap;
 mod snow;
 mod sound;

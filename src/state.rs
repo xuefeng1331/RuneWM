@@ -264,7 +264,8 @@ impl Rune {
         let clock = Clock::new();
         let last_touch = clock.now().into();
         let (config, config_wrong) = Config::first();
-        let fonts = Fonts::load(&config.look.font)?;
+        let mut fonts = Fonts::load(&config.look.font)?;
+        fonts.wear(&config.look);
 
         let listener = ListeningSocketSource::new_auto()?;
         let socket = listener.socket_name().to_string_lossy().into_owned();
@@ -460,6 +461,7 @@ impl Rune {
                 Err(err) => warn!("font: {err}"),
             }
         }
+        self.fonts.wear(&new.look);
         if (&new.look.letters, &new.look.effect_code, &new.look.screen_code) != (&old.look.letters, &old.look.effect_code, &old.look.screen_code) {
             self.fx = None;
         }

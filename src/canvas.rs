@@ -7,7 +7,7 @@ use smithay::{
     utils::{Logical, Rectangle, Size, Transform},
 };
 
-use crate::text::{CH, CW, Fonts, Mask, Rgb, char_cols};
+use crate::text::{CH, CW, Fonts, Mask, Rgb, char_cols, text_cols};
 
 /// Pixels on screen, or inside a picture.
 pub type Px = Rectangle<i32, Logical>;
@@ -234,6 +234,20 @@ impl Canvas {
         let size = self.real(size).max(2);
         let mask = fonts.icon(ch, size);
         self.stamp(&mask, self.real(x) - size / 2, self.real(y) - size / 2, c);
+    }
+
+    /// A drawing of letters, line by line, as big as it fits into a square with its middle at (x, y). Coloured from the top down.
+    pub fn drawing(&mut self, fonts: &mut Fonts, text: &str, (x, y): (i32, i32), size: i32, c: impl Fn(f32) -> Rgb) {
+        // in the settings a new line is written as \n
+        let text = text.replace("\\n", "\n");
+        let lines: Vec<&str> = text.lines().take(16).collect();
+        let (many, cols) = (lines.len() as i32, lines.iter().map(|l| text_cols(l)).max().unwrap_or(0).max(1));
+        // letters are twice as high as they are wide
+        let wide = (size / many / 2).min(size / cols).max(1);
+        let (left, top) = (x - cols * wide / 2, y - many * wide);
+        for (n, line) in lines.iter().enumerate() {
+            self.letters(fonts, (left, top + 2 * wide * n as i32), line, c(n as f32 / (many - 1).max(1) as f32), false, (wide, 2 * wide));
+        }
     }
 
     fn stamp(&mut self, mask: &Mask, x: i32, y: i32, c: Rgb) {

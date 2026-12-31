@@ -340,6 +340,26 @@ pub fn clock(format: &std::ffi::CStr) -> String {
     String::from_utf8_lossy(&buffer[..len]).into_owned()
 }
 
+/// A text with `{user}`, `{host}`, `{up}` and the codes of a clock in it, such as `%H:%M`.
+pub fn filled(text: &str) -> String {
+    if !text.contains(['{', '%']) {
+        return text.into();
+    }
+    let up = || match uptime() { m @ 0..60 => format!("{m}m"), m => format!("{}h {}m", m / 60, m % 60) };
+    let host = || std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string();
+    // a name with a % in it is no code
+    let mut text = text.to_string();
+    for (word, what) in [("{user}", &(|| std::env::var("USER").unwrap_or_default()) as &dyn Fn() -> String), ("{host}", &host), ("{up}", &up)] {
+        if text.contains(word) {
+            text = text.replace(word, &what().replace('%', "%%"));
+        }
+    }
+    if !text.contains('%') {
+        return text;
+    }
+    std::ffi::CString::new(text.as_str()).map(|format| clock(&format)).ok().filter(|t| !t.is_empty()).unwrap_or(text)
+}
+
 /// Minutes since midnight, here.
 pub fn minute_of_day() -> i32 {
     let text = clock(c"%H %M");

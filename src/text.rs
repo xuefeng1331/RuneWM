@@ -196,6 +196,8 @@ pub struct Fonts {
     preferred: Vec<fontdb::ID>,
     masks: HashMap<(char, bool, i32, i32), Rc<Mask>>,
     icons: HashMap<(char, i32), Rc<Mask>>,
+    /// symbols that are written in letters
+    signs: HashMap<char, String>,
 }
 
 const FAMILIES: &[&str] = &["JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono"];
@@ -223,7 +225,7 @@ impl Fonts {
         let regular = pick(&mut db, fontdb::Weight::NORMAL).ok_or("no monospace font found (tried JetBrains Mono, Noto Sans Mono, DejaVu Sans Mono)")?;
         let bold = pick(&mut db, fontdb::Weight::BOLD).unwrap_or_else(|| regular.clone());
         let preferred = FALLBACK.iter().filter_map(|name| find(&db, name, fontdb::Weight::NORMAL)).collect();
-        Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new(), icons: HashMap::new() })
+        Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new(), icons: HashMap::new(), signs: HashMap::new() })
     }
 
     /// The fonts that can be used here: all their letters are equally wide.
@@ -267,7 +269,9 @@ impl Fonts {
             return mask.clone();
         }
         let mut alpha = vec![0u8; (size * size) as usize];
-        if let Some((font, id)) = self.font_for(ch, false) {
+        if let Some(sign) = self.signs.get(&ch).cloned() {
+            self.write_sign(&sign, size, &mut alpha);
+        } else if let Some((font, id)) = self.font_for(ch, false) {
             let at = |scale: f32, x, y| font.outline_glyph(id.with_scale_and_position(scale, point(x, y)));
             let room = size as f32 - 1.0;
             if let Some(b) = at(100.0, 0.0, 0.0).map(|o| o.px_bounds()) {
@@ -288,6 +292,46 @@ impl Fonts {
         let mask = Rc::new(Mask { w: size, alpha });
         self.icons.insert((ch, size), mask.clone());
         mask
+    }
+
+    /// Takes the signs that this look has for symbols.
+    pub fn wear(&mut self, look: &crate::config::Look) {
+        let mut signs: HashMap<char, String> = if look.signs == crate::signs::Signs::Letters { crate::signs::all().map(|(c, l)| (c, l.into())).collect() } else { HashMap::new() };
+        signs.extend(look.own_signs.iter().cloned());
+        if signs != self.signs {
+            self.signs = signs;
+            self.icons.clear();
+        }
+    }
+
+    /// One or two letters in a square, what can be seen of them in its middle.
+    fn write_sign(&mut self, sign: &str, size: i32, alpha: &mut [u8]) {
+        let (high, cols) = (size * 6 / 5, text_cols(sign).max(1));
+        let wide = (size * 3 / 5).min(size / cols).max(1);
+        let mut all = vec![0u8; (wide * cols * high) as usize];
+        let mut x = 0;
+        for ch in sign.chars() {
+            let mask = self.sized(ch, true, wide, high);
+            for (i, a) in mask.alpha.iter().enumerate().filter(|(_, a)| **a > 0) {
+                let (at, y) = (x + i as i32 % mask.w, i as i32 / mask.w);
+                if at < wide * cols {
+                    all[(y * wide * cols + at) as usize] = *a;
+                }
+            }
+            x += char_cols(ch) * wide;
+        }
+        let seen = |along: bool| {
+            let at = all.iter().enumerate().filter(|(_, a)| **a > 60).map(|(i, _)| if along { i as i32 % (wide * cols) } else { i as i32 / (wide * cols) });
+            at.fold(None, |b: Option<(i32, i32)>, n| Some(b.map_or((n, n), |(from, to)| (from.min(n), to.max(n)))))
+        };
+        let (Some((left, right)), Some((top, bottom))) = (seen(true), seen(false)) else { return };
+        let (dx, dy) = ((size - 1 - left - right) / 2, (size - 1 - top - bottom) / 2);
+        for (i, a) in all.iter().enumerate().filter(|(_, a)| **a > 0) {
+            let (x, y) = (i as i32 % (wide * cols) + dx, i as i32 / (wide * cols) + dy);
+            if (0..size).contains(&x) && (0..size).contains(&y) {
+                alpha[(y * size + x) as usize] = *a;
+            }
+        }
     }
 
     pub fn mask(&mut self, ch: char, bold: bool) -> Rc<Mask> {

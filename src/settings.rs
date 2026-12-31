@@ -1,8 +1,9 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
+    signs::Signs,
     ways::{Pattern, Travel, Way},
 };
 
@@ -187,6 +188,8 @@ pub const PAGES: &[Page] = &[
                 .note("a theme of yours is a file in the folder themes beside this one, with colors like the ones below"),
             s("font", "Font", Pick(List::Fonts), "For everything that RuneWM writes itself").empty("JetBrains Mono")
                 .note("a font where all letters are equally wide"),
+            s("signs", "Small icons are", Names(Signs::NAMES), "In the bar, the menus, the settings and everywhere else"),
+            s("sign", "Other small icons", Lines, "The name of one, and one or two letters for it").expert().note("sign = bell ♪"),
             s("letters", "Runeset", Ideas(&["", "01", "雪風月花", "▖▗▘▝▚▞", "+-*/=<>", "·•●○◦", "♠♥♦♣", "アイウエオカキ"]),
                 "The letters that windows and menus are made of as they appear").empty("ᚠᚢᚦᚨᚱᚲ, the runes"),
         ]),
@@ -639,10 +642,25 @@ pub const PAGES: &[Page] = &[
             s("power_items", "What is in it", Ideas(&["lock suspend logout restart shutdown", "restart shutdown", "lock screen suspend hibernate logout restart shutdown", "lock logout restart firmware shutdown"]),
                 "In this order").note("some of lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
             s("power_view", "Side by side or a list", Names(PowerView::NAMES), "How the choices are shown"),
-            s("power_size", "Size of the icons", n(16.0, 160.0, 2.0, "px"), "Of the big ones, side by side").when("power_view=row"),
+            s("power_look", "Icons of the power menu", Names(PowerLook::NAMES), "Typed, drawn with lines, one big rune each, or plain symbols"),
+            s("power_size", "Size of the icons", n(16.0, 200.0, 2.0, "px"), "Of the big ones, side by side").when("power_view=row"),
+            s("power_colors", "Colors of the icons", Text, "One, or more of them that go from the first to the last").empty("as in the theme").note("#ff9ec4 #8be9fd"),
+            s("power_columns", "Beside each other", n(0.0, 8.0, 1.0, "|all of them"), "The others go to the next line").when("power_view=row"),
             s("power_names", "Names below the icons", ON, "Or only the icons").when("power_view=row"),
+            s("power_labels", "Other names", Text, "In the order of what is in it, with commas between them").empty("the usual ones").note("Lock, Nap, Bye, Again, Off"),
+            s("power_title", "A word above it", Ideas(&["", "See you, {user}", "Good bye", "%H:%M", "On for {up}"]), "Knows {user}, {host}, {up} and the codes of a clock").empty("nothing"),
             s("power_ask", "Ask before it is too late", ON, "Log out, restart and shut down need a second press"),
             s("power_at", "Place of the power menu", Names(MenuAt::NAMES), "Where on the screen it opens"),
+        ]),
+        g("Icons of the power menu", &[
+            s("power_lock", "Icon of Lock", Text, "Any letters, and \\n where a new line begins").empty("the usual one"),
+            s("power_screen", "Icon of Screen off", Text, "Shown as big as the others, however many letters it has").empty("the usual one"),
+            s("power_suspend", "Icon of Suspend", Text, "The computer sleeps, and wakes up fast").empty("the usual one"),
+            s("power_hibernate", "Icon of Hibernate", Text, "The computer is off, and comes back with everything open").empty("the usual one"),
+            s("power_logout", "Icon of Log out", Text, "Ends RuneWM").empty("the usual one"),
+            s("power_restart", "Icon of Restart", Text, "The computer starts again").empty("the usual one"),
+            s("power_firmware", "Icon of Firmware", Text, "The settings of the mainboard").empty("the usual one"),
+            s("power_shutdown", "Icon of Shut down", Text, "The computer is off").empty("the usual one"),
         ]),
         g("List of windows", &[
             s("windows_view", "Windows are shown as", Names(WindowsView::NAMES), "Alt+Tab goes through them"),
