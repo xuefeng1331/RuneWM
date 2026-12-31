@@ -200,9 +200,9 @@ pub const PAGES: &[Page] = &[
         ]),
         g("All colors at once", &[
             s("theme_match", "Match the wallpaper", ON, "The accent becomes the main color of your picture").when(OF_PICTURES),
-            s("theme_hue", "Turn the colors", n(-180.0, 180.0, 5.0, "°|as they are"), "Around the color wheel; warnings stay red"),
+            s("theme_hue", "Turn the colors", n(-180.0, 180.0, 5.0, "°|normal"), "Around the color wheel; warnings stay red"),
             s("theme_strength", "Strength of the colors", n(0.0, 200.0, 5.0, "%"), "0% is grey, 100% is as the theme has them"),
-            s("theme_contrast", "Contrast", n(-50.0, 50.0, 5.0, "%|as it is"), "More makes text stand out from what is behind it"),
+            s("theme_contrast", "Contrast", n(-50.0, 50.0, 5.0, "%|normal"), "More makes text stand out from what is behind it"),
         ]),
         g("Colors", &[
             s("accent", "Accent", Colour, "The active window, buttons and everything that is marked").note("your own colors, on top of the theme"),
@@ -233,7 +233,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Taking turns", &[
             s("wallpaper_folder", "Folder to change through", Text, "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers"),
-            s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "minutes|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
+            s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "min|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
             s("wallpaper_order", "Order", Names(PaperOrder::NAMES), "Which picture of the folder is next").when("wallpaper_folder!="),
         ]),
         g("When it changes", &[
@@ -255,10 +255,10 @@ pub const PAGES: &[Page] = &[
             s("snow_amount", "Number of snowflakes", n(0.0, 400.0, 10.0, ""), "On the screen at the same time").when("snow=on"),
             s("snow_speed", "Snow speed", n(0.1, 10.0, 0.1, "x"), "2 falls twice as fast").when("snow=on"),
             s("snow_size", "Size of the snowflakes", n(0.5, 6.0, 0.5, "x"), "1 is as big as normal text").when("snow=on"),
-            s("snow_wind", "Wind", n(-400.0, 400.0, 20.0, "px a second|none"), "Below 0 it blows to the left").when("snow=on"),
+            s("snow_wind", "Wind", n(-400.0, 400.0, 20.0, "px/s|none"), "Below 0 it blows to the left").when("snow=on"),
             s("snow_way", "It falls", Names(Fall::NAMES), "Up looks like sparks or bubbles").when("snow=on"),
             s("snow_colors", "Colors of the snow", Text, "One or more, each flake takes one").empty("the color of the text").when("snow=on"),
-            s("snow_depth", "Snow stays on windows", n(0.0, 3.0, 0.5, "letters|no"), "How deep it gets there; it falls off when the window moves").when("snow=on"),
+            s("snow_depth", "Snow stays on windows", n(0.0, 3.0, 0.5, "|no"), "How deep, in letters; it falls off when the window moves").when("snow=on"),
             s("snow_over", "Snow over windows", ON, "It also snows in front of them; this keeps the screen busy").when("snow=on"),
         ]),
     ]},
@@ -338,7 +338,7 @@ pub const PAGES: &[Page] = &[
             s("widget_rune_size", "Height of the rune", n(5.0, 40.0, 1.0, "lines"), "How many lines of letters it is made of").when("widget_rune!=off").expert(),
             s("widget_pc_logo", "Logo", ON, "The rune stone beside what is in your computer").when("widget_pc!=off"),
             s("widget_graph_of", "Graph of", Names(GraphOf::NAMES), "What it shows").when("widget_graph!=off"),
-            s("widget_graph_width", "Width of the graph", n(10.0, 120.0, 5.0, "letters"), "One letter is two seconds").when("widget_graph!=off").expert(),
+            s("widget_graph_width", "Width of the graph", n(10.0, 120.0, 5.0, ""), "In letters; each is two seconds").when("widget_graph!=off").expert(),
             s("widget_graph_height", "Height of the graph", n(1.0, 30.0, 1.0, "lines"), "More lines show smaller changes").when("widget_graph!=off").expert(),
             s("widget_countdown_to", "Count down to", Ideas(&["01-01", "12-24", "2027-01-01 00:00"]), "Month and day, or year, month and day").when("widget_countdown!=off")
                 .note("a day such as 2027-01-01, or 12-24 for every year; with a time such as 18:00 after it if you want"),
@@ -380,7 +380,7 @@ pub const PAGES: &[Page] = &[
             s("main_count", "How many big windows", n(1.0, 5.0, 1.0, ""), "They share the big part of the screen").when("window_mode=tiles&tiling=main").expert(),
             s("new_tiles", "New tiles open", Names(NewTiles::NAMES), "Which way the room is shared with the last window").when("window_mode=tiles&tiling=halves"),
             s("new_place", "New tiles go", Names(NewPlace::NAMES), "Their place in the row of windows").when("window_mode=tiles&tiling!=halves"),
-            s("tab_width", "Width of a tab", n(0.0, 80.0, 2.0, " letters|all the room"), "Tabs get narrower when there are many").when("window_mode=tiles&tiling=tabs").expert(),
+            s("tab_width", "Width of a tab", n(0.0, 80.0, 2.0, "|widest"), "In letters; tabs get narrower when there are many").when("window_mode=tiles&tiling=tabs").expert(),
             s("alone", "A window on its own", Names(Alone::NAMES), "Only one tile, or a maximized window"),
             s("workspace_tiling", "Workspaces with their own layout", Lines, "The number of a workspace and a layout").expert()
                 .note("workspace_tiling = 3 columns"),
@@ -407,7 +407,7 @@ pub const PAGES: &[Page] = &[
             s("title", "Title", Names(Title::NAMES), "Where the name of the window stands"),
             s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]),
                 "{title}, {app} and {ws} (its workspace) are filled in").when("title!=off").expert(),
-            s("title_most", "Longest title", n(0.0, 200.0, 5.0, "letters|as long as it is"), "The rest of a longer one is cut off").when("title!=off").expert(),
+            s("title_most", "Longest title", n(0.0, 200.0, 5.0, "|no limit"), "In letters, the rest is cut off").when("title!=off").expert(),
             s("title_bold", "Bold title", Names(TitleBold::NAMES), "Which windows have their name in thick letters").when("title!=off").expert(),
             s("title_colors", "Colors of the title", Text, "What is behind the name, and then the name itself").when("title!=off").empty("as in the theme").note("#ff9ec4 #1b1016"),
             s("title_colors_inactive", "Colors without the focus", Text, "The same for all other windows").when("title!=off").empty("as in the theme").expert(),
@@ -429,7 +429,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Floating windows", &[
             s("float_place", "They open", Names(FloatPlace::NAMES), "Dialogs always open over their window"),
-            s("float_size", "Size of a new window", n(0.0, 100.0, 5.0, "% of the screen|as the app wants"), "Dialogs stay as big as they are"),
+            s("float_size", "Size of a new window", n(0.0, 100.0, 5.0, "%|usual"), "Of the screen; the usual is what the app wants"),
             s("drag_opacity", "Opacity while you move it", n(20.0, 100.0, 5.0, "%"), "Less than 100% shows what is behind it").expert(),
             s("float_remember", "Remember their place", ON, "An app opens where and as big as you closed it"),
         ]),
@@ -439,7 +439,7 @@ pub const PAGES: &[Page] = &[
             s("overview_paper", "Wallpaper", ON, "In every small workspace and behind them"),
             s("overview_dim", "Darken the wallpaper behind", n(0.0, 100.0, 5.0, "%"), "So that the small workspaces stand out").when("overview_paper=on").expert(),
             s("overview_gap", "Space between them", n(0.0, 120.0, 4.0, "px"), "Less space makes them bigger").expert(),
-            s("overview_columns", "Beside each other", n(0.0, 10.0, 1.0, " |as many as fit best"), "How many workspaces are in a row").expert(),
+            s("overview_columns", "Beside each other", n(0.0, 10.0, 1.0, " |automatic"), "How many workspaces are in a row").expert(),
             s("overview_time", "Time to open", n(0.0, 3000.0, 20.0, "ms"), "The way from one workspace to all of them").when("animations=on").expert(),
         ]),
         g("Shadow", &[
@@ -510,7 +510,7 @@ pub const PAGES: &[Page] = &[
             s("runes_size", "Size of the letters", n(0.5, 6.0, 0.5, "x"), "1 is as big as the text of RuneWM").when(MOVES),
             s("runes_trail", "How long letters stay", n(5.0, 90.0, 5.0, "%"), "Until the window itself is there").when(MOVES).expert(),
             s("runes_ragged", "Torn edge", n(0.0, 90.0, 2.0, "%"), "0% is a clean edge, a lot looks like dust").when(MOVES).expert(),
-            s("runes_shuffle", "Letters change", n(0.0, 60.0, 2.0, " times a second|never"), "How often each letter turns into another").when(MOVES).expert(),
+            s("runes_shuffle", "Letters change", n(0.0, 60.0, 2.0, "x|never"), "How often in a second each one turns into another").when(MOVES).expert(),
         ]),
         g("Timing", &[
             s("curve", "Curve", CURVES, "How movements start and stop").when("animations=on")
@@ -554,7 +554,7 @@ pub const PAGES: &[Page] = &[
             s("bar_tips_after", "Tips come after", n(0.0, 3000.0, 100.0, "ms|at once"), "How long the pointer has to rest first").when("bar!=off&bar_tips=on").expert(),
             s("bar_icon_size", "Size of icons", n(10.0, 40.0, 1.0, "px"), "18 fits the usual bar").when("bar!=off"),
             s("bar_gap", "Space between parts", n(0.0, 40.0, 1.0, "px"), "0 puts them side by side").when("bar!=off&bar_style=pills|boxes|solid"),
-            s("bar_pad", "Space inside of parts", n(0.0, 40.0, 1.0, "px|as the style has it"), "Before and after what a part says").when("bar!=off").expert(),
+            s("bar_pad", "Space inside of parts", n(0.0, 40.0, 1.0, "px|usual"), "Before and after its text; the usual depends on the style").when("bar!=off").expert(),
             s("bar_radius", "Round corners", n(0.0, 40.0, 1.0, "px|square"), "Of the pills, and of what the pointer is on").when("bar!=off&bar_style=pills|solid|island"),
             s("bar_border", "Border", n(0.0, 6.0, 1.0, "px|none"), "A line around the pills or the whole bar").when("bar!=off&bar_style=pills|island|solid"),
             s("bar_border_colors", "Colors of the border", Text, "Two or more run from one end of the bar to the other").empty("the accent colors").when("bar!=off&bar_border!=0").expert(),
@@ -676,7 +676,7 @@ pub const PAGES: &[Page] = &[
             s("power_look", "Icons of the power menu", Names(PowerLook::NAMES), "Typed, drawn with lines, one big rune each, symbols, or your own"),
             s("power_size", "Size of the icons", n(16.0, 200.0, 2.0, "px"), "Of the big ones, side by side").when("power_view=row"),
             s("power_colors", "Colors of the icons", Text, "One, or more of them that go from the first to the last").empty("as in the theme").note("#ff9ec4 #8be9fd").expert(),
-            s("power_columns", "Beside each other", n(0.0, 8.0, 1.0, "|all of them"), "The others go to the next line").when("power_view=row").expert(),
+            s("power_columns", "Beside each other", n(0.0, 8.0, 1.0, "|all"), "The others go to the next line").when("power_view=row").expert(),
             s("power_names", "Names below the icons", ON, "Or only the icons").when("power_view=row"),
             s("power_labels", "Other names", Text, "In the order of what is in it, with commas between them").empty("the usual ones").note("Lock, Nap, Bye, Again, Off").expert(),
             s("power_title", "A word above it", Ideas(&["", "See you, {user}", "Good bye", "%H:%M", "On for {up}"]), "Knows {user}, {host}, {up} and the codes of a clock").empty("nothing"),
@@ -777,7 +777,7 @@ pub const PAGES: &[Page] = &[
         g("Time", &[
             s("notes_time", "Time on screen", n(1.0, 120.0, 1.0, "s"), "Unless the program wants something else"),
             s("notes_own_time", "Programs may choose the time", ON, "Off treats all of them the same").expert(),
-            s("notes_warn_time", "Warnings stay for", n(0.0, 600.0, 10.0, "s|until you click"), "Things that can't wait, such as an empty battery"),
+            s("notes_warn_time", "Warnings stay for", n(0.0, 600.0, 10.0, "s|always"), "Things that can't wait, such as an empty battery"),
             s("notes_wait", "Wait while you read", ON, "They stay as long as the pointer is on one"),
             s("notes_countdown", "Time that is left", Names(Countdown::NAMES), "A line that gets shorter, or letters that run out"),
         ]),
@@ -1023,6 +1023,22 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("scroll_button", "forward") => "the forward button",
         ("overview_shows", "names") => "names in boxes",
         ("alone", "same") => "like all others",
+        ("menu_frame", "same") => "as around windows",
+        ("menu_frame", "own") => "your own letters",
+        ("title_bold" | "shadow_of", "active") => "the active window",
+        ("title_bold", "always") => "all windows",
+        ("buttons_when", "active") => "on the active window",
+        ("buttons_when", "always") => "on all windows",
+        ("title_bold", "never") => "no window",
+        ("buttons_when", "pointer") => "with the pointer there",
+        ("shadow_of", "all") => "all windows",
+        ("shadow_of", "floating") => "free windows",
+        ("notes_click", "open") => "opens it",
+        ("notes_click", "close") => "takes it away",
+        ("power_look", "ascii") => "typed",
+        ("power_look", "lines") => "drawn with lines",
+        ("power_look", "runes") => "runes",
+        ("power_look", "own") => "your own",
         ("alone", "close") => "no gaps around it",
         ("alone", "bare") => "no gaps and no frame",
         ("focus_edge", "around") => "to the first one",
@@ -1129,6 +1145,22 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), many);
+    }
+
+    /// Beside a slider there is room for ten letters.
+    #[test]
+    fn numbers_fit() {
+        let mut wrong = Vec::new();
+        for s in all() {
+            let What::Number(from, to, step, unit) = s.what else { continue };
+            let (unit, zero) = unit.split_once('|').unwrap_or((unit, ""));
+            let longest = [from, to, to - step].map(|n| ((n * 1000.0).round() / 1000.0).to_string().len()).into_iter().max().unwrap();
+            let all = longest + if unit.len() > 1 { unit.chars().count() + !unit.starts_with('/') as usize } else { unit.chars().count() };
+            if all > 10 || zero.chars().count() > 10 {
+                wrong.push((s.key, all, zero));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     /// What needs a language of its own to be written is for runesmiths, and so is every finer point of something simple.
