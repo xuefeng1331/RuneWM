@@ -68,6 +68,10 @@ pub struct Drm {
     failed: bool,
     /// Nothing of ours has been on the screen yet.
     fresh: bool,
+    /// The kernel will say when the frame on its way here is shown.
+    flying: Option<crtc::Handle>,
+    /// It will also say so about frames of screens that are gone by then.
+    owed: Vec<crtc::Handle>,
     /// so a problem that comes back every frame is logged once
     last_error: String,
 }
@@ -138,6 +142,15 @@ fn clear_layers(device: &DrmDevice) {
     }
 }
 
+/// Whether we may change what the monitors show. The kernel says so to whoever asks about a program that doesn't exist, as libdrm does.
+fn ours_now(card: &DeviceFd) -> bool {
+    const AUTH_MAGIC: u64 = 0x4004_6411;
+    let mut nobody = 0u32;
+    // SAFETY: the kernel only reads this number
+    let done = unsafe { libc::ioctl(card.as_fd().as_raw_fd(), AUTH_MAGIC as _, &raw mut nobody) };
+    done == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EACCES)
+}
+
 /// Opens the card. Whoever opens it is asked only once whether it may be ours, so after a no it has to be given back and opened again.
 fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result<(DrmDeviceFd, (DrmDevice, DrmDeviceNotifier)), Box<dyn Error>> {
     let raw = DeviceFd::from(session.open(card, flags)?);
@@ -145,7 +158,9 @@ fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result
     // The monitor goes on showing what it shows until we have something, or it would be black for a moment.
     // Only others have to go dark, as we use one.
     let others = lit_monitors(Path::new("/sys/class/drm"), card) > 1;
-    match DrmDevice::new(fd.clone(), others) {
+    // turning monitors off fails if the card isn't ours. When nothing is turned off, only asking tells
+    let done = if ours_now(&raw) { DrmDevice::new(fd.clone(), others).map_err(Box::<dyn Error>::from) } else { Err("another program still has it".into()) };
+    match done {
         Ok(device) => {
             if !others {
                 clear_layers(&device.0);
@@ -314,6 +329,8 @@ impl Drm {
             mice: Vec::new(),
             failed: false,
             fresh: true,
+            flying: None,
+            owed: Vec::new(),
             last_error: String::new(),
         })
     }
@@ -369,6 +386,7 @@ impl Drm {
             });
         }
         if self.screen.take().is_some() {
+            self.owed.extend(self.flying.take());
             info!("no monitor is plugged in");
             self.failed = true;
         }
@@ -377,6 +395,7 @@ impl Drm {
 
     fn turn_on(&mut self, monitor: &connector::Info, mode: DrmMode, rotate: i32) -> Result<(), Box<dyn Error>> {
         self.screen = None;
+        self.owed.extend(self.flying.take());
         let device = self.manager.device();
         let resources = device.resource_handles()?;
         // the one that drives it already, if there is one: changing it would make the monitor look for a signal again
@@ -444,6 +463,7 @@ impl Drm {
             Ok(()) => {
                 self.last_error.clear();
                 self.fresh = false;
+                self.flying = Some(screen.output.crtc());
                 true
             }
             Err(err) => {
@@ -492,11 +512,15 @@ impl Drm {
 
     /// The monitor started showing a frame. False if that wasn't ours.
     fn shown(&mut self, crtc: crtc::Handle, time: Option<Duration>, count: u32, clock: &Clock<Monotonic>, frame: Duration) -> bool {
-        let Some(screen) = self.screen.as_ref().filter(|s| s.output.crtc() == crtc) else { return false };
-        // the last frame of the screen before this one; the kernel would refuse a new one that comes this early
-        if time.is_some_and(|time| time < screen.since) {
+        // The last frame of the screen before this one, which the kernel tells us about later. The time alone doesn't say so:
+        // the first frame after a switch comes with the time of the last one before it.
+        let old = self.screen.as_ref().is_none_or(|s| time.is_none_or(|time| time < s.since));
+        if old && let Some(at) = self.owed.iter().position(|c| *c == crtc) {
+            self.owed.swap_remove(at);
             return false;
         }
+        let Some(screen) = self.screen.as_ref().filter(|s| s.output.crtc() == crtc) else { return false };
+        self.flying = None;
         match screen.output.frame_submitted() {
             Ok(feedback) => {
                 if let Some(mut feedback) = feedback.flatten() {

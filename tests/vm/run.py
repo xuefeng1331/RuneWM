@@ -165,8 +165,9 @@ def test_start_while_switching(v):
                 continue
             # on a busy PC this takes longer than it sleeps
             until("the consoles to calm down", lambda: v.run("ls /run/switched 2>/dev/null"))
-            time.sleep(.3)
-            if not ours(v):
+            try:
+                until("it to show", lambda: ours(v), 2)
+            except AssertionError:
                 # seatd gave it the console that was in front at that moment
                 v.run("chvt 2")
                 until("it to show", lambda: ours(v), 3)
@@ -276,6 +277,26 @@ def test_screen_settings(v):
     until("console 1", lambda: v.run("fgconsole") == "1")
     v.run("chvt 3")
     until("the desktop again", lambda: dot(640, 700) == (0xc0,) * 3, 2)
+
+
+def test_one_change_after_a_switch(v):
+    """The first frame after a switch is the only one if nothing moves, so nothing may wait for a second one."""
+    up(v)
+    until("a picture", lambda: ours(v))
+    plain = "wallpaper = plain\\nanimations = off\\nstart =\\n"
+
+    def below():
+        size, body = ppm(v)
+        w, h = map(int, size.split())
+        return w, tuple(body[((h - 100) * w + w // 2) * 3:][:3])
+
+    for i in range(10):
+        wide, grey = (1024, 1280)[i % 2], 0x40 + 12 * i
+        v.run(f"printf '{plain}resolution = {('1024x768', '1280x800')[i % 2]}\\nbackground = #c0c0c0\\n' > /run/config/runewm/config")
+        until("the other size", lambda: below() == (wide, (0xc0,) * 3), 4)
+        time.sleep(.2)
+        v.run(f"printf '{plain}resolution = {('1024x768', '1280x800')[i % 2]}\\nbackground = #{grey:02x}{grey:02x}{grey:02x}\\n' > /run/config/runewm/config")
+        until("the one change", lambda: below() == (wide, (grey,) * 3), 4)
 
 
 def test_mouse_settings(v):

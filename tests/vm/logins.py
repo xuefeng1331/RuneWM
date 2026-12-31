@@ -30,7 +30,7 @@ def comes(v):
 
 
 def login_screen(v, seconds=15):
-    until("the login screen", lambda: front(v) == "tty1" and gate(v) and gate(v)[0] == "waiting", seconds)
+    until("the login screen", lambda: front(v) == "tty1" and (gate(v) or [""])[0] == "waiting", seconds)
     time.sleep(.2)
 
 
