@@ -46,6 +46,13 @@ def bright(v):
     return sum(dots) / max(1, len(dots))
 
 
+def corner(v):
+    """a place where there is only wallpaper"""
+    v.qmp("screendump", filename=str(v.d / "s.ppm"))
+    _, size, _, body = (v.d / "s.ppm").read_bytes().split(b"\n", 3)
+    return tuple(body[(int(size.split()[0]) * 700 + 60) * 3:][:3])
+
+
 def film(v, seconds):
     """how dark it gets meanwhile"""
     end, least = time.time() + seconds, 255
@@ -126,6 +133,22 @@ def test_broken_desktop(v):
     fine(v)
 
 
+def test_the_picture_stays(v):
+    """the login screen and the desktop have the same picture, and nothing else is to be seen in between"""
+    login_screen(v)
+    v.run("magick -size 64x36 xc:#ff2020 /home/tess/red.png; mkdir -p /home/tess/.config/runewm; "
+          "printf 'wallpaper = ~/red.png\\nwallpaper_as = picture\\nsnow = off\\nstart =\\n' > /home/tess/.config/runewm/config; chown -R tess:tess /home/tess")
+    v.run("(printf 'wallpaper = /etc/runewm/login-0123456789abcdef.png\\nwallpaper_as = picture\\nsnow = off\\nlock_dim = 0\\npicture\\n'; cat /home/tess/red.png) | runewm-login wear; systemctl restart runewm-login")
+    login_screen(v)
+    until("the red picture", lambda: corner(v)[0] > 200)
+    v.type("runes\n")
+    end, least = time.time() + 5, 255
+    while time.time() < end:
+        least = min(least, corner(v)[0])
+    inside(v, "tess")
+    assert least > 200 and corner(v)[0] > 200, least
+
+
 def test_two_people(v):
     login_screen(v)
     v.type("runes\n")
@@ -189,6 +212,21 @@ def test_wear(v):
     v.run("runewm-login wear < /dev/null; systemctl restart runewm-login")
     login_screen(v)
     until("the usual one", lambda: bright(v) < 60)
+    # a picture comes as bytes, gets a name that says so, and goes when another look comes
+    name = "login-0123456789abcdef.png"
+    red = "magick -size 64x36 xc:#ff2020 png:-"
+    look = f"wallpaper = /etc/runewm/{name}\\nwallpaper_as = picture\\nlock_dim = 0\\npicture\\n"
+    v.run(f"(printf '{look}'; {red}) | runewm-login wear; systemctl restart runewm-login")
+    assert sorted(v.run("ls /etc/runewm").split()) == [name, "login.conf"], v.run("ls -l /etc/runewm")
+    login_screen(v)
+
+    until("the red picture", lambda: corner(v)[0] > 200 and corner(v)[1] < 60)
+    for bad in (f"(printf '{look}'; echo no picture)", f"printf 'wallpaper = /etc/runewm/{name}'", f"(printf 'wallpaper = /etc/shadow\\npicture\\n'; {red})",
+                f"(printf 'wallpaper = /etc/runewm/../{name}\\npicture\\n'; {red})", f"(printf 'snow = off\\npicture\\n'; {red})"):
+        assert "picture" in v.run(f"{bad} | runewm-login wear"), bad
+    assert sorted(v.run("ls /etc/runewm").split()) == [name, "login.conf"] and v.run("tail -1 /etc/runewm/login.conf") == "lock_dim = 0"
+    v.run("runewm-login wear < /dev/null")
+    assert v.run("ls /etc/runewm").split() == ["login.conf"]
     assert "nobody here" in v.run("runewm-login auto ghost")
     assert "root" in v.run("setpriv --reuid 1000 --clear-groups runewm-login wear < /dev/null")
     # whoever may change the look can't open sessions with that

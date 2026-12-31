@@ -193,6 +193,8 @@ pub struct Rune {
     pub login: Option<crate::login::Login>,
     /// A wallpaper is on the monitor already: from the login screen, or from the desktop before it.
     pub seamless: bool,
+    /// How long the picture of whoever was here before may stay on the monitor while our wallpaper is being made.
+    pub patience: Duration,
     /// Everything in front of the wallpaper is on its way in, or out for good.
     pub curtain: Option<(crate::motion::Run, bool)>,
     pub profiles: crate::profiles::Profiles,
@@ -270,6 +272,7 @@ impl Rune {
         // an app that hangs for a while mustn't be thrown out because the mouse moved over it: its messages wait here
         dh.set_default_max_buffer_size(8 << 20);
         let clock = Clock::new();
+        let patience = if crate::login::handed_over() { Duration::from(clock.now()) + Duration::from_secs(2) } else { Duration::ZERO };
         let last_touch = clock.now().into();
         let (config, config_wrong) = Config::first();
         let mut fonts = Fonts::load(&config.look.font)?;
@@ -409,6 +412,7 @@ impl Rune {
             logind: None,
             login: None,
             seamless: crate::login::handed_over(),
+            patience,
             curtain: None,
             profiles: Default::default(),
             x11: X11::default(),

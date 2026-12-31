@@ -81,21 +81,27 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | Key | What it does | Values | Usual |
 |---|---|---|---|
 | `wallpaper` | **Wallpaper.** A drawing made of letters, or a picture of yours. Mountains, aurora, ocean, yggdrasil, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file. | one of the drawings (see [Wallpaper and Snow](Wallpaper-and-Snow.md)), or a file | `mountains` |
-| `wallpaper_as` | **Show the picture as.** A letterscape paints your picture with colored letters. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain`. | `letters`, `picture` | `letters` |
+| `wallpaper_as` | **Show pictures as.** ASCII art made of colored letters, or the picture as it is. | `letters`, `picture` | `letters` |
 | `wallpaper_letters` | **Letters of the picture.** From the darkest place to the brightest. Ideas: ` .:-=+*#%@`, ` ░▒▓█`, ` .oO0@`, ` 01`, ` ᛁᛚᚱᚺᛟ`. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain` and `wallpaper_as` is `letters`. | anything you type | `" .:-=+*#%@"` |
 | `wallpaper_size` | **Size of its letters.** Small letters show more of a picture, big ones look bolder. Only counts while `wallpaper` is `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain` or `wallpaper_as` is `letters`. | 0.5 to 8 times | `1` |
-| `wallpaper_fit` | **Fit.** How a picture gets as big as the screen. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain`. | `fill`, `fit`, `stretch`, `center`, `tile` | `fill` |
+| `wallpaper_fit` | **Size on the screen.** What happens if a picture isn't as big as the screen. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain`. | `fill`, `fit`, `stretch`, `center`, `tile` | `fill` |
 | `wallpaper_keep` | **Keep in view.** The part of a picture that is never cut off. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain`. | `center`, `top`, `bottom`, `left`, `right` | `center` |
 | `wallpaper_colors` | **Colors of the picture.** Theme paints it in the colors of your theme. Only counts while `wallpaper` is not `mountains` or `aurora` or `ocean` or `yggdrasil` or `stars` or `runes` or `plain`. | `own`, `theme`, `gray` | `own` |
 | `wallpaper_dim` | **Darker.** Makes everything in front of it easier to read. | 0 to 100 percent | `0` |
 | `wallpaper_moves` | **It moves.** Waves roll, the aurora waves and runes rain. Only counts while `wallpaper` is `runes` or `ocean` or `aurora` and `animations` is `on` and `calm` is `off`. | `on` or `off` | `on` |
 | `wallpaper_speed` | **How fast it moves.** 2 is twice as fast. Only counts while `wallpaper` is `runes` or `ocean` or `aurora` and `animations` is `on` and `calm` is `off` and `wallpaper_moves` is `on`. | 0.1 to 10 times | `1` |
 
+### Folders with pictures
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `picture_folder` | **Another folder with pictures.** All kinds of pictures in here can be your wallpaper. A path such as ~/Wallpapers, once for each folder. | can be there many times | *nothing* |
+
 ### Taking turns
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `wallpaper_folder` | **Folder to change through.** The wallpaper goes through the pictures in here. A path such as ~/Pictures/Wallpapers. | text | *nothing* |
+| `wallpaper_folder` | **Folder to change through.** The wallpaper goes through the pictures in here. A path such as ~/Pictures/Wallpapers. | a command | *none* |
 | `wallpaper_every` | **Next wallpaper after.** How long each picture of the folder stays. Only counts while `wallpaper_folder` is set. | 0 to 1440 minutes; 0 means never | `0` |
 | `wallpaper_order` | **Order.** Which picture of the folder is next. Only counts while `wallpaper_folder` is set. | `name`, `random` | `name` |
 
@@ -724,7 +730,7 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `lock_wallpaper` | **Wallpaper.** The one you have, or a drawing just for this. Ideas: `same`, `mountains`, `aurora`, `ocean`, `yggdrasil`, `stars`. Only counts while `lock` is `own`. | anything you type | `same` |
+| `lock_wallpaper` | **Wallpaper.** The one you have, or another one just for this. Only counts while `lock` is `own`. | a command | `same` |
 | `lock_dim` | **Darker by.** So the letters in front stand out. Only counts while `lock` is `own`. | 0 to 100 percent | `35` |
 | `lock_place` | **Place of the password.** Where on the screen it is. A corner or a side, or percent from the left and the top such as 50,62. Ideas: `topleft`, `top`, `topright`, `left`, `middle`, `right`. Only counts while `lock` is `own`. | anything you type | `50,66` |
 | `lock_face` | **What stands for you.** Your picture from the accounts, or the rune of your name. Only counts while `lock` is `own`. | `picture`, `rune`, `off` | `picture` |

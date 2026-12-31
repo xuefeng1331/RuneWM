@@ -178,7 +178,7 @@ fn last_desktop(name: &str) -> Option<String> {
 }
 
 /// Either the old file or the new one, never half of it.
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+fn write_whole(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let new = path.with_extension("new");
     fs::write(&new, text)?;
     fs::set_permissions(&new, fs::Permissions::from_mode(0o644))?;
@@ -683,7 +683,7 @@ fn take_over() -> Result<(), String> {
     fs::create_dir_all(STATE).map_err(|err| err.to_string())?;
     make_home().map_err(|err| err.to_string())?;
     // for the way back
-    write_whole(&Path::new(STATE).join("before"), &format!("{}\n{target}\n", before.as_deref().unwrap_or("-"))).map_err(|err| err.to_string())?;
+    write_whole(&Path::new(STATE).join("before"), format!("{}\n{target}\n", before.as_deref().unwrap_or("-"))).map_err(|err| err.to_string())?;
     if let Some(before) = &before {
         systemctl(&["disable", before])?;
     }
@@ -749,10 +749,50 @@ fn look_lines(text: &str) -> Result<Vec<String>, String> {
 
 /// `wear`: the look that comes in is the one of the login screen from now on. Nothing is the usual one.
 fn wear() -> Result<(), String> {
-    let mut text = String::new();
-    std::io::stdin().take(100_000).read_to_string(&mut text).map_err(|err| err.to_string())?;
-    let look = look_lines(&text)?;
-    rewrite(|old| old.into_iter().filter(|l| is_auto(l)).chain(look).collect())
+    let mut all = Vec::new();
+    std::io::stdin().take(LARGEST + 1).read_to_end(&mut all).map_err(|err| err.to_string())?;
+    let (text, picture) = apart(&all)?;
+    let look = look_lines(text)?;
+    let folder = Path::new(CONFIG).parent().unwrap_or("/".as_ref());
+    // a picture comes with its bytes, so nobody makes us open a file of theirs, and it only gets a name of this kind
+    let name = look.iter().find_map(|l| l.strip_prefix("wallpaper = ")).and_then(|p| Path::new(p).strip_prefix(folder).ok()?.to_str()).filter(|n| is_ours(n));
+    match (name, picture) {
+        (Some(name), Some(picture)) => fs::create_dir_all(folder).and_then(|()| write_whole(&folder.join(name), picture)).map_err(|err| format!("{name}: {err}"))?,
+        (None, None) => {}
+        _ => return Err("the picture and its name don't belong together".into()),
+    }
+    let name = name.map(String::from);
+    rewrite(|old| old.into_iter().filter(|l| is_auto(l)).chain(look).collect())?;
+    // the ones before
+    for old in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let old_name = old.file_name().to_string_lossy().into_owned();
+        if is_ours(&old_name) && Some(&old_name) != name.as_ref() {
+            let _ = fs::remove_file(old.path());
+        }
+    }
+    Ok(())
+}
+
+/// Bigger than any picture that fits a monitor.
+const LARGEST: u64 = 64 << 20;
+
+/// Whether a file is a picture we have put there: `login-`, sixteen digits, `.png`.
+fn is_ours(name: &str) -> bool {
+    name.strip_prefix("login-").and_then(|n| n.strip_suffix(".png")).is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+/// The lines of a look, and the picture that may follow after a line that says so.
+fn apart(all: &[u8]) -> Result<(&str, Option<&[u8]>), String> {
+    const MARK: &[u8] = b"\npicture\n";
+    let at = all.windows(MARK.len()).take(100_000).position(|w| w == MARK);
+    let (text, picture) = at.map_or((all, None), |at| (&all[..at], Some(&all[at + MARK.len()..])));
+    if text.len() > 100_000 || all.len() as u64 > LARGEST {
+        return Err("that is too much for a look".into());
+    }
+    if picture.is_some_and(|p| !p.starts_with(b"\x89PNG\r\n\x1a\n")) {
+        return Err("the picture isn't a PNG".into());
+    }
+    Ok((std::str::from_utf8(text).map_err(|err| err.to_string())?, picture))
 }
 
 /// `auto NAME`, or `auto off`: who comes in without a password when the computer starts.
@@ -816,6 +856,21 @@ mod tests {
         }
         assert!(look_lines(&"snow = on\n".repeat(301)).is_err());
         assert!(is_auto("auto_login=x") && is_auto(" auto_login = x") && !is_auto("auto = x"));
+    }
+
+    #[test]
+    fn a_picture_comes_last() {
+        let png = b"\x89PNG\r\n\x1a\n\xff\npicture\n";
+        let with = |mark: &str, data: &[u8]| [b"snow = off".as_slice(), mark.as_bytes(), data].concat();
+        assert_eq!(apart(b"snow = off\n"), Ok(("snow = off\n", None)));
+        assert_eq!(apart(&with("\npicture\n", png)), Ok(("snow = off", Some(png.as_slice()))));
+        for bad in [with("\npicture\n", b"GIF89a"), with("\npicture\n", b""), with("\n", png), vec![b'a'; 100_001]] {
+            assert!(apart(&bad).is_err(), "{:?}", &bad[..bad.len().min(40)]);
+        }
+        assert!(is_ours("login-0123456789abcdef.png"));
+        for bad in ["login.conf", "login-.png", "login-0123456789ABCDEF.png", "login-0123456789abcde/.png", "../login-0123456789abcdef.png", "login-0123456789abcdef.png.new"] {
+            assert!(!is_ours(bad), "{bad}");
+        }
     }
 
     #[test]

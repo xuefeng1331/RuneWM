@@ -1,9 +1,12 @@
 """The wallpaper, the sigil on it and the snow: that every setting of theirs can be seen, and that still things stay still."""
 
+import re
 import subprocess
 import time
+from pathlib import Path
 
 from t_motion import BASE, share
+from t_settings import mark, write
 
 BACK = (0x0b, 0x0e, 0x14)
 RED, BLUE = (200, 30, 30), (30, 30, 200)
@@ -14,9 +17,8 @@ def put(n, **settings):
         n.msg("do", "set", key, value)
 
 
-def colour(n, x, y):
-    """what is there: r, b, a gray, the background or something else"""
-    p = n.pixel(x, y)
+def colour(p):
+    """what a pixel is: r, b, a gray, the background or something else"""
     if max(abs(a - b) for a, b in zip(p, BACK)) <= 3:
         return "-"
     if max(p) - min(p) <= 6:
@@ -26,7 +28,8 @@ def colour(n, x, y):
 
 def across(n):
     """from the left end to the right one, on both sides of the middle; and above and below it"""
-    return "".join(colour(n, x, 540) for x in (20, 320, 860, 1060, 1915)) + " " + "".join(colour(n, 860, y) for y in (60, 1060))
+    row = n.pixels(0, 540, 1920, 1)
+    return "".join(colour(row[x]) for x in (20, 320, 860, 1060, 1915)) + " " + "".join(colour(n.pixel(860, y)) for y in (60, 1060))
 
 
 def test_pictures_fit(n):
@@ -48,6 +51,69 @@ def test_pictures_fit(n):
         put(n, **settings)
         n.until(lambda: across(n) == wanted, f"{settings} to look like {wanted}", 5)
 test_pictures_fit.nest = dict(config=BASE + "animations = off\n")
+
+
+def test_all_kinds_of_pictures(n):
+    """whatever ImageMagick can write here is found in the folder, and can be the wallpaper"""
+    text = (Path(__file__).parent.parent / "src/art.rs").read_text()
+    kinds = re.findall(r'"(\w+)"', text.split("PICTURES: &[&str] = &[")[1].split("];")[0])
+    folder = n.dir / "home/All Kinds"
+    folder.mkdir()
+    done = []
+    for i, kind in enumerate(kinds):
+        file = folder / f"p{i}.{kind.upper() if i % 2 else kind}"
+        if kind in ("svg", "svgz"):
+            file.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="36"><rect width="64" height="36" fill="#c81e1e"/></svg>')
+        else:
+            subprocess.run(["magick", "-size", "64x36", f"xc:rgb{RED}", *([f"xc:rgb{BLUE}"] if kind == "gif" else []), f"{kind}:{file}"], capture_output=True)
+        if file.exists() and file.stat().st_size:
+            done.append(file)
+    names = {f.suffix[1:].lower() for f in done}
+    assert names >= {"png", "jpg", "webp", "gif", "bmp", "tiff", "avif", "heic", "jxl", "svg", "tga", "ico", "qoi", "ppm"}, sorted(set(kinds) - names)
+    file = n.dir / "home/.config/runewm/config"
+    file.write_text(file.read_text() + "wallpaper_as = picture\nwallpaper_fit = stretch\npicture_folder = ~/All Kinds\n")
+    n.msg("do", "settings wallpaper")
+    n.until(lambda: f"look ~/All Kinds/{done[0].name}" in n.msg("state"), "them in the gallery", 5)
+    n.msg("do", "settings wallpaper"), n.still()
+    for file in done:
+        put(n, wallpaper="plain")
+        n.until(lambda: colour(n.pixel(860, 540)) == "-", "the plain one", 5)
+        put(n, wallpaper=file)
+        gray = file.suffix.lower() in (".pgm", ".pbm")
+        n.until(lambda: colour(n.pixel(860, 540)) == ("g" if gray else "r"), f"{file.name} on the screen", 8)
+
+
+def test_picture_folders(n):
+    file = n.dir / "home/.config/runewm/config"
+    lines = lambda: [l for l in file.read_text().splitlines() if l.startswith("picture_folder")]
+    seen = lambda name: f"/{name}" in n.msg("state")
+    use = lambda *folders: file.write_text(BASE + "animations = off\n" + "".join(f"picture_folder = {f}\n" for f in folders))
+    for folder in ("one", "two"):
+        (n.dir / "home" / folder).mkdir()
+        subprocess.run(["magick", "-size", "64x36", f"xc:rgb{RED}", n.dir / f"home/{folder}/in {folder}.png"], check=True)
+    n.msg("do", "settings wallpaper"), n.still()
+    assert not seen("in one.png")
+    # the window that is open notices
+    use("~/one")
+    n.until(lambda: seen("in one.png") and not seen("in two.png"), "the first folder")
+    use("~/one", "~/two")
+    n.until(lambda: seen("in one.png") and seen("in two.png"), "both of them")
+    # one that isn't there is nothing to complain about in the file, as it may be a disk that comes later
+    use("~/one", "~/three"), n.still()
+    n.until(lambda: seen("in one.png") and not seen("in two.png"), "the first one again")
+    assert "Something in the settings" not in n.msg("state")
+    # but whoever types it hears of it
+    use(), n.still()
+    mark(n, "Add picture_folder"), n.still()
+    n.keys("ctrl", "a"), write(n, "~/nowhere"), n.keys("enter"), n.still()
+    assert not lines() and any("no folder ~/nowhere" in t for _, _, t in n.menu()), n.menu()
+    n.keys("ctrl", "a"), write(n, "~/two"), n.keys("enter")
+    n.until(lambda: lines() == ["picture_folder = ~/two"], "the line in the file")
+    # a folder that goes round in circles, a file, and one full of things that aren't pictures
+    (n.dir / "home/one/again").symlink_to(n.dir / "home/one"), (n.dir / "home/four").write_text("no")
+    use("~/four", "/proc", "~/one")
+    n.msg("do", "settings"), n.msg("do", "settings wallpaper")
+    n.until(lambda: seen("in one.png") and not seen("in two.png"), "the first one alone")
 
 
 def test_moving_wallpapers(n):
@@ -98,7 +164,7 @@ def test_the_sigil(n):
         n.until(lambda: ink(*area) > 0.95, f"the sigil at {place}", 4)
     # the first letter has the first colour, the last one the last
     put(n, signature_place="middle", signature_colors="#ff0000 #0000ff")
-    n.until(lambda: colour(n, 885, 540) == "r" and colour(n, 1035, 540) == "b", "two colours", 4)
+    n.until(lambda: colour(n.pixel(885, 540)) == "r" and colour(n.pixel(1035, 540)) == "b", "two colours", 4)
     put(n, signature="")
     n.until(lambda: share(n, 860, 480, 200, 120, BACK) == 1, "no sigil", 4)
     # nonsense is said, and changes nothing
@@ -200,3 +266,5 @@ def test_snow_stays_on_windows(n):
     n.msg("do", "maximize"), n.msg("do", "close")
     n.until(lambda: not n.win("under it"), "it to close")
 test_snow_stays_on_windows.nest = dict(config=BASE.replace("snow = off", "snow = on") + "snow_letters = ·\nsnow_amount = 1\nsnow_speed = 10\nsnow_colors = #ff0000\n")
+for test in test_all_kinds_of_pictures, test_picture_folders:
+    test.nest = dict(config=BASE + "animations = off\n")

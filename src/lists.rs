@@ -1,6 +1,6 @@
 //! What there is on this computer to pick from in the settings: a value, and what to call it.
 
-use std::path::{Path, PathBuf};
+use std::{collections::HashSet, path::{Path, PathBuf}, time::Duration};
 
 use crate::{
     config::{BROWSERS, Config, FILES, LOCKS, TERMINALS, installed},
@@ -22,8 +22,19 @@ const OPTIONS: &[(&str, &str)] = &[
     ("grp:ralt_toggle", "Right Alt changes the layout"),
 ];
 
+/// The same, but a disk that has gone to sleep or a network that is gone doesn't stop the desktop. `own` is what `picture_folder` says.
+pub fn find(list: List, own: &[String]) -> Option<Choices> {
+    if !matches!(list, List::Pictures | List::Locked | List::Folders) {
+        return Some(look(list, &[]));
+    }
+    let own: Vec<PathBuf> = own.iter().map(|f| crate::source::path(f, &Config::dir())).collect();
+    let (out, found) = std::sync::mpsc::channel();
+    std::thread::spawn(move || out.send(look(list, &own)));
+    found.recv_timeout(Duration::from_millis(700)).ok()
+}
+
 /// Everything of a kind. Fonts and sound devices come from elsewhere.
-pub fn find(list: List) -> Choices {
+fn look(list: List, own: &[PathBuf]) -> Choices {
     let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let programs = |all: &[&str]| all.iter().filter(|p| installed(p)).map(|p| (p.to_string(), p.to_string())).collect();
     match list {
@@ -45,15 +56,30 @@ pub fn find(list: List) -> Choices {
             all.into_iter().map(|n| (n.clone(), n)).collect()
         }
         List::Pictures => {
-            let own = crate::art::OWN.map(|n| (n.to_string(), n.to_string()));
-            let ends = ["png", "jpg", "jpeg", "webp", "avif", "txt"];
-            // those of the user first
-            let mut found = files(&[home.join("Pictures"), Config::dir()], &ends, 3);
-            found.extend(files(&["/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], &ends, 3));
-            own.into_iter().chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
+            let drawn = crate::art::OWN.map(|n| (n.to_string(), n.to_string()));
+            // those of the user first, and the folders they named themselves before all others
+            let mut found = files(own, crate::art::fits, 4);
+            found.extend(files(&[pictures(), Config::dir()], crate::art::fits, 3));
+            found.extend(files(&["/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], crate::art::fits, 3));
+            let found = once(found);
+            drawn.into_iter().chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
+        List::Folders => {
+            let mut found = files(own, crate::art::fits, 4);
+            found.extend(files(&[pictures(), home.join("Wallpapers"), home.join("Downloads"), Config::dir(), "/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], crate::art::fits, 3));
+            let mut count: Vec<(PathBuf, usize)> = Vec::new();
+            let found = once(found);
+            for folder in found.iter().filter_map(|p| p.parent()) {
+                match count.iter_mut().find(|(f, _)| f == folder) {
+                    Some((_, n)) => *n += 1,
+                    None => count.push((folder.into(), 1)),
+                }
+            }
+            count.into_iter().map(|(f, n)| { let path = tidy(&f, &home); (path.clone(), format!("{path}  ({n} {})", if n == 1 { "picture" } else { "pictures" })) }).collect()
+        }
+        List::Locked => std::iter::once(("same".to_string(), "the one you have".to_string())).chain(look(List::Pictures, own)).collect(),
         List::Shaders => {
-            let found = files(&[Config::dir()], &["frag", "glsl"], 3);
+            let found = files(&[Config::dir()], |p| p.extension().is_some_and(|e| e == "frag" || e == "glsl"), 3);
             std::iter::once((String::new(), "none".into())).chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
         List::Fonts | List::Themes | List::Speakers | List::Microphones => Vec::new(),
@@ -73,16 +99,28 @@ fn tidy(path: &Path, home: &Path) -> String {
     path.strip_prefix(home).map_or(path.display().to_string(), |rest| format!("~/{}", rest.display()))
 }
 
-/// Files with one of these endings, a few folders deep.
-fn files(dirs: &[PathBuf], ends: &[&str], deep: usize) -> Vec<PathBuf> {
+/// Folders can lie in each other, and nothing has to be there twice.
+fn once(mut all: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    all.retain(|p| seen.insert(p.clone()));
+    all
+}
+
+/// Where this system keeps pictures, which has another name in every language.
+fn pictures() -> PathBuf {
+    crate::files::home_folder("XDG_PICTURES_DIR", "Pictures")
+}
+
+/// Files that fit, a few folders deep.
+fn files(dirs: &[PathBuf], fits: impl Fn(&Path) -> bool, deep: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut todo: Vec<(PathBuf, usize)> = dirs.iter().map(|d| (d.clone(), deep)).collect();
-    // shortcut: at most 4000 places and 300 files, a list for more needs its own window
-    let mut looks = 4000;
+    // shortcut: at most 12000 places and 1000 files, a list for more needs its own window
+    let mut looks = 12000;
     while let Some((dir, deep)) = todo.pop() {
         for path in entries(&dir) {
             looks -= 1;
-            if looks == 0 || found.len() >= 300 {
+            if looks == 0 || found.len() >= 1000 {
                 break;
             }
             // folders behind a link can go in circles
@@ -90,7 +128,7 @@ fn files(dirs: &[PathBuf], ends: &[&str], deep: usize) -> Vec<PathBuf> {
                 if deep > 1 && !path.is_symlink() {
                     todo.push((path, deep - 1));
                 }
-            } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| ends.contains(&e.to_lowercase().as_str())) && path.to_str().is_some() {
+            } else if fits(&path) && path.to_str().is_some() {
                 found.push(path);
             }
         }
@@ -126,7 +164,7 @@ mod tests {
         }
         // a circle ends somewhere
         std::os::unix::fs::symlink(&dir, dir.join("a/again")).unwrap();
-        assert_eq!(files(&[dir.clone(), "/nowhere".into()], &["png", "jpg"], 3), [dir.join("a/one.jpg"), dir.join("Two.PNG")]);
+        assert_eq!(files(&[dir.clone(), "/nowhere".into()], crate::art::fits, 3), [dir.join("a/one.jpg"), dir.join("Two.PNG")]);
         assert_eq!(tidy(&dir.join("x.png"), &dir), "~/x.png");
         std::fs::remove_dir_all(&dir).unwrap();
     }

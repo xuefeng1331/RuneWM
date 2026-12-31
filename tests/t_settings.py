@@ -7,7 +7,7 @@ from nest import KEYS, LEFT
 from t_look import by, clicks_land, config
 
 NEW = "start =\nanimations = off\nrepeat_delay = 2000\n"
-SHIFTED = {":": "semicolon", "+": "equal", "%": "5", "|": "backslash", "<": "comma", ">": "dot", "*": "8", "#": "3", "_": "minus", '"': "apostrophe"}
+SHIFTED = {":": "semicolon", "+": "equal", "%": "5", "|": "backslash", "<": "comma", ">": "dot", "*": "8", "#": "3", "_": "minus", '"': "apostrophe", "~": "grave"}
 PLAIN = {" ": "space", "-": "minus", "=": "equal", ".": "dot", ",": "comma", "/": "slash", ";": "semicolon"}
 
 

@@ -14,7 +14,11 @@ The commits and the dates are the real ones. Yes, most of this happened in very 
 - It uses your monitor the way your desktop does, so nothing goes black on the way in. The desktop comes in with an animation, and you choose which.
 - The page **Account** in the settings: your name, a nickname, your picture, the login screen, and logging in without a password.
 - **Switch user** in the power menu, if there is more than one of you.
+- Tell RuneWM where your pictures are, as many folders as you like. It reads almost every kind of picture now.
+- Letters or the picture as it is: the choice stands right above your pictures.
+- The lock screen and the login screen can have a picture, too.
 - `Ctrl+A` marks everything in a field.
+- Fixed: the screen could freeze after changing the resolution.
 - Fixed: a film behind the lock screen kept the screen on all night.
 
 ## 1.0.0 (2026-12-31)

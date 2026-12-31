@@ -1,4 +1,5 @@
 """The lock screen of our own. The one who checks the password is a stand-in: see PAM in nest.py."""
+import subprocess
 import time
 
 from nest import KEYS, fakes
@@ -290,6 +291,31 @@ def test_looks(n):
                 assert 0 <= int(x) and 0 <= int(y) and int(x) + int(ww) <= w and int(y) + int(hh) <= h, f"{lines}: {l}"
     write(n, "x"), n.keys("ctrl", "u"), write(n, "runes"), n.keys("enter")
     n.until(lambda: gate(n) is None, "the desktop")
+
+
+def test_a_picture_behind_it(n):
+    """the lock screen has a picture of its own, and is closed from the first moment on"""
+    file = n.dir / "home/red.png"
+    subprocess.run(["magick", "-size", "3000x2000", "xc:#c81e1e", file], check=True)
+    config = n.dir / "home/.config/runewm/config"
+    behind = lambda: n.pixel(300, 900)
+    config.write_text(LOOK + f"lock_dim = 0\nlock_wallpaper = {file}\nwallpaper_as = picture\n"), n.still()
+    lock(n)
+    n.until(lambda: behind()[0] > 180 and behind()[1] < 60, "the picture")
+    write(n, "runes"), n.keys("enter")
+    n.until(lambda: gate(n) is None, "it to open")
+    n.until(lambda: behind()[0] < 40, "the desktop")
+    # another one while it is locked, one in letters, and one that can't be read
+    lock(n)
+    subprocess.run(["magick", "-size", "300x200", "xc:#1e1ec8", n.dir / "home/blue.png"], check=True)
+    config.write_text(LOOK + f"lock_dim = 0\nlock_wallpaper = {n.dir}/home/blue.png\nwallpaper_as = picture\n")
+    n.until(lambda: behind()[2] > 180 and behind()[0] < 60, "the other picture")
+    config.write_text(LOOK + f"lock_dim = 0\nlock_wallpaper = {n.dir}/home/blue.png\n")
+    n.until(lambda: len(set(n.pixels(200, 800, 200, 100))) > 3, "it in letters")
+    config.write_text(LOOK + "lock_dim = 0\nlock_wallpaper = /no/such.png\n")
+    n.until(lambda: "has another wallpaper" in n.log.read_text(), "a word about it")
+    write(n, "runes"), n.keys("enter")
+    n.until(lambda: gate(n) is None, "it to open")
 
 
 def test_moves(n):

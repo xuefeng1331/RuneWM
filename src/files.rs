@@ -31,7 +31,7 @@ impl Kind {
             "pdf" | "doc" | "docx" | "odt" | "ods" | "odp" | "xls" | "xlsx" | "ppt" | "pptx" | "epub" | "rtf" | "csv" => Self::Document,
             "txt" | "md" | "log" | "org" | "tex" => Self::Text,
             "rs" | "py" | "c" | "h" | "cpp" | "js" | "ts" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "sh" | "fish" | "lua" | "java" | "go" | "qml" | "xml" | "conf" => Self::Code,
-            "png" | "jpg" | "jpeg" | "webp" | "gif" | "avif" | "svg" | "bmp" | "ico" | "jxl" => Self::Picture,
+            end if art::PICTURES.contains(&end) => Self::Picture,
             "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" => Self::Music,
             "mp4" | "mkv" | "webm" | "mov" | "avi" => Self::Video,
             "zip" | "tar" | "gz" | "xz" | "zst" | "7z" | "rar" | "bz2" | "iso" | "deb" | "rpm" => Self::Archive,
@@ -222,13 +222,18 @@ fn trash() -> PathBuf {
 
 /// The folder the user has for the desktop, whatever it is called in their language.
 pub fn usual_folder() -> PathBuf {
-    let dirs = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("user-dirs.dirs");
-    let text = fs::read_to_string(dirs).unwrap_or_default();
-    named_folder(&text, &home()).unwrap_or_else(|| home().join("Desktop"))
+    home_folder("XDG_DESKTOP_DIR", "Desktop")
 }
 
-fn named_folder(text: &str, home: &Path) -> Option<PathBuf> {
-    let line = text.lines().rev().find_map(|l| l.trim().strip_prefix("XDG_DESKTOP_DIR="))?.trim_matches('"');
+/// A folder of the user, which has another name in every language, or this one if nobody says.
+pub fn home_folder(which: &str, usual: &str) -> PathBuf {
+    let dirs = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".config")).join("user-dirs.dirs");
+    let text = fs::read_to_string(dirs).unwrap_or_default();
+    named_folder(&text, which, &home()).unwrap_or_else(|| home().join(usual))
+}
+
+fn named_folder(text: &str, which: &str, home: &Path) -> Option<PathBuf> {
+    let line = text.lines().rev().find_map(|l| l.trim().strip_prefix(which)?.strip_prefix('='))?.trim_matches('"');
     let path = line.strip_prefix("$HOME").map_or(PathBuf::from(line), |rest| home.join(rest.trim_start_matches('/')));
     // the home folder itself stands for none at all
     (path.is_absolute() && path.components().ne(home.components())).then_some(path)
@@ -486,12 +491,13 @@ mod tests {
     #[test]
     fn folders_and_names() {
         let home = Path::new("/home/me");
-        let named = |text| named_folder(text, home);
+        let named = |text| named_folder(text, "XDG_DESKTOP_DIR", home);
         assert_eq!(named("XDG_DESKTOP_DIR=\"$HOME/Schreibtisch\"\n"), Some("/home/me/Schreibtisch".into()));
         assert_eq!(named("XDG_DESKTOP_DIR=\"/data/desk\""), Some("/data/desk".into()));
         for none in ["", "XDG_DESKTOP_DIR=\"$HOME/\"", "XDG_DESKTOP_DIR=\"$HOME\"", "XDG_DESKTOP_DIR=\"desk\"", "#XDG_DESKTOP_DIR=\"/x\""] {
             assert_eq!(named(none), None, "{none}");
         }
+        assert_eq!(named_folder("XDG_PICTURES_DIR=\"$HOME/Bilder\"\nXDG_DESKTOP_DIR=\"$HOME/x\"", "XDG_PICTURES_DIR", home), Some("/home/me/Bilder".into()));
         let odd = Path::new("/a b/ü%20#?.png");
         assert_eq!(uri(odd), "file:///a%20b/%C3%BC%2520%23%3F.png");
         assert_eq!(listed(&format!("copy\r\n{}\r\nfile://host/x%\nhttp://a/b\nfile://", uri(odd))), [odd, Path::new("/x%")]);

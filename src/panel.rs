@@ -116,6 +116,9 @@ enum Spot {
     Look(usize),
 }
 
+/// How pictures look and where they are stands beside them in the gallery, not further down.
+const WITH_PAPERS: [&str; 2] = ["wallpaper_as", "picture_folder"];
+
 /// Text that is being typed, for the marked line.
 struct Edit {
     text: Vec<char>,
@@ -278,6 +281,9 @@ impl Panel {
             // our wallpapers have the colours of the theme
             self.small.borrow_mut().retain(|(name, _), _| !name.starts_with('\0'));
         }
+        if self.config.picture_folders != config.picture_folders {
+            self.lists.borrow_mut().retain(|list, _| !matches!(list, List::Pictures | List::Locked | List::Folders));
+        }
         (self.config, self.usual) = (config.clone(), usual(config));
         if self.on_papers() {
             self.looked();
@@ -299,7 +305,8 @@ impl Panel {
         if self.on_papers() {
             let now = self.config.value("wallpaper");
             self.ours = art::OWN.len();
-            self.looks = self.lists.borrow_mut().entry(List::Pictures).or_insert_with(|| lists::find(List::Pictures)).iter().map(|(file, _)| file.clone()).collect();
+            self.look_up(List::Pictures);
+            self.looks = self.lists.borrow_mut().entry(List::Pictures).or_default().iter().map(|(file, _)| file.clone()).collect();
             // the one that is on comes first, wherever it is from
             if !self.looks[..self.ours].contains(&now) {
                 self.looks.retain(|file| *file != now);
@@ -473,17 +480,20 @@ impl Panel {
                 let many = self.beside() as usize;
                 rows.push(Row::Head("Drawings", "Painted in letters, with the colors of your theme"));
                 rows.extend((0..self.ours).step_by(many).map(Row::Looks));
-                rows.push(Row::Head("Your pictures", "Your folder Pictures first, then what came with the system"));
+                rows.push(Row::Head("Your pictures", "Yours first, then what came with the system"));
+                rows.extend(settings::find(WITH_PAPERS[0]).map(Row::One));
                 rows.extend((self.ours..self.seen()).step_by(many).map(Row::Looks));
                 if self.looks.len() == self.ours {
                     rows.push(Row::Nothing("Pictures in your folder Pictures show up here"));
                 } else if self.seen() < self.looks.len() {
                     rows.push(Row::AllPapers(self.looks.len() - self.ours));
                 }
+                let folders = settings::find(WITH_PAPERS[1]);
+                rows.extend((0..c.picture_folders.len()).filter_map(|i| Some(Row::Line(folders?, i))).chain(folders.map(Row::Add)));
             }
             for group in page.groups {
                 let mut lines = Vec::new();
-                for s in group.all.iter().filter(|s| smith(s) && s.matters(|key| c.value(key))) {
+                for s in group.all.iter().filter(|s| smith(s) && s.matters(|key| c.value(key)) && !(self.on_papers() && WITH_PAPERS.contains(&s.key))) {
                     match s.what {
                         What::Lines if s.key == "bind" => {
                             lines.push(Row::Add(s));
@@ -1103,6 +1113,13 @@ impl Panel {
         Some(if what == What::Refresh { hertz(mode).to_string() } else { format!("{}x{}", mode.size.0, mode.size.1) })
     }
 
+    /// Looks for what there is of a kind, once. What takes too long is tried again the next time.
+    fn look_up(&self, list: List) {
+        if !self.lists.borrow().contains_key(&list) && let Some(found) = lists::find(list, &self.config.picture_folders) {
+            self.lists.borrow_mut().insert(list, found);
+        }
+    }
+
     /// Everything a setting can be, and how to say it.
     fn choices(&self, s: &Setting) -> Choices {
         let own = |values: Vec<String>| values.into_iter().map(|v| (v.clone(), self.says_of(s, &v))).collect();
@@ -1125,7 +1142,10 @@ impl Panel {
             What::Pick(List::Fonts) => std::iter::once((String::new(), s.empty.into())).chain(self.fonts.iter().map(|f| (f.clone(), f.clone()))).collect(),
             What::Pick(List::Themes) => std::iter::once((String::new(), s.empty.into())).chain(self.themes.iter().map(|t| (t.clone(), t.clone()))).collect(),
             What::Pick(list @ (List::Speakers | List::Microphones)) => self.sound.choices(list),
-            What::Pick(list) => self.lists.borrow_mut().entry(list).or_insert_with(|| lists::find(list)).clone(),
+            What::Pick(list) => {
+                self.look_up(list);
+                self.lists.borrow().get(&list).cloned().unwrap_or_default()
+            }
             _ => Vec::new(),
         }
     }
@@ -1154,7 +1174,8 @@ impl Panel {
                 }
                 format!("{value}{}{unit}", if unit.len() > 1 && !unit.starts_with('/') { " " } else { "" })
             }
-            What::Pick(List::Pictures | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
+            What::Pick(List::Locked) if value == "same" => "the one you have".into(),
+            What::Pick(List::Pictures | List::Locked | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
             What::Pick(List::Layouts) => {
                 let all = self.choices(s);
                 let named = |code: &str| all.iter().find(|(c, _)| c == code).map_or(code.to_string(), |(_, name)| name.clone());
@@ -1280,6 +1301,7 @@ impl Panel {
                     "bind" => (String::new(), keys::ideas()),
                     "rule" => (String::new(), rules()),
                     "start" => (String::new(), apps::installed(&self.config.terminal).into_iter().map(|a| (a.command, a.name)).collect()),
+                    "picture_folder" => (String::new(), self.choices(settings::find("wallpaper_folder").unwrap())),
                     "module" => (String::new(), vec![
                         ("disk 60 df -h --output=avail / | tail -1".into(), "disk: the room that is left on it".into()),
                         ("up 60 uptime -p | cut -c4-".into(), "up: how long the computer is on".into()),
@@ -1969,6 +1991,7 @@ fn add(key: &str) -> &'static str {
         "bind" => "Add a shortcut",
         "rule" => "Add a rule",
         "start" => "Add a program",
+        "picture_folder" => "Add a folder",
         "module" => "Add a part",
         "module_click" | "widget_click" => "Add a click",
         "widget" => "Add a widget",

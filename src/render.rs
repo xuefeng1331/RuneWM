@@ -553,6 +553,10 @@ impl Rune {
             return Outcome::Paused;
         }
         let (now, zoom) = (self.time(), self.zoom());
+        if now < self.patience && self.ui.paper_of.is_some() && self.ui.paper.is_none() {
+            self.wake_in(2, self.patience - now);
+            return Outcome::Paused;
+        }
         let turning = self.turn_light(now) | self.step_lens();
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
         let mut elements = zoomed(backend.renderer().map(|r| self.elements(r, true)).unwrap_or_default(), zoom);
@@ -1185,9 +1189,7 @@ impl Rune {
             return;
         }
         self.ui.paper_of = Some(source.clone());
-        let (out, incoming) = channel::channel::<Result<art::Made, String>>();
-        let added = self.handle.insert_source(incoming, move |event, _, state| {
-            let channel::Event::Msg(made) = event else { return };
+        self.make_paper(look, cells, move |state, made| {
             // the settings may have changed again meanwhile
             if state.ui.paper_of.as_ref() != Some(&source) {
                 return;
@@ -1198,12 +1200,18 @@ impl Rune {
                     (state.ui.paper, state.ui.paper_key) = (Some(made), state.ui.paper_key.map(|((_, cells, _), tick)| ((u64::MAX, cells, false), tick)));
                 }
                 Err(why) => {
-                    state.ui.paper = None;
+                    (state.ui.paper, state.patience) = (None, Duration::ZERO);
                     state.say("The wallpaper can't be shown", &why);
                 }
             }
             state.queue_redraw();
         });
+    }
+
+    /// Turns a picture file into a wallpaper on another thread, and says what became of it.
+    pub fn make_paper(&self, look: Look, cells: (i32, i32), mut then: impl FnMut(&mut Rune, Result<art::Made, String>) + 'static) {
+        let (out, incoming) = channel::channel();
+        let added = self.handle.insert_source(incoming, move |event, _, state| if let channel::Event::Msg(made) = event { then(state, made) });
         if added.is_ok() {
             std::thread::spawn(move || out.send(art::picture(&look, cells.0, cells.1)));
         }

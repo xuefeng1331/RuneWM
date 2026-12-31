@@ -230,7 +230,17 @@ pub struct Gate {
     pub panel: (Picture, Point<i32, Logical>),
     pub list: (Picture, Point<i32, Logical>),
     pub paper: crate::text::Panel,
+    paper_is: PaperIs,
+    under: Id,
     spots: Vec<(Px, Spot)>,
+}
+
+/// How far the wallpaper of a lock screen is. A picture file has to be made into one first.
+#[derive(Clone, Copy)]
+enum PaperIs {
+    There,
+    Awaited,
+    Coming(Run),
 }
 
 /// Where something this big goes.
@@ -249,7 +259,7 @@ impl Gate {
             why, typed: String::with_capacity(LONGEST * 4), dice: Vec::new(), state: State::Waiting, says: Default::default(), asks: "Password".into(), secret: true, eager: false,
             guard: None, number: 0, said: 0, shade: Id::new(), paper_key: None, hear, came, leaves: None, fresh: true, shaken: None, struck: None, focus: Spot::Word, hot: None, open: None, sure: None, people: Vec::new(), who: 0,
             desktops: Choice::default(), modes: Choice::default(), faces: HashMap::new(), free: Duration::ZERO, clock: Default::default(), panel: Default::default(),
-            list: Default::default(), paper: crate::text::Panel::new(), spots: Vec::new(),
+            list: Default::default(), paper: crate::text::Panel::new(), paper_is: PaperIs::There, under: Id::new(), spots: Vec::new(),
         }
     }
 
@@ -1017,13 +1027,29 @@ impl Rune {
             let look = Look { wallpaper: own, wallpaper_size: 1.0, ..self.config.look.clone() };
             let real = self.pixels();
             let cells = ((real.w + CW - 1) / CW, (real.h + CH - 1) / CH);
-            if gate.paper_key.replace((stamp, cells)) != Some((stamp, cells)) {
-                // shortcut: it stands still, give it the ticks of the desktop's if somebody wants it to move
-                gate.paper.update(crate::art::paper(&look, cells.0, cells.1, 0), &mut self.fonts);
+            let before = gate.paper_key.replace((stamp, cells));
+            if before != Some((stamp, cells)) {
+                if crate::art::ours(&look.wallpaper) {
+                    // shortcut: it stands still, give it the ticks of the desktop's if somebody wants it to move
+                    gate.paper.update(crate::art::paper(&look, cells.0, cells.1, 0), &mut self.fonts);
+                    gate.paper_is = PaperIs::There;
+                } else {
+                    if before.is_none() {
+                        gate.paper_is = PaperIs::Awaited;
+                    }
+                    self.make_gate_paper(look, (stamp, cells));
+                }
             }
             let zoom = self.zoom();
             let size = Size::from(((cells.0 * CW) as f64 / zoom, (cells.1 * CH) as f64 / zoom)).to_i32_round();
-            picture(renderer, &gate.paper.buffer, (0, 0).into(), Some(size), 1.0, &mut scene);
+            let seen = match gate.paper_is { PaperIs::There => 1.0, PaperIs::Awaited => 0.0, PaperIs::Coming(run) => run.at(now) };
+            if seen > 0.0 {
+                picture(renderer, &gate.paper.buffer, (0, 0).into(), Some(size), seen, &mut scene);
+            }
+            if seen < 1.0 {
+                self.moving |= seen > 0.0;
+                scene.push(solid(&gate.under, whole, self.config.look.theme.background, 1.0, stamp as usize));
+            }
         }
         if login {
             out.append(&mut scene);
@@ -1056,6 +1082,28 @@ impl Rune {
         let far = Look { slide_by: if course.slides().0 == 0.0 { whole.size.h } else { whole.size.w }, ..look.clone() };
         let (at, alpha) = pose(effect, course, whole, look.curve.at(there), &far);
         fx.plain(shot, at, alpha, None)
+    }
+
+    /// The picture this lock screen has for itself. Until it is there, the color behind it is all there is to see.
+    fn make_gate_paper(&self, look: Look, key: (u64, (i32, i32))) {
+        let spare = Look { wallpaper: crate::art::OWN[0].into(), ..look.clone() };
+        self.make_paper(look, key.1, move |state, made| {
+            let (now, Rune { lock, fonts, config, .. }) = (state.time(), &mut *state);
+            // it may be open by now, or have another one
+            let Some(gate) = lock.gate.as_mut().filter(|g| g.paper_key == Some(key)) else { return };
+            match made {
+                Ok(crate::art::Made::Photo(data)) => gate.paper.show_photo(&data, key.1),
+                Ok(crate::art::Made::Letters(grid)) => { gate.paper.update(grid, fonts); }
+                Err(why) => {
+                    warn!("the lock screen has another wallpaper now: {why}");
+                    gate.paper.update(crate::art::paper(&spare, key.1.0, key.1.1, 0), fonts);
+                }
+            }
+            if matches!(gate.paper_is, PaperIs::Awaited) {
+                gate.paper_is = PaperIs::Coming(Run::new(now, 300, &config.look));
+            }
+            state.queue_redraw();
+        });
     }
 
     /// Clicks anywhere else close what is open.

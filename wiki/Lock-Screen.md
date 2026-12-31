@@ -42,7 +42,7 @@ lock_clock = runes
 lock_clock_size = 3
 ```
 
-- **Wallpaper:** `same` is the one you have, with everything that moves in it. Any other drawing of RuneWM works, too, and then it stands still.
+- **Wallpaper:** `same` is the one you have, with everything that moves in it. Any other drawing of RuneWM works, too, and so does a picture file. Then it stands still.
 - **Letters:** `lock_mask` can be `runes`, one letter such as `•`, a few letters that take turns, or `nothing`. With `nothing`, nobody can count along.
 - **You:** `lock_face` shows your picture from `~/.face`, the rune of your name, or nobody.
 - **Places:** `lock_place` and `lock_clock_place` take a corner, a side, or numbers. `lock_clock_place = 50 14` means in the middle, and 14 percent from the top.

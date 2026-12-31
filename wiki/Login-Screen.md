@@ -82,7 +82,7 @@ lock_text = Speak, friend, and enter
 lock_open = runes
 ```
 
-The login screen runs as an account that may do almost nothing. It can't read your home folder, so pictures from there don't work. Drawings do.
+The login screen runs as an account that may do almost nothing. It can't read your home folder, so a picture of yours is copied to `/etc/runewm` when you choose `mine`, and the copy goes when you choose another look.
 
 ## Coming in without a password
 

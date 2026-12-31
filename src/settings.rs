@@ -40,6 +40,10 @@ pub enum List {
     Layouts,
     KeyOptions,
     Pictures,
+    /// the same for the lock screen
+    Locked,
+    /// folders with pictures in them
+    Folders,
     Terminals,
     Files,
     Browsers,
@@ -225,19 +229,22 @@ pub const PAGES: &[Page] = &[
         g("Wallpaper", &[
             s("wallpaper", "Wallpaper", Pick(List::Pictures), "A drawing made of letters, or a picture of yours")
                 .note("mountains, aurora, ocean, yggdrasil, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
-            s("wallpaper_as", "Show the picture as", Names(Paper::NAMES), "A letterscape paints your picture with colored letters").when(OF_PICTURES),
+            s("wallpaper_as", "Show pictures as", Names(Paper::NAMES), "ASCII art made of colored letters, or the picture as it is"),
             s("wallpaper_letters", "Letters of the picture", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "From the darkest place to the brightest")
                 .when(OF_LETTERSCAPES),
             s("wallpaper_size", "Size of its letters", n(0.5, 8.0, 0.5, "x"), "Small letters show more of a picture, big ones look bolder").when(OF_LETTERS),
-            s("wallpaper_fit", "Fit", Names(Fit::NAMES), "How a picture gets as big as the screen").when(OF_PICTURES),
+            s("wallpaper_fit", "Size on the screen", Names(Fit::NAMES), "What happens if a picture isn't as big as the screen").when(OF_PICTURES),
             s("wallpaper_keep", "Keep in view", Names(Keep::NAMES), "The part of a picture that is never cut off").when(OF_PICTURES),
             s("wallpaper_colors", "Colors of the picture", Names(Inks::NAMES), "Theme paints it in the colors of your theme").when(OF_PICTURES),
             s("wallpaper_dim", "Darker", n(0.0, 100.0, 5.0, "%"), "Makes everything in front of it easier to read"),
             s("wallpaper_moves", "It moves", ON, "Waves roll, the aurora waves and runes rain").when("wallpaper=runes|ocean|aurora&animations=on&calm=off"),
             s("wallpaper_speed", "How fast it moves", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast").when("wallpaper=runes|ocean|aurora&animations=on&calm=off&wallpaper_moves=on"),
         ]),
+        g("Folders with pictures", &[
+            s("picture_folder", "Another folder with pictures", Lines, "All kinds of pictures in here can be your wallpaper").note("a path such as ~/Wallpapers, once for each folder"),
+        ]),
         g("Taking turns", &[
-            s("wallpaper_folder", "Folder to change through", Text, "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers"),
+            s("wallpaper_folder", "Folder to change through", Pick(List::Folders), "The wallpaper goes through the pictures in here").note("a path such as ~/Pictures/Wallpapers").empty("none"),
             s("wallpaper_every", "Next wallpaper after", n(0.0, 1440.0, 5.0, "min|never"), "How long each picture of the folder stays").when("wallpaper_folder!="),
             s("wallpaper_order", "Order", Names(PaperOrder::NAMES), "Which picture of the folder is next").when("wallpaper_folder!="),
         ]),
@@ -742,7 +749,7 @@ pub const PAGES: &[Page] = &[
             s("lock_sleep", "Lock before sleep", ON, "So it is locked when you open the lid again"),
         ]),
         g("How it looks", &[
-            s("lock_wallpaper", "Wallpaper", Ideas(crate::art::LOCKED), "The one you have, or a drawing just for this").when(OWN_LOCK),
+            s("lock_wallpaper", "Wallpaper", Pick(List::Locked), "The one you have, or another one just for this").when(OWN_LOCK),
             s("lock_dim", "Darker by", n(0.0, 100.0, 5.0, "%"), "So the letters in front stand out").when(OWN_LOCK),
             s("lock_place", "Place of the password", Ideas(SPOTS.split_at(1).1), "Where on the screen it is").when(OWN_LOCK).note(WHERE),
             s("lock_face", "What stands for you", Names(Face::NAMES), "Your picture from the accounts, or the rune of your name").when(OWN_LOCK),
@@ -1036,12 +1043,14 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         },
         ("title_wheel", "opacity") => "makes it see-through",
         ("title_wheel", "workspace") => "takes it to the next workspace",
-        ("wallpaper_as", "letters") => "letterscape",
+        ("wallpaper_as", "letters") => "letters (ASCII art)",
+        ("wallpaper_as", "picture") => "normal pictures",
         ("wallpaper_change", "runes") => "Runecast",
-        ("wallpaper_fit", "fill") => "fill the screen",
-        ("wallpaper_fit", "fit") => "show all of it",
-        ("wallpaper_fit", "center") => "as big as it is",
-        ("wallpaper_fit", "tile") => "side by side, like tiles",
+        ("wallpaper_fit", "fill") => "scale until it fills all",
+        ("wallpaper_fit", "fit") => "fit, so all of it shows",
+        ("wallpaper_fit", "stretch") => "stretch",
+        ("wallpaper_fit", "center") => "center, as big as it is",
+        ("wallpaper_fit", "tile") => "tile, side by side",
         ("wallpaper_colors", "own") => "its own",
         ("wallpaper_colors", "theme") => "from the theme",
         ("wallpaper_order", "name") => "by name",
@@ -1244,7 +1253,7 @@ mod tests {
     /// What needs a language of its own to be written is for runesmiths, and so is every finer point of something simple.
     #[test]
     fn who_sees_what() {
-        for s in all().filter(|s| s.what == What::Lines && !["bind", "start"].contains(&s.key)) {
+        for s in all().filter(|s| s.what == What::Lines && !["bind", "start", "picture_folder"].contains(&s.key)) {
             assert!(s.expert, "{} needs a syntax", s.key);
         }
         // whoever chooses something is not left without the setting that belongs to it
@@ -1259,7 +1268,7 @@ mod tests {
     fn only_what_matters() {
         let is = |key: &str, other: &'static str| find(key).unwrap().matters(|_| other.into());
         assert!(is("radius", "round") && !is("radius", "double") && is("snow", "whatever"));
-        assert!(is("warmth", "on") && !is("warmth", "off") && is("wallpaper_as", "/a/b.png") && !is("wallpaper_as", "stars"));
+        assert!(is("warmth", "on") && !is("warmth", "off") && is("wallpaper_fit", "/a/b.png") && !is("wallpaper_fit", "stars"));
         // one of ours or a letterscape, but not a photo
         assert!(is("wallpaper_size", "ocean") && is("wallpaper_size", "letters") && !is("wallpaper_size", "picture"));
         assert!(is("wallpaper_letters", "letters") && !is("wallpaper_letters", "picture") && !is("wallpaper_letters", "plain"));

@@ -14,8 +14,17 @@ use crate::{
 };
 
 pub const OWN: [&str; 7] = ["mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"];
-/// what can be behind the lock screen
-pub const LOCKED: &[&str] = &["same", "mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"];
+
+/// Everything ImageMagick reads that people have as pictures. Of one that moves it is the first picture.
+pub const PICTURES: &[&str] = &[
+    "png", "jpg", "jpeg", "jpe", "jfif", "webp", "avif", "heic", "heif", "jxl", "gif", "apng", "bmp", "tif", "tiff", "svg", "svgz", "ico", "tga", "qoi", "jp2", "exr", "hdr",
+    "ppm", "pgm", "pbm", "pnm", "pcx", "xpm", "dds", "psd", "xcf", "ff", "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf",
+];
+
+/// Whether a file can be a wallpaper: a picture, or art in letters.
+pub fn fits(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).is_some_and(|e| e == "txt" || PICTURES.contains(&e.as_str()))
+}
 
 /// Whether a wallpaper is one of ours, not a picture file.
 pub fn ours(name: &str) -> bool {
@@ -200,6 +209,16 @@ fn sized(look: &Look, w: i32, h: i32) -> Vec<String> {
             &colour(t.accent), &colour(t.text), "+append", "-filter", "Triangle", "-resize", "256x1!", ")", "-clut"]),
     }
     all
+}
+
+/// A picture as big as the screen and otherwise as it was, for the login screen.
+pub fn copy(look: &Look, (w, h): (i32, i32)) -> Result<Vec<u8>, String> {
+    let plain = Look { wallpaper_colors: Inks::Own, ..look.clone() };
+    let mut then = sized(&plain, w, h);
+    then.extend(["-strip", "-colorspace", "sRGB", "-alpha", "off", "-depth", "8", "png:-"].map(String::from));
+    let size = (![Fit::Center, Fit::Tile].contains(&look.wallpaper_fit)).then_some((w.max(h), w.max(h)));
+    let out = magick(Path::new(&file_of(look)), size, &[], &then).map_err(|err| format!("ImageMagick: {err}"))?;
+    if out.stdout.is_empty() { Err("The wallpaper can't be read".into()) } else { Ok(out.stdout) }
 }
 
 /// A picture file in letters: light places get dense ones, each in the colour of its place. A text file stays as it is.

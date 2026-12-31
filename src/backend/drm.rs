@@ -172,7 +172,7 @@ fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result
             if let Ok(raw) = raw.try_into() {
                 session.close(raw)?;
             }
-            Err(err.into())
+            Err(err)
         }
     }
 }

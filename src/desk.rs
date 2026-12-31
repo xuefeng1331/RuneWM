@@ -710,9 +710,7 @@ impl Rune {
         }
         let folder = full(&self.config.paper_folder);
         let random = way == "random" || way.is_empty() && self.config.paper_order == PaperOrder::Random;
-        let ends = ["png", "jpg", "jpeg", "webp", "avif", "txt"];
-        let fits = |p: &PathBuf| p.extension().is_some_and(|e| ends.contains(&e.to_string_lossy().to_lowercase().as_str()));
-        let mut all: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(fits).collect();
+        let mut all: Vec<PathBuf> = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| crate::art::fits(p)).collect();
         all.sort();
         // the one of the day, also while the one of the night is on
         let now = full(&self.config.value("wallpaper"));

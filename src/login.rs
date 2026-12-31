@@ -14,7 +14,8 @@ use smithay::reexports::calloop::{channel, timer::{TimeoutAction, Timer}};
 use tracing::{info, warn};
 
 use crate::{
-    config::Config,
+    art,
+    config::{Config, Look},
     gate::{Choice, Gate, Person, Why, Word, listen},
     motion::Run,
     people,
@@ -84,9 +85,9 @@ fn settings(keyboard: &str, screen: &str, own: &str) -> String {
 /// Everything the login screen can show of a desktop. Nothing here is a file or a program: it can read nobody's folders.
 const SEEN: &[&str] = &[
     "background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert", "font", "signs", "letters", "scale", "rotate",
-    "wallpaper", "wallpaper_letters", "wallpaper_colors", "wallpaper_dim", "wallpaper_moves", "wallpaper_speed", "signature", "signature_place", "signature_size", "signature_colors",
+    "wallpaper_as", "wallpaper_letters", "wallpaper_colors", "wallpaper_dim", "wallpaper_moves", "wallpaper_speed", "signature", "signature_place", "signature_size", "signature_colors",
     "snow", "snow_letters", "snow_amount", "snow_speed", "snow_size", "snow_wind", "snow_way", "snow_colors", "snow_depth",
-    "lock_wallpaper", "lock_dim", "lock_place", "lock_face", "lock_text", "lock_title", "lock_power", "lock_mask", "lock_clock_place", "lock_clock", "lock_clock_size", "lock_clock_text",
+    "lock_dim", "lock_place", "lock_face", "lock_text", "lock_title", "lock_power", "lock_mask", "lock_clock_place", "lock_clock", "lock_clock_size", "lock_clock_text",
     "lock_clock_date", "lock_open", "lock_close", "lock_from", "lock_time", "open", "close", "animations", "calm", "speed", "curve", "runes_pattern", "runes_colors", "runes_size",
     "runes_trail", "runes_ragged", "runes_shuffle", "cursor", "cursor_size",
 ];
@@ -94,14 +95,38 @@ const SEEN: &[&str] = &[
 /// The look of this desktop, for the login screen: what is different from the usual one.
 pub fn look_of(config: &Config) -> String {
     let usual = Config::default();
-    let mut all = String::new();
+    let paper = wallpaper(&config.look);
+    let mut all = match picture_name(&paper) {
+        Some(name) => format!("wallpaper = {name}\n"),
+        None if art::ours(&paper.wallpaper) && paper.wallpaper != usual.look.wallpaper => format!("wallpaper = {}\n", paper.wallpaper),
+        // shortcut: a drawing in a text file stays with its owner, send its text along if somebody misses it
+        None => String::new(),
+    };
     for key in SEEN {
         let value = config.value(key);
-        if value != usual.value(key) && !(*key == "wallpaper" && !crate::art::ours(&value)) && !value.contains(['/', '\n']) {
+        if value != usual.value(key) && !value.contains(['/', '\n']) {
             all += &format!("{key} = {value}\n");
         }
     }
     all
+}
+
+/// What would be behind the lock screen, which the login screen has as well.
+pub fn wallpaper(look: &Look) -> Look {
+    Look { wallpaper: if look.gate.wallpaper == "same" { look.wallpaper.clone() } else { look.gate.wallpaper.clone() }, ..look.clone() }
+}
+
+/// A picture gets a copy at a place the login screen may read. Its name says which picture it was and how it was cut, so a new one is noticed.
+pub fn picture_name(look: &Look) -> Option<String> {
+    if art::ours(&look.wallpaper) || look.wallpaper.to_lowercase().ends_with(".txt") {
+        return None;
+    }
+    let file = art::file_of(look);
+    let saved = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    let all = format!("{file} {saved:?} {:?} {:?}", look.wallpaper_fit, look.wallpaper_keep);
+    // FNV, because the one of the standard library may be another one after an update
+    let hash = all.bytes().fold(0xcbf2_9ce4_8422_2325u64, |n, b| (n ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    Some(format!("/etc/runewm/login-{hash:016x}.png"))
 }
 
 /// Writes them where settings are always looked for.
@@ -229,6 +254,28 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:?}");
         assert_eq!((config.screen.resolution, config.screen.refresh, config.screen.screen_off), (Some((1920, 1080)), Some(60.0), 10.0));
         assert!(config.start.is_empty() && config.keyboard == "de");
+    }
+
+    #[test]
+    fn whose_picture() {
+        let folder = std::env::temp_dir().join(format!("runewm-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // the smallest there is: one pixel
+        std::fs::write(folder.join("a.ppm"), "P3 1 1 255 200 30 30\n").unwrap();
+        let with = |more: &str| look_of(&Config::parse(&format!("wallpaper = {}\n{more}", folder.join("a.ppm").display())).0);
+        let look = with("");
+        assert!(look.starts_with("wallpaper = /etc/runewm/login-") && look.ends_with(".png\n") && look.lines().count() == 1, "{look}");
+        assert_eq!(look, with(""), "the same picture has the same name");
+        assert!(look != with("wallpaper_fit = tile") && with("wallpaper_as = picture").contains("wallpaper_as = picture"));
+        // a lock screen with one of its own is what people see before they are in
+        assert!(with("lock_wallpaper = aurora").contains("wallpaper = aurora\n") && !with("lock_wallpaper = aurora").contains("/etc"));
+        assert_eq!(look_of(&Config::parse("wallpaper = /no/such.png").0), "");
+        let copied = art::copy(&Config::parse(&format!("wallpaper = {}", folder.join("a.ppm").display())).0.look, (40, 30));
+        std::fs::remove_dir_all(&folder).unwrap();
+        // only where ImageMagick is installed
+        if let Ok(png) = copied {
+            assert_eq!((&png[..4], &png[16..24]), (b"\x89PNG".as_slice(), [0, 0, 0, 40, 0, 0, 0, 30].as_slice()));
+        }
     }
 
     #[test]

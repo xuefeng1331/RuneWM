@@ -12,7 +12,7 @@ use zbus::Connection;
 
 use crate::{
     art, bus::{Line, Place, call, get, listen, props},
-    config::Config,
+    config::{Config, Look},
     input::Action,
     login, people,
     state::Rune,
@@ -36,8 +36,9 @@ pub struct Me {
     look: String,
 }
 
-/// A setting, its new value, and what goes with it.
-pub type Wish = (&'static str, String, String);
+/// A setting and its new value. The look of the login screen comes with its lines, and maybe with a picture to cut for this size.
+pub type Wish = (&'static str, String, Option<Dress>);
+type Dress = (String, Option<(Box<Look>, (i32, i32))>);
 
 impl Me {
     pub fn knows(key: &str) -> bool {
@@ -113,11 +114,11 @@ fn failed(why: impl ToString) -> zbus::Error {
 }
 
 /// Asks for the password of an administrator, and does it.
-fn as_root(args: &[&str], text: &str) -> zbus::Result<()> {
+fn as_root(args: &[&str], text: &[u8]) -> zbus::Result<()> {
     let helper = helper().ok_or_else(|| failed("runewm-login isn't installed"))?;
     let mut run = Command::new("pkexec").arg(helper).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(failed)?;
     // if it doesn't want to read, it says why
-    let _ = run.stdin.take().map(|mut to| to.write_all(text.as_bytes()));
+    let _ = run.stdin.take().map(|mut to| to.write_all(text));
     let done = run.wait_with_output().map_err(failed)?;
     match done.status.code() {
         // whoever closes the question knows that nothing has happened
@@ -149,7 +150,7 @@ fn small_picture(file: &str) -> zbus::Result<PathBuf> {
     Ok(to)
 }
 
-async fn act(bus: &Connection, (key, value, text): Wish) -> zbus::Result<()> {
+async fn act(bus: &Connection, (key, value, dress): Wish) -> zbus::Result<()> {
     let set = async |method: &str, value: &str| {
         let path = find(bus).await.ok_or_else(|| failed("AccountsService isn't installed"))?;
         call::<_, ()>(bus, ACCOUNTS, &path, USER, method, &(value,)).await
@@ -168,9 +169,17 @@ async fn act(bus: &Connection, (key, value, text): Wish) -> zbus::Result<()> {
             }
             Ok(())
         }
-        "auto_login" => as_root(&["auto", &if value == "on" { crate::pam::me().unwrap_or_default() } else { "off".into() }], ""),
-        "login_screen" => as_root(&[if value == "on" { "use" } else { "leave" }], ""),
-        "login_look" => as_root(&["wear"], &text),
+        "auto_login" => as_root(&["auto", &if value == "on" { crate::pam::me().unwrap_or_default() } else { "off".into() }], b""),
+        "login_screen" => as_root(&[if value == "on" { "use" } else { "leave" }], b""),
+        "login_look" => {
+            let (text, picture) = dress.unwrap_or_default();
+            let mut all = text.into_bytes();
+            if let Some((look, size)) = picture {
+                all.extend(b"picture\n");
+                all.extend(art::copy(&look, size).map_err(failed)?);
+            }
+            as_root(&["wear"], &all)
+        }
         _ => Ok(()),
     }
 }
@@ -194,9 +203,13 @@ impl Rune {
     }
 
     pub fn change_me(&mut self, key: &'static str, value: String) {
-        let text = if key == "login_look" && value == "mine" { login::look_of(&self.config) } else { String::new() };
+        let dress = (key == "login_look" && value == "mine").then(|| {
+            let paper = login::wallpaper(&self.config.look);
+            let size = self.pixels();
+            (login::look_of(&self.config), login::picture_name(&paper).map(|_| (Box::new(paper), (size.w, size.h))))
+        });
         if let Some(line) = &self.lines.me {
-            line.ask((key, value, text));
+            line.ask((key, value, dress));
         }
     }
 

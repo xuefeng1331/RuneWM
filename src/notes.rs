@@ -780,7 +780,7 @@ mod tests {
             assert!(argb(&bad).is_none(), "{:?}", &bad.0);
         }
         // from the bus to the card
-        let value = zbus::zvariant::Value::new(raw(2, 1, 6, false, vec![255, 0, 0, 0, 0, 255])).try_to_owned().unwrap();
+        let value = zbus::Variant::new(raw(2, 1, 6, false, vec![255, 0, 0, 0, 0, 255])).try_to_owned().unwrap();
         let hints = HashMap::from([("image-data".to_string(), value)]);
         assert_eq!(picture_of(&hints, "", 2).unwrap(), [0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0, 255]);
         assert!(picture_of(&HashMap::new(), "", 2).is_none() && picture_of(&HashMap::new(), "/etc/../etc/nothing", 2).is_none());

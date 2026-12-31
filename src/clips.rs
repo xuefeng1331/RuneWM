@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn forgets() {
         let mut clips = Clips::default();
-        ["one", "two", "three"].map(|t| clips.keep(t.into(), 9));
+        ["one", "two", "three"].iter().for_each(|t| clips.keep((*t).into(), 9));
         clips.forget(Some("one"));
         assert!(clips.latest && clips.all.len() == 2, "three is still in the clipboard");
         clips.forget(Some("three"));

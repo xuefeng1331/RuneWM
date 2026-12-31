@@ -23,15 +23,30 @@ They stop while nobody can see them. `wallpaper_size = 2` draws with bigger lett
 
 ## Your own picture
 
-The page **Wallpaper** shows all pictures it finds in your folder, as small ones. Click one.
+The page **Wallpaper** shows all pictures it finds in your folder Pictures, as small ones. Click one.
+
+They live somewhere else? Press **Add a folder** below the pictures and type where, or pick one from the list. You can add as many as you like, and the folders inside them count as well.
 
 Or in the file:
 
 ```
 wallpaper = ~/Pictures/cat.jpg
+picture_folder = ~/Wallpapers
+picture_folder = /mnt/photos
 ```
 
-It gets painted with letters. The settings call that a *letterscape*. It needs `imagemagick`, and it reads every kind of picture ImageMagick can read.
+If one of them is on a disk that isn't plugged in, nothing happens. Its pictures are back when the disk is.
+
+RuneWM reads almost everything: PNG, JPEG, WebP, AVIF, HEIC, JPEG XL, GIF, BMP, TIFF, SVG, TGA, ICO, QOI, JPEG 2000, EXR, PSD and the raw files of many cameras. It needs `imagemagick` for that. A picture that moves stands still and shows its first moment.
+
+## Letters or a picture
+
+**Show pictures as** has two choices, and you can go back and forth as often as you like:
+
+| `wallpaper_as =` | |
+| --- | --- |
+| `letters` | the picture is painted with letters, each in the color of its place. ASCII art, so to say |
+| `picture` | the picture as it is |
 
 `wallpaper_letters` are the letters it's painted with, from the darkest place to the brightest:
 
@@ -46,11 +61,18 @@ The quotes are there because of the space in front. A space means that dark plac
 
 **Which pictures work?** The ones with big shapes and strong light: a face, a mountain, a building at night. A photo of a crowd becomes noise.
 
-`wallpaper_as = picture` shows the picture itself, without letters.
+## Bigger or smaller than your screen
+
+| `wallpaper_fit =` | |
+| --- | --- |
+| `fill` | scales it until the screen is full. What's too much is cut off |
+| `fit` | scales it until all of it shows. The rest is the background color |
+| `stretch` | pulls it into the shape of the screen. Faces get funny |
+| `center` | as big as it is, in the middle |
+| `tile` | as big as it is, side by side like tiles |
 
 | Setting | |
 | --- | --- |
-| `wallpaper_fit` | `fill`, `fit`, `stretch`, `center`, `tile` |
 | `wallpaper_keep` | what isn't cut off: `center`, `top`, `bottom`, `left`, `right` |
 | `wallpaper_colors` | `own`, `gray`, or `theme`. The last one paints any picture in the colors of your theme, and suddenly everything fits together |
 
