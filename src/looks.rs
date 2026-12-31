@@ -6,7 +6,7 @@ use crate::{
     art,
     bar::{bar_strip, dress, free_of_bar, on_side},
     canvas::{Canvas, px},
-    config::{BarStyle, Buttons, Config, Look, template, with, with_all, without},
+    config::{BarStyle, Buttons, Config, Look, sets, template, with, without},
     frame,
     settings::{PAGES, Setting, What},
     source,
@@ -39,7 +39,7 @@ const GROUPS: &[(&str, &[&str], &str)] = &[
 
 /// What is in those groups, but a habit or a matter of the eyes, not of the look.
 const KEPT: &[&str] = &[
-    "font", "icons", "icons_open", "icons_drawings", "icons_arrive", "widget_fixed", "buttons_side", "bar_hide", "bar_wheel", "bar_tips", "bar_shows", "bar_width",
+    "font", "icons", "icons_open", "icons_drawings", "icons_arrive", "widget_fixed", "buttons_side", "buttons_shown", "title_most", "bar_hide", "bar_hide_after", "bar_wheel", "bar_tips", "bar_tips_after", "bar_shows", "bar_width",
     "clock", "clock_side", "sunday", "tray_theme", "tray_size", "title_length", "cpu_shows", "ram_shows", "title_shows", "apps_icon",
     "apps_columns", "apps_rows", "apps_width", "apps_notes", "apps_order", "apps_first", "apps_hidden", "apps_more", "power_items", "power_names", "power_ask", "power_labels", "power_title",
     "windows_size", "windows_width", "windows_of",
@@ -124,21 +124,43 @@ impl Worn {
         Self::load(NOW).filter(|worn| worn.holds(config)).or_else(|| Self::guess(config))
     }
 
-    /// Whether its colours are still there. Whatever else was changed since then belongs to the user.
+    /// Whether most of it is still there. Whatever was changed since then belongs to the user, also if it is the theme.
     fn holds(&self, config: &Config) -> bool {
-        self.lines.iter().find(|(key, ..)| key == "theme").is_some_and(|(key, value, _)| has(config, key, value))
+        let there = self.lines.iter().filter(|(key, value, _)| has(config, key, value)).count();
+        there > 0 && there * 3 >= self.lines.len() * 2
     }
 
     fn guess(config: &Config) -> Option<Self> {
         let names = OURS.iter().map(|(n, _)| n.to_string()).chain(own());
+        let usual = usual(config);
         names.filter_map(|name| {
-            let mut lines: Vec<_> = read(&text(&name).ok()?).ok()?.into_iter().map(|(key, value)| (key.to_string(), value, None)).collect();
-            let all = lines.len();
-            lines.retain(|(key, value, _)| has(config, key, value));
-            let worn = Self { name, lines };
-            (worn.holds(config) && worn.lines.len() * 3 >= all * 2).then_some(worn)
-        }).reduce(|best, next| if next.lines.len() > best.lines.len() { next } else { best })
+            let look = read(&text(&name).ok()?).ok()?;
+            // without a word from anybody it has to be the same colours
+            let theme = look.lines.iter().find(|(key, _)| *key == "theme").map(|(_, theme)| theme.as_str()).or(look.rest.then_some("yuki"))?;
+            let worn = Self { name, lines: look.lines.iter().map(|(key, value)| (key.to_string(), value.clone(), None)).collect() };
+            if !has(config, "theme", theme) || !worn.lines.is_empty() && !worn.holds(config) {
+                return None;
+            }
+            let others = |s: &&Setting| look.rest && in_rest(s.key) && !look.lines.iter().any(|(key, _)| *key == s.key);
+            let (there, gone): (Vec<_>, Vec<_>) = worn.lines.into_iter().partition(|(key, value, _)| has(config, key, value));
+            let wrong = gone.len() + parts().filter(others).filter(|s| config.value(s.key) != usual.value(s.key)).count();
+            Some((wrong, Self { lines: there, ..worn }))
+        }).min_by_key(|(wrong, worn)| (*wrong, std::cmp::Reverse(worn.lines.len()))).map(|(_, worn)| worn)
     }
+}
+
+/// How things are at first, in the colours of the theme that is on.
+fn usual(config: &Config) -> Config {
+    let mut usual = Config::default();
+    if let Ok(theme) = config.look.base(&config.look.theme_name) {
+        usual.look.theme = theme;
+    }
+    usual
+}
+
+/// Whether a look that speaks about everything means this one, too: not what the user has written on the wallpaper, and not how big things are.
+fn in_rest(key: &str) -> bool {
+    !SIZES.contains(&key) && all_parts().any(|(s, switch)| s.key == key && switch != "look_sigil")
 }
 
 /// Whether a setting is this now, however it is written.
@@ -168,32 +190,43 @@ pub fn text(name: &str) -> Result<String, String> {
     })
 }
 
+/// What a look says.
+#[derive(Debug, Default, PartialEq)]
+pub struct Said {
+    pub lines: Vec<(&'static str, String)>,
+    /// `rest = usual`: whatever isn't in it is as it was at first. Otherwise it stays as the user has it.
+    pub rest: bool,
+}
+
 /// What a look says, line by line. One wrong line and none of it counts.
-pub fn read(text: &str) -> Result<Vec<(&'static str, String)>, String> {
+pub fn read(text: &str) -> Result<Said, String> {
     let mut then = Config::default();
-    let mut all = Vec::new();
+    let (mut all, mut rest) = (Vec::new(), false);
     for (n, line) in text.lines().enumerate().map(|(n, l)| (n + 1, l.trim())).filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
         let (key, value) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("line {n}: {line:?} has no ="))?;
+        if key == "rest" {
+            rest = if value == "usual" { true } else { return Err(format!("line {n}: rest can only be usual, not {value:?}")) };
+            continue;
+        }
         let part = parts().find(|s| s.key == key).ok_or(format!("line {n}: {key} isn't part of a look"))?;
         then = then.with(key, value).map_err(|why| format!("line {n}: {why}"))?;
         all.push((part.key, value.to_string()));
     }
     // colors count on top of the theme
     all.sort_by_key(|(key, _)| *key != "theme");
-    Ok(all)
+    Ok(Said { lines: all, rest })
 }
 
-/// How everything looks now, as the file of a look. For others it has to have its own colours, not the name of a theme they lack.
-pub fn written(config: &Config, for_others: bool) -> String {
-    let own_theme = for_others && theme::named(&config.look.theme_name).is_none();
-    let mut usual = Config::default();
-    if let Ok(theme) = config.look.base(&config.look.theme_name) && !own_theme {
-        usual.look.theme = theme;
-    }
-    parts().filter(|s| !(own_theme && s.key.starts_with("theme"))).filter_map(|s| {
+/// How everything looks now, as the file of a look. It has its own colours, not the name of a theme that others lack.
+fn written(config: &Config) -> String {
+    let own_theme = theme::named(&config.look.theme_name).is_none();
+    let usual = if own_theme { Config::default() } else { usual(config) };
+    let lines: String = parts().filter(|s| !SIZES.contains(&s.key) && !(own_theme && s.key.starts_with("theme"))).filter_map(|s| {
         let value = config.value(s.key);
         (value != usual.value(s.key)).then(|| format!("{} = {value}\n", s.key))
-    }).collect()
+    }).collect();
+    // so it looks like this again, whatever was changed meanwhile
+    lines + "rest = usual\n"
 }
 
 /// The name of the look that is on.
@@ -218,8 +251,16 @@ fn said(text: &str, key: &str) -> Option<String> {
 
 /// The text of the settings without what this look has set in them. What was changed since then stays.
 fn take_off(mut text: String, config: &Config, worn: &Worn, template: &str) -> String {
+    let theirs: Vec<String> = source::read(&text, &Config::dir()).lines.into_iter().filter(|l| !l.own).map(|l| l.key).collect();
     for (key, value, was) in worn.lines.iter().filter(|(key, value, _)| may(config, key) && has(config, key, value)) {
+        // nothing of it is there any more, such as after a reset
+        if said(&text, key).is_none() {
+            continue;
+        }
+        let shorter = without_last(&text, key);
         text = match was {
+            // it was written below an included file, so what the user had is still there above that
+            _ if theirs.contains(key) && said(&shorter, key) == *was => shorter,
             Some(was) => with(&text, key, was),
             None => without(&text, key, template),
         };
@@ -228,15 +269,32 @@ fn take_off(mut text: String, config: &Config, worn: &Worn, template: &str) -> S
     text
 }
 
+/// `text` without the line that has the last word about this.
+fn without_last(text: &str, key: &str) -> String {
+    let mut lines: Vec<&str> = text.lines().collect();
+    if let Some(at) = lines.iter().rposition(|l| sets(l, key)) {
+        lines.remove(at);
+    }
+    lines.join("\n") + "\n"
+}
+
 /// The text of the settings with this look in it, and a note about what it changed.
-fn put_on(mut text: String, config: &Config, name: &str, lines: &[(String, String)]) -> (String, Worn) {
-    let theirs: Vec<String> = source::read(&text, &Config::dir()).lines.into_iter().filter(|l| !l.own).map(|l| l.key).collect();
+fn put_on(mut text: String, config: &Config, name: &str, look: &Said) -> (String, Worn) {
+    let there = source::read(&text, &Config::dir()).lines;
+    let mut lines = look.lines.clone();
+    if look.rest {
+        // only what is somewhere in the settings can be another one than at first
+        let usual = Config::default();
+        for s in parts().filter(|s| in_rest(s.key) && there.iter().any(|l| l.key == s.key) && !look.lines.iter().any(|(key, _)| *key == s.key)) {
+            lines.push((s.key, if s.what == What::Colour { String::new() } else { usual.value(s.key) }));
+        }
+    }
     let mut worn = Worn { name: name.into(), lines: Vec::new() };
     for (key, value) in lines.iter().filter(|(key, _)| may(config, key)) {
-        worn.lines.push((key.clone(), value.clone(), said(&text, key)));
-        text = if theirs.contains(key) {
+        worn.lines.push((key.to_string(), value.clone(), said(&text, key)));
+        text = if there.iter().rfind(|l| l.key == *key).is_some_and(|l| !l.own) {
             // an included file says something else, so ours has to come after it
-            with_all(&text, key, &[]) + &format!("{key} = {value}\n")
+            text + format!("{key} = {value}").trim_end() + "\n"
         } else {
             with(&text, key, value)
         };
@@ -247,17 +305,20 @@ fn put_on(mut text: String, config: &Config, name: &str, lines: &[(String, Strin
 /// Puts a look on in place of the one before, which is kept, so `back` goes back, and back again.
 /// What the user has set on their own stays, unless the look says something else about it.
 pub fn wear(config: &Config, name: &str) -> Result<(), String> {
-    let now = Worn::now(config).unwrap_or_default();
-    let (name, lines) = if name == BACK {
+    let (note, now) = (Worn::load(NOW).unwrap_or_default(), Worn::now(config).unwrap_or_default());
+    let (name, look) = if name == BACK {
         let before = Worn::load(BEFORE).ok_or("there is no look from before")?;
-        (before.name, before.lines.into_iter().map(|(key, value, _)| (key, value)).collect())
+        let lines = before.lines.into_iter().filter_map(|(key, value, _)| Some((parts().find(|s| s.key == key)?.key, value))).collect();
+        (before.name, Said { lines, rest: false })
     } else {
-        let lines = read(&text(name)?).map_err(|why| format!("look {name}: {why}"))?;
-        (name.to_string(), lines.into_iter().map(|(key, value)| (key.to_string(), value)).collect::<Vec<_>>())
+        (name.to_string(), read(&text(name)?).map_err(|why| format!("look {name}: {why}"))?)
     };
     let mut worn = Worn::default();
     Config::rewrite(|text| {
-        let (text, new) = put_on(take_off(text.into(), config, &now, &template()), config, &name, &lines);
+        let template = template();
+        // little may be left of the last one, but that isn't the user's either
+        let text = if note == now { text.into() } else { take_off(text.into(), config, &note, &template) };
+        let (text, new) = put_on(take_off(text, config, &now, &template), config, &name, &look);
         worn = new;
         text
     }).map_err(|err| format!("{}: {err}", Config::path().display()))?;
@@ -281,7 +342,7 @@ pub fn save(config: &Config, name: &str) -> Result<(), String> {
     let saved = std::fs::create_dir_all(folder()).and_then(|()| {
         // the one with this name before stays beside it
         if path.exists() { std::fs::rename(&path, folder().join(format!("{name}~")))? }
-        std::fs::write(&path, format!("# a look for RuneWM, put it into {}\n{}", "~/.config/runewm/looks", written(config, true)))
+        std::fs::write(&path, format!("# a look for RuneWM, put it into {}\n{}", "~/.config/runewm/looks", written(config)))
     });
     saved.map_err(|err| format!("{}: {err}", path.display()))
 }
@@ -295,7 +356,7 @@ pub fn next(config: &Config) -> String {
 
 /// A small picture of the desktop in this look, or nothing if it can't be read.
 pub fn picture(name: &str, (w, h): (i32, i32), fonts: &mut Fonts) -> Option<Canvas> {
-    let config = dressed(&read(&text(name).ok()?).ok()?).ok()?;
+    let config = dressed(&read(&text(name).ok()?).ok()?.lines).ok()?;
     Some(small(&config.look, (w, h), fonts))
 }
 
@@ -426,14 +487,18 @@ mod tests {
     fn change(text: &str, before: &Worn, name: &str) -> (String, Worn) {
         let (config, wrong) = Config::parse(text);
         assert_eq!(wrong, Vec::<String>::new());
-        let lines: Vec<(String, String)> = read(&super::text(name).unwrap()).unwrap().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-        put_on(take_off(text.into(), &config, before, &template()), &config, name, &lines)
+        put_on(take_off(text.into(), &config, before, &template()), &config, name, &read(&super::text(name).unwrap()).unwrap())
+    }
+
+    /// Without the lines that say how something is at first.
+    fn bare(text: &str) -> String {
+        text.lines().filter(|l| !l.starts_with('#')).map(|l| format!("{l}\n")).collect()
     }
 
     #[test]
     fn ours_can_all_be_worn() {
         for (name, text) in OURS {
-            let lines = read(text).unwrap_or_else(|why| panic!("{name}: {why}"));
+            let lines = read(text).unwrap_or_else(|why| panic!("{name}: {why}")).lines;
             lines.iter().enumerate().for_each(|(i, (key, _))| assert!(lines[..i].iter().all(|(k, _)| k != key), "{name}: {key} is there twice"));
             // the user's own shows wherever a look is silent, so it has to speak up about what makes it what it is
             for key in ["theme", "wallpaper", "snow", "frame", "title", "buttons", "bar_style"] {
@@ -453,7 +518,12 @@ mod tests {
             groups.iter().for_each(|g| assert!(page.groups.iter().any(|o| o.name == *g), "{g}"));
             assert!(crate::settings::find(switch).is_some(), "{switch}");
         }
-        KEPT.iter().chain(SIZES).for_each(|key| assert!(crate::settings::find(key).is_some(), "{key}"));
+        // whatever is listed is in a group that belongs to looks, or it has no business there
+        let there: Vec<&str> = GROUPS.iter().flat_map(|(page, groups, _)| {
+            PAGES.iter().filter(move |p| p.name == *page).flat_map(|p| p.groups).filter(move |g| groups.contains(&g.name)).flat_map(|g| g.all).map(|s| s.key)
+        }).collect();
+        let lost: Vec<_> = KEPT.iter().chain(SIZES).filter(|key| !there.contains(key)).collect();
+        assert!(lost.is_empty(), "{lost:?}");
         SIZES.iter().for_each(|key| assert!(!KEPT.contains(key), "{key}"));
     }
 
@@ -462,7 +532,8 @@ mod tests {
         for bad in ["start = rm -rf x", "bind = super+q = quit", "module = a 5 ls", "gaps", "gaps = many", "effect_shader = x", "lock = true", "terminal = x"] {
             assert!(read(bad).is_err(), "{bad}");
         }
-        assert_eq!(read("# hi\n gaps = 4 \n").unwrap(), [("gaps", "4".to_string())]);
+        assert_eq!(read("# hi\n gaps = 4 \n").unwrap(), Said { lines: vec![("gaps", "4".to_string())], rest: false });
+        assert!(read("rest = usual\n").unwrap().rest && read("rest = 3\n").is_err());
         // one from before that has a size in it is still fine
         assert!(read("icons_size = 96\n").is_ok());
     }
@@ -487,6 +558,61 @@ mod tests {
         assert_eq!([Config::parse(&three).0.value("shadow"), Config::parse(&four).0.value("theme")], ["0", "yuki"], "{three}");
         let (five, _) = change(&two, &Worn::default(), "yuki");
         assert_eq!(Config::parse(&five).0.value("shadow"), "44");
+    }
+
+    #[test]
+    fn the_theme_by_hand_or_not_at_all() {
+        // a look without its colours is still a look, and goes again as a whole
+        for mine in ["look_colors = off\ntheme = nord\ngaps = 3\n", "gaps = 3\n"] {
+            let (one, worn) = change(mine, &Worn::default(), "sakura");
+            let one = with(&one, "theme", "nord");
+            assert!(worn.holds(&Config::parse(&one).0));
+            let (two, _) = change(&one, &worn, "yuki");
+            let now = Config::parse(&two).0;
+            assert_eq!([now.value("gaps"), now.value("radius"), now.value("shadow")], ["3", "10", &Config::default().value("shadow")], "{two}");
+        }
+        // after a reset the note means nothing, and nothing from before comes back
+        let (_, worn) = change("gaps = 3\n", &Worn::default(), "sakura");
+        assert!(!worn.holds(&Config::default()));
+        assert_eq!(take_off(template(), &Config::default(), &worn, &template()), template());
+    }
+
+    #[test]
+    fn a_saved_one_brings_all_of_it_back() {
+        let then = Config::parse("gaps = 20\nsignature = me\nicons_size = 96\n").0;
+        let file = written(&then);
+        assert!(file.contains("gaps = 20\n") && !file.contains("icons_size"), "{file}");
+        let look = read(&file).unwrap();
+        let later = "theme = nord\nsnow = off\nframe = square\ngaps = 5\naccent = #123456\nicons_size = 48\nterminal = foot\n";
+        let config = Config::parse(later).0;
+        let (text, worn) = put_on(later.into(), &config, "mine", &look);
+        let now = Config::parse(&text).0;
+        // the sigil only follows if the user lets it
+        for s in parts().filter(|s| s.key != "icons_size" && may(&now, s.key)) {
+            assert_eq!(now.value(s.key), then.value(s.key), "{}", s.key);
+        }
+        assert_eq!([now.value("icons_size"), now.value("terminal")], ["48", "foot"], "{text}");
+        // and all of what was there comes back as well
+        assert_eq!(bare(&take_off(text, &now, &worn, &template())), later);
+        // the sigil of whoever wears it is only another one if the look has one
+        assert!(!written(&Config::default()).contains("signature"));
+    }
+
+    #[test]
+    fn beside_an_included_file() {
+        let folder = std::env::temp_dir().join(format!("runewm-looks-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("rice.conf"), "gaps = 22\n").unwrap();
+        let include = format!("include = {}\n", folder.join("rice.conf").display());
+        // whoever has the last word before the look has it after, too
+        for (mine, gaps) in [(format!("gaps = 3\n{include}"), "22"), (format!("{include}gaps = 3\n"), "3"), (include.clone(), "22")] {
+            assert_eq!(Config::parse(&mine).0.value("gaps"), gaps);
+            let (one, worn) = change(&mine, &Worn::default(), "sakura");
+            let there = Config::parse(&one).0;
+            assert_eq!(there.value("gaps"), "12", "{one}");
+            assert_eq!(bare(&take_off(one, &there, &worn, &template())), mine);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

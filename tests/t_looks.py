@@ -45,6 +45,35 @@ def test_on_and_off(n):
     assert before.splitlines()[0] in now
 
 
+def test_changed_meanwhile(n):
+    """a look goes again as a whole, also when the theme isn't its own, and a saved one brings all of itself back"""
+    get = lambda key: n.msg("get", key).strip().split(" = ")[-1]
+    do(n, "set look_colors off"), do(n, "set theme nord"), do(n, "set gaps 3"), n.still()
+    usual = get("radius"), get("shadow"), get("bar_margin")
+    do(n, "look sakura"), n.still()
+    assert (get("theme"), get("gaps")) == ("nord", "12") and (get("radius"), get("shadow"), get("bar_margin")) != usual
+    n.msg("do", "settings looks"), n.still()
+    assert cards(n)[2] == "sakura", cards(n)
+    n.keys("esc"), do(n, "look yuki"), n.still()
+    assert get("gaps") == "3" and get("shadow") == usual[1], file(n)
+    # all of it is as it was when it was saved, and the next one starts from there
+    do(n, "set look_colors on"), do(n, "set theme yuki"), do(n, "set gaps 20"), n.still()
+    do(n, "look save mine"), n.still()
+    said = (n.dir / "home/.config/runewm/looks/mine").read_text()
+    assert "rest = usual" in said and "gaps = 20" in said, said
+    was = {key: get(key) for key in ("theme", "accent", "snow", "frame", "gaps", "radius")}
+    for change in ("theme nord", "accent #123456", "snow off", "frame square", "gaps 5", "radius 2", "icons_size 96"):
+        do(n, "set " + change)
+    n.still(), do(n, "look mine"), n.still()
+    assert {key: get(key) for key in was} == was and get("icons_size") == "96", file(n)
+    n.msg("do", "settings looks"), n.still(), [n.keys("down") for _ in range(3)], n.still()
+    assert any(t.endswith("mine!") for _, _, t in n.menu()), n.menu()
+    n.keys("esc"), do(n, "look winter"), n.still()
+    # what was set by hand before it is there again
+    do(n, "look back"), do(n, "look yuki"), n.still()
+    assert get("theme") == "yuki" and get("radius") == "2" and get("gaps") == "5", file(n)
+
+
 def test_mine_stays(n):
     """what was set by hand is still there after any number of looks: sizes, the sigil, and everything a look doesn't speak of"""
     get = lambda key: n.msg("get", key).strip().split(" = ")[-1]
