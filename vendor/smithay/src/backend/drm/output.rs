@@ -388,7 +388,11 @@ where
 
         let compositor = write_guard.get_mut(&crtc).unwrap();
         let compositor = compositor.get_mut().unwrap();
-        render_elements.submit_composited_frame(&mut *compositor, renderer)?;
+        if let Err(err) = render_elements.submit_composited_frame(&mut *compositor, renderer) {
+            // runewm: only an output takes its crtc out of the list again, and now there won't be one
+            write_guard.remove(&crtc);
+            return Err(err);
+        }
 
         Ok(DrmOutput {
             compositor: self.compositor.clone(),

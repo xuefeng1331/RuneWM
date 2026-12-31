@@ -115,7 +115,8 @@ music and a calendar. Turn on what you need.
 
 ### The desktop itself
 
-Files, folders and apps can lie on the wallpaper, drawn with letters if you like. Right click an empty spot for everything else: a big clock, a calendar,
+Files, folders and apps can lie on the wallpaper, drawn with letters if you like. Drag them into apps, or drag files out of apps onto the desktop.
+Right click an empty spot for everything else: a big clock, a calendar,
 notes, what your computer is up to, or a widget of your own.
 
 ```

@@ -922,6 +922,7 @@ impl Desk {
     }
 
     /// The icons that hang on the pointer. On the desktop they keep their distance, anywhere else they become a small one with a number.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_carried(&mut self, renderer: &mut GlesRenderer, config: &Config, room: Px, pointer: Point<i32, Logical>, now: Duration, fonts: &mut Fonts, out: &mut Vec<Elem>) {
         let Some(Held::Icons { from, moved: true }) = &self.held else { return };
         let (slots, t) = (Slots::new(&config.icons, room), self.away.1.map_or(1.0, |run| run.eased(now)));

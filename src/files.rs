@@ -476,7 +476,10 @@ mod tests {
     fn work_in_the_folder() {
         let dir = std::env::temp_dir().join(format!("runewm-files-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let go = |job: Job| job.run(Some(&dir));
+        let go = |job: Job| job.run(Some(&dir)).map(|news| match news {
+            Some(News::Made(path)) => Some(path),
+            _ => None,
+        });
         // the folder itself may not be there yet
         assert_eq!(go(Job::NewFolder), Ok(Some(dir.join("New folder"))));
         assert_eq!(go(Job::NewFolder), Ok(Some(dir.join("New folder 2"))));
@@ -491,6 +494,11 @@ mod tests {
         assert_eq!(go(Job::Into(vec![dir.join("-n *.txt")], dir.join("New folder"))), Ok(None));
         assert_eq!(fs::read_to_string(dir.join("New folder/-n *.txt")).unwrap(), "old");
         assert!(dir.join("New folder/-n * 2.txt").exists() && !dir.join("-n *.txt").exists());
+        // and files that are dropped here are copies
+        assert_eq!(copy(vec![dir.join("New folder/-n *.txt"), dir.join("New text 2.txt")], &dir).unwrap(), ["-n *.txt", "New text 2 2.txt"]);
+        assert_eq!(fs::read_to_string(dir.join("-n *.txt")).unwrap(), "old");
+        assert!(dir.join("New folder/-n *.txt").exists());
+        fs::remove_file(dir.join("-n *.txt")).unwrap();
         // a folder doesn't go into itself
         assert!(go(Job::Into(vec![dir.join("New folder")], dir.join("New folder"))).is_err());
 

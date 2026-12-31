@@ -254,8 +254,8 @@ def test_screen_settings(v):
     until("the other size", lambda: size() == (1024, 768) and says("screen") == "1024 768")
     settings(plain + "rotate = 90\\n")
     until("the other way up", lambda: size() == (1280, 800) and says("screen") == "800 1280")
-    # the bar is at the side of the monitor now
-    until("the bar at the side", lambda: sum(dot(1260, 60)) < 200 or sum(dot(20, 740)) < 200)
+    # the bar is at the side of the monitor now, next to the sign of its first part
+    until("the bar at the side", lambda: sum(dot(31, 776)) < 200)
     settings(plain + "rotate = 180\\n")
     until("upside down", lambda: says("screen") == "1280 800" and sum(dot(1240, 780)) < 300)
     settings(plain + "scale = 2\\n")

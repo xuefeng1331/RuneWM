@@ -76,6 +76,8 @@ struct Lit {
     mode: DrmMode,
     rotate: i32,
     output: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
+    /// when it was turned on, or got back from another console
+    since: Duration,
 }
 
 /// What the rest of the WM wants to know about a monitor.
@@ -247,8 +249,9 @@ impl Drm {
                         error!("can't take the screen back: {err}");
                     }
                     // what was on its way to the screen when we left may never have arrived
-                    if let Some(screen) = &drm.screen {
+                    if let Some(screen) = &mut drm.screen {
                         let _ = screen.output.frame_submitted();
+                        screen.since = state.clock.now().into();
                     }
                     drm.forget_frames();
                 }
@@ -363,7 +366,7 @@ impl Drm {
             &mut self.renderer,
             &DrmOutputRenderElements::default(),
         )?;
-        self.screen = Some(Lit { connector: monitor.handle(), mode, rotate, output });
+        self.screen = Some(Lit { connector: monitor.handle(), mode, rotate, output, since: Clock::<Monotonic>::new().now().into() });
         self.failed = true;
         Ok(())
     }
@@ -449,6 +452,10 @@ impl Drm {
     /// The monitor started showing a frame. False if that wasn't ours.
     fn shown(&mut self, crtc: crtc::Handle, time: Option<Duration>, count: u32, clock: &Clock<Monotonic>, frame: Duration) -> bool {
         let Some(screen) = self.screen.as_ref().filter(|s| s.output.crtc() == crtc) else { return false };
+        // the last frame of the screen before this one; the kernel would refuse a new one that comes this early
+        if time.is_some_and(|time| time < screen.since) {
+            return false;
+        }
         match screen.output.frame_submitted() {
             Ok(feedback) => {
                 if let Some(mut feedback) = feedback.flatten() {
