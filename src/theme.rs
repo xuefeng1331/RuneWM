@@ -67,7 +67,7 @@ pub fn load(name: &str) -> Result<Theme, String> {
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(unknown());
     }
-    read(&std::fs::read_to_string(folder().join(name)).map_err(|_| unknown())?).map_err(|why| format!("theme {name}: {why}"))
+    read(&crate::source::load(&folder().join(name)).map_err(|_| unknown())?).map_err(|why| format!("theme {name}: {why}"))
 }
 
 fn read(text: &str) -> Result<Theme, String> {

@@ -72,12 +72,12 @@ pub fn text(name: &str) -> Result<String, String> {
         return Ok(text.to_string());
     }
     if name == BACK {
-        return std::fs::read_to_string(before()).map_err(|_| "there is no look from before".into());
+        return crate::source::load(&before()).map_err(|_| "there is no look from before".into());
     }
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(format!("a look can't be called {name:?}"));
     }
-    std::fs::read_to_string(folder().join(name)).map_err(|_| {
+    crate::source::load(&folder().join(name)).map_err(|_| {
         let all: Vec<String> = OURS.iter().map(|(n, _)| n.to_string()).chain(own()).collect();
         format!("there is no look {name:?}, only {}", all.join(", "))
     })

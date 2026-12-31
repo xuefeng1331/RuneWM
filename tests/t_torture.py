@@ -140,6 +140,7 @@ def odd_values(n, part):
             answer = n.msg("do", "set", name, value, check=False) if value else n.msg("do", "set", name, check=False)
             said += bool(answer)
         assert n.wm.poll() is None, f"died of {name}"
+        assert memory(n) < 600, f"{memory(n)} MB after {name}"
         quick(n)
         # back to normal, as somebody with an editor would do it
         config(n).write_text(STILL)

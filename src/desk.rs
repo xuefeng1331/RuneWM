@@ -200,7 +200,7 @@ impl Rune {
         // said once, not after every other change
         let new = std::mem::replace(&mut self.desk.art_file, file.clone()) != file;
         self.desk.art = if file.is_empty() { Vec::new() } else {
-            std::fs::read_to_string(full(&file)).map(|text| read_art(&text)).unwrap_or_else(|err| {
+            crate::source::load(&full(&file)).map(|text| read_art(&text)).unwrap_or_else(|err| {
                 if new {
                     self.say("I can't read your drawings", &format!("{file}: {err}"));
                 }

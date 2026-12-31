@@ -279,7 +279,7 @@ impl Wanted {
             command: None, strange: false, full: false, picture: None, path,
         };
         if about.is_file() && let Some(plain) = name.strip_suffix(".desktop") {
-            let app = fs::read(&file.path).ok().and_then(|text| apps::parse(&String::from_utf8_lossy(&text), &self.terminal, apps::in_path));
+            let app = crate::source::load(&file.path).ok().and_then(|text| apps::parse(&text, &self.terminal, apps::in_path));
             file.kind = Kind::App;
             file.name = app.as_ref().map_or(plain.into(), |a| a.name.clone());
             // one that is a link to an installed app is that app
@@ -297,7 +297,7 @@ impl File {
         let named = match self.kind {
             Kind::Picture => return Some(self.path.clone()),
             Kind::Trash if self.full => Some("user-trash-full".into()),
-            Kind::App => fs::read_to_string(&self.path).ok().and_then(|t| Some(t.lines().find_map(|l| l.strip_prefix("Icon="))?.trim().to_string())),
+            Kind::App => crate::source::load(&self.path).ok().and_then(|t| Some(t.lines().find_map(|l| l.strip_prefix("Icon="))?.trim().to_string())),
             _ => None,
         };
         named.and_then(|n| tray::find(&n, None)).or_else(|| tray::find(self.kind.icon(), None))

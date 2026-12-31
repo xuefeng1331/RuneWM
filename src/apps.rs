@@ -41,8 +41,8 @@ pub fn installed(terminal: &str) -> Vec<App> {
                 } else if path.extension().is_some_and(|e| e == "desktop")
                     // the user's own copy of an entry hides the system's
                     && seen.insert(path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('/', "-"))
-                    && let Ok(text) = std::fs::read(&path)
-                    && let Some(mut app) = parse(&String::from_utf8_lossy(&text), terminal, in_path)
+                    && let Ok(text) = crate::source::load(&path)
+                    && let Some(mut app) = parse(&text, terminal, in_path)
                 {
                     app.id = path.file_stem().unwrap_or_default().to_string_lossy().into();
                     app.file = path;
