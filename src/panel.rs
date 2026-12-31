@@ -15,6 +15,7 @@ use crate::{
     menu::{Choice, Key},
     motion::{Run, lerp},
     notes::wrap,
+    resets::{self, Reset},
     settings::{self, List, PAGES, Setting, What},
     sound::Sound,
     stats::clock,
@@ -66,8 +67,6 @@ enum Row {
     Bind(String, String),
     /// hue, saturation and lightness of the colour that is being mixed
     Mix(usize),
-    /// the colour goes back to what the theme says
-    AsTheme,
     SaveTheme,
     File,
     /// something else that opens
@@ -106,8 +105,8 @@ enum Spot {
     Remove(usize),
     /// what a shortcut does
     What(usize),
-    /// back to what it was at first
-    Reset(usize),
+    /// back to what it was at first: opens the list of what can go back
+    Reset,
     /// a line of the open list
     Pick(usize),
     /// a switch at the top, by the key of its setting
@@ -149,6 +148,8 @@ struct Pick {
     top: usize,
     /// nothing else is allowed
     strict: bool,
+    /// what each line does if this is the list of what can go back; nothing leaves all as it is
+    resets: Vec<Option<Reset>>,
     open: Option<Run>,
 }
 
@@ -369,18 +370,81 @@ impl Panel {
 
     /// Whether it is another one than at first.
     fn changed(&self, s: &Setting) -> bool {
-        !s.live && s.what != What::Lines && self.config.value(s.key) != self.usual.value(s.key)
+        match s.what {
+            _ if s.live => false,
+            What::Lines => self.config.values(s.key) != self.usual.values(s.key),
+            // the usual one has the colours of the theme that is on
+            What::Theme if s.key == "theme" => self.config.look.theme_name != Config::default().look.theme_name,
+            _ => self.config.value(s.key) != self.usual.value(s.key),
+        }
+    }
+
+    /// Opens the list of what can go back to how it was at first.
+    fn offer_resets(&mut self) {
+        let changed = |page: &settings::Page| page.groups.iter().flat_map(|g| g.all).filter(|s| self.changed(s)).map(|s| s.key).collect::<Vec<_>>();
+        let marked = match (&self.mixing, self.rows.get(self.at)) {
+            (Some((s, _)), _) | (_, Some(Row::One(s) | Row::Line(s, _) | Row::Add(s))) => Some(*s),
+            (_, Some(Row::Bind(..))) => settings::find("bind"),
+            _ => None,
+        };
+        let mut all = Vec::new();
+        if let Some(s) = marked.filter(|s| self.changed(s)) {
+            all.push((format!("Only {}", s.name), Reset::Of(vec![s.key])));
+        }
+        let page = &PAGES[self.page];
+        let here = if self.query.is_empty() && self.mixing.is_none() { changed(page) } else { Vec::new() };
+        if !here.is_empty() {
+            all.push((format!("The page {}  ({} changed)", page.name, here.len()), Reset::Of(here)));
+        }
+        let many: usize = PAGES.iter().map(|page| changed(page).len()).sum();
+        if many > 0 {
+            all.push((format!("Everything  ({many} changed)"), Reset::All));
+        }
+        if resets::can_undo() {
+            all.push(("Undo the last reset".into(), Reset::Undo));
+        }
+        if all.is_empty() {
+            self.says = Some(("Everything is as it was at first".into(), false));
+            return;
+        }
+        self.offer_all(all.into_iter().map(|(says, which)| (says, Some(which))).collect());
+    }
+
+    fn offer_all(&mut self, all: Vec<(String, Option<Reset>)>) {
+        let (all, resets): (Choices, _) = all.into_iter().map(|(says, which)| ((String::new(), says), which)).unzip();
+        self.pick = Some(Pick { shown: (0..all.len()).collect(), all, at: Some(0), top: 0, strict: true, resets, open: None });
+        self.lay();
+    }
+
+    fn resetting(&self) -> bool {
+        self.pick.as_ref().is_some_and(|p| !p.resets.is_empty())
+    }
+
+    /// The marked line of that list was chosen.
+    fn take_reset(&mut self) -> Option<Choice> {
+        let pick = self.pick.take()?;
+        let which = pick.at.and_then(|at| pick.resets.get(at).cloned()).flatten();
+        // everything is a lot, so it asks; the second list has nothing but the question
+        if which == Some(Reset::All) && !pick.resets.contains(&None) {
+            self.offer_all(vec![("No, leave it as it is".into(), None), ("Yes, shortcuts and programs too".into(), Some(Reset::All))]);
+            return None;
+        }
+        if which.is_some() && self.mixing.is_some() {
+            self.back();
+        }
+        self.lay();
+        which.map(Choice::Reset)
     }
 
     fn fill(&mut self) {
         let c = &self.config;
-        let smith = |s: &Setting| c.runesmith || !s.expert;
+        // what was changed is always there to be found again
+        let smith = |s: &Setting| c.runesmith || !s.expert || self.changed(s);
         let mut rows = Vec::new();
         let query = self.query.trim().to_lowercase();
         if self.mixing.is_some() {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
-            rows.push(Row::AsTheme);
         } else if query.is_empty() {
             let page = &PAGES[self.page];
             if self.on_looks() {
@@ -637,11 +701,6 @@ impl Panel {
         px(r.loc.x + r.size.w - wide - 8, r.loc.y + 4, wide, ROW - 8)
     }
 
-    fn reset(r: Px) -> Px {
-        let c = Self::control(r);
-        px(c.loc.x - BUTTON - 8, c.loc.y, BUTTON, c.size.h)
-    }
-
     /// minus, the track, plus, and the number
     fn number(r: Px) -> [Px; 4] {
         let c = Self::control(r);
@@ -673,8 +732,12 @@ impl Panel {
     }
 
     /// The switches at the top: what they are called and where they are. They go before the search gets too small.
+    fn reset_at(&self) -> Px {
+        px(self.size.0 - PAD - 8 - 100, (HEAD - 10 - 28) / 2, 100, 28)
+    }
+
     fn tops(&self) -> Vec<(&'static Setting, Px)> {
-        let mut right = self.size.0 - PAD - 8;
+        let mut right = self.reset_at().loc.x - 8;
         let left = self.side() + PAD + 260;
         let mut out = Vec::new();
         for s in ["runesmith", "descriptions"].iter().filter_map(|key| settings::find(key)) {
@@ -702,7 +765,10 @@ impl Panel {
     /// The open list, and whether it opens upwards.
     fn pick_at(&self) -> Option<(Px, bool)> {
         let pick = self.pick.as_ref().filter(|p| !p.shown.is_empty())?;
-        let field = self.typing_at();
+        let button = self.reset_at();
+        // as wide as what it says, up to the edge of the button
+        let wide = pick.all.iter().map(|(_, says)| text_cols(says) * CW + 28).max().unwrap_or(0).min(self.size.0 - 2 * PAD);
+        let field = if self.resetting() { px(button.loc.x + button.size.w - wide, button.loc.y, wide, button.size.h) } else { self.typing_at() };
         let under = self.size.1 - PAD - (field.loc.y + field.size.h + 4);
         let over = field.loc.y - 4 - HEAD;
         let wanted = pick.shown.len().min(Pick::MOST) as i32 * PICK + 8;
@@ -714,6 +780,7 @@ impl Panel {
     fn lay(&mut self) {
         let mut spots: Vec<(Px, Spot)> = (0..PAGES.len()).map(|i| (self.tab(i), Spot::Page(i))).collect();
         spots.extend(self.tops().into_iter().map(|(s, r)| (r, Spot::Top(s.key))));
+        spots.push((self.reset_at(), Spot::Reset));
         for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let r = self.line(i);
             let c = Self::control(r);
@@ -724,9 +791,6 @@ impl Panel {
             match &self.rows[i] {
                 Row::Head(..) | Row::Fact(..) | Row::Nothing(_) => {}
                 Row::One(s) => {
-                    if self.changed(s) {
-                        spots.push((Self::reset(r), Spot::Reset(i)));
-                    }
                     match s.what {
                         What::Switch => spots.push((px(c.loc.x + c.size.w - 100, c.loc.y, 100, c.size.h), Spot::Press(i))),
                         What::Number(..) => {
@@ -745,7 +809,7 @@ impl Panel {
                 }
                 Row::Mix(_) => spots.push((Self::mix_track(r), Spot::Track(i))),
                 Row::Looks(from) => spots.extend(self.in_line(*from).map(|n| (at(self.card(n - from), r), Spot::Look(n)))),
-                Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => spots.push((r, Spot::Press(i))),
+                Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => spots.push((r, Spot::Press(i))),
             }
         }
         if let (Some((r, _)), Some(pick)) = (self.pick_at(), &self.pick) {
@@ -780,8 +844,8 @@ impl Panel {
     pub fn back(&mut self) -> bool {
         self.stamp += 1;
         self.says = None;
-        self.pick = None;
-        if self.edit.take().is_some() || self.listen.take().is_some() {
+        let listed = self.pick.take().is_some();
+        if self.edit.take().is_some() || self.listen.take().is_some() || listed {
             self.lay();
             return true;
         }
@@ -823,6 +887,15 @@ impl Panel {
         }
         if self.edit.is_some() {
             return self.typed(key);
+        }
+        if self.resetting() {
+            match (key, &mut self.pick) {
+                (Key::Move(by), Some(pick)) => pick.step(by),
+                (Key::Choose | Key::Type(' '), _) => return self.take_reset(),
+                _ => self.pick = None,
+            }
+            self.lay();
+            return None;
         }
         match key {
             Key::Tab(by) => self.go((self.page as i32 + by).rem_euclid(PAGES.len() as i32) as usize),
@@ -1122,7 +1195,7 @@ impl Panel {
             return self.lay();
         }
         let at = all.iter().position(|(v, _)| v == now);
-        let mut pick = Pick { shown: (0..all.len()).collect(), all, at: None, top: 0, strict, open: None };
+        let mut pick = Pick { shown: (0..all.len()).collect(), all, at: None, top: 0, strict, resets: Vec::new(), open: None };
         if let Some(at) = at {
             pick.mark(at);
             // with some of what comes after it
@@ -1212,11 +1285,6 @@ impl Panel {
                 self.offer(ideas, "", false);
             }
             Row::Bind(keys, what) => self.listen = Some((Some(keys), what)),
-            Row::AsTheme => {
-                let key = self.mixing.as_ref()?.0.key;
-                self.back();
-                return Some(Choice::Set(key, String::new()));
-            }
             Row::SaveTheme | Row::SaveLook => self.edit = Some(Edit::new("", false)),
             Row::Looks(_) if self.on_papers() => {
                 let file = self.looks.get(self.look)?.clone();
@@ -1238,22 +1306,19 @@ impl Panel {
         None
     }
 
-    /// Takes a line away, or gives a setting its first value again.
+    /// Takes a line away, or asks what should have its first value again.
     fn undo(&mut self, i: usize) -> Option<Choice> {
         match self.rows.get(i)?.clone() {
-            Row::One(s) if s.live => None,
-            Row::One(s) if s.what == What::Colour && s.key != "shadow_color" => Some(Choice::Set(s.key, String::new())),
-            Row::One(s) => {
-                let usual = self.usual.value(s.key);
-                self.set(s.key, &usual)
-            }
             Row::Line(s, n) => {
                 let mut lines = self.config.values(s.key);
                 lines.remove(n);
                 self.set_lines(s.key, lines)
             }
             Row::Bind(keys, _) => Some(Choice::Lines("bind", keys::edited(self.config.values("bind"), Some(&keys), None))),
-            _ => None,
+            _ => {
+                self.offer_resets();
+                None
+            }
         }
     }
 
@@ -1311,7 +1376,7 @@ impl Panel {
     /// A click on nothing. Gives nothing back if there was nothing to leave, or else what comes of it.
     pub fn leave(&mut self) -> Option<Option<Choice>> {
         let listened = self.listen.take().is_some();
-        if !listened && self.edit.is_none() {
+        if !listened && self.edit.is_none() && self.pick.is_none() {
             return None;
         }
         self.stamp += 1;
@@ -1335,7 +1400,15 @@ impl Panel {
         self.says = None;
         if let (Spot::Pick(n), Some(pick)) = (spot, &mut self.pick) {
             pick.at = Some(n);
-            return self.commit();
+            return if self.resetting() { self.take_reset() } else { self.commit() };
+        }
+        if self.resetting() {
+            // looking into a list changes nothing
+            self.pick = None;
+            self.lay();
+            if spot == Spot::Reset {
+                return None;
+            }
         }
         // whatever was being typed counts, unless it is clicked itself
         let same = matches!(spot, Spot::Field(i) | Spot::What(i) | Spot::Row(i) | Spot::Press(i) if i == self.at);
@@ -1361,8 +1434,8 @@ impl Panel {
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
                     Spot::Look(n) => self.mark_look(n),
-                    Spot::Pick(_) | Spot::Top(_) => {}
-                    Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) | Spot::Reset(i) => self.mark(i, 1),
+                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset => {}
+                    Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) => self.mark(i, 1),
                 }
                 return done;
             }
@@ -1371,6 +1444,7 @@ impl Panel {
         match spot {
             Spot::Page(i) => self.go(i),
             Spot::Row(i) => self.mark(i, 1),
+            Spot::Reset => self.offer_resets(),
             Spot::Top(key) => return self.set(key, if self.config.value(key) == "on" { "off" } else { "on" }),
             Spot::Less(i) | Spot::More(i) => {
                 self.mark(i, 1);
@@ -1390,7 +1464,7 @@ impl Panel {
                 self.mark(i, 1);
                 return self.turn(i, 1);
             }
-            Spot::Remove(i) | Spot::Reset(i) => {
+            Spot::Remove(i) => {
                 self.mark(i, 1);
                 return self.undo(i);
             }
@@ -1560,8 +1634,12 @@ impl Panel {
             pen.switch(px(r.loc.x + 6, r.loc.y + 5, 34, 18), is, hot);
             pen.c.text(pen.fonts, r.loc.x + 48, y, s.name, if is || hot { t.text } else { quiet(&t) }, false);
         }
+        let (reset, open) = (self.reset_at(), self.resetting());
+        let lit = open || self.hot == Some(Spot::Reset);
+        pen.c.round(reset, 8, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
+        pen.c.text(pen.fonts, reset.loc.x + 15, y, "↺ Reset", if lit { t.accent } else { t.text }, open);
         let left = if titled { PAD } else { self.side() + PAD };
-        let right = tops.last().map_or(self.size.0 - PAD - 8, |(_, r)| r.loc.x - 12);
+        let right = tops.last().map_or(reset.loc.x, |(_, r)| r.loc.x) - 12;
         if let Some((s, _)) = &self.mixing {
             pen.say(left + 10, y, s.name, t.text, true);
             return;
@@ -1597,8 +1675,6 @@ impl Panel {
                 }
             }
             Row::One(s) => {
-                let changed = self.changed(s);
-                let room = if changed { room - 4 } else { room };
                 let x = pen.say(left, y, &fit(s.name, room), t.text, on);
                 if !self.query.is_empty() && self.mixing.is_none() {
                     let page = crate::settings::lives(s.key);
@@ -1606,9 +1682,6 @@ impl Panel {
                 }
                 for (n, line) in about.iter().enumerate() {
                     pen.say(left, r.loc.y + ROW - 5 + n as i32 * CH, line, quiet(&t), false);
-                }
-                if changed {
-                    pen.sign(Self::reset(r), "↺", self.hot == Some(Spot::Reset(i)), on);
                 }
                 self.paint_control(pen, i, s, r, edit);
             }
@@ -1660,9 +1733,8 @@ impl Panel {
             }
             Row::Nothing(why) => { pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (r.size.h - CH) / 2, why, quiet(&t), false); }
             Row::Looks(from) => self.in_line(*from).for_each(|n| self.paint_look(pen, n, at(self.card(n - from), r), on)),
-            Row::Add(_) | Row::AsTheme | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => {
+            Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => {
                 let (sign, text) = match &self.rows[i] {
-                    Row::AsTheme => ("↺", "As in the theme".to_string()),
                     Row::SaveTheme => ("+", "Save the colors as a theme".into()),
                     Row::SaveLook => ("+", "Save how it looks now".into()),
                     Row::LookBack => ("↺", "Back to the look before".into()),
@@ -1798,7 +1870,6 @@ impl Panel {
                 Row::Add(s) => format!("Add {}", s.key),
                 Row::Bind(keys, what) => format!("{keys} = {what}"),
                 Row::Mix(part) => format!("{} {:.0}", MIXES[*part].0, self.mixing.as_ref().map_or(0.0, |(_, hsl)| hsl[*part])),
-                Row::AsTheme => "As in the theme".into(),
                 Row::SaveTheme => "Save the colors as a theme".into(),
                 Row::Looks(from) => self.in_line(*from).map(|n| format!("{}{}{}", if n == self.look { ">" } else { "" }, self.looks[n], if self.worn == Some(n) { "!" } else { "" })).collect::<Vec<_>>().join(", "),
                 Row::AllPapers(many) => format!("All {many} pictures"),
@@ -1843,7 +1914,7 @@ impl Panel {
                 Spot::Press(i) if mark(*i) => "press".into(),
                 Spot::Remove(i) if mark(*i) => "remove".into(),
                 Spot::What(i) if mark(*i) => "what".into(),
-                Spot::Reset(i) if mark(*i) => "reset".into(),
+                Spot::Reset => "reset".into(),
                 _ => return None,
             };
             Some((r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2, name))
@@ -2044,7 +2115,6 @@ mod tests {
         assert_eq!(write(&mut p, "-3"), None);
         assert!(p.edit.is_some() && p.says.as_ref().is_some_and(|(_, wrong)| *wrong));
         assert_eq!(write(&mut p, "3"), set("gaps", "3"));
-        assert_eq!(p.key(Key::Delete), set("gaps", "8"), "back to the usual");
         let mut p = panel("resolution");
         // what is best has a number, and isn't there twice
         assert_eq!(p.choices(settings::find("resolution").unwrap()).iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["1920x1080  (best)", "1280x720"]);
@@ -2082,7 +2152,7 @@ mod tests {
     fn colours_are_mixed() {
         let mut p = panel("accent");
         assert_eq!(p.key(Key::Choose), None);
-        assert_eq!(p.rows.len(), 5);
+        assert_eq!(p.rows.len(), 4);
         let Some(Choice::Set("accent", first)) = p.key(Key::Side(1)) else { panic!() };
         assert_ne!(first, "#9fd8ff");
         // grey and back again doesn't lose the colour
@@ -2092,8 +2162,10 @@ mod tests {
         p.key(Key::Move(2));
         p.key(Key::Choose);
         assert_eq!(write(&mut p, "ff0000"), set("accent", "#ff0000"));
-        p.key(Key::End);
-        assert_eq!(p.key(Key::Choose), set("accent", ""));
+        // it goes back to what the theme says, and to the list it came from
+        p.config = p.config.with("accent", "#ff0000").unwrap();
+        assert_eq!((p.key(Key::Delete), p.key(Key::Choose)), (None, Some(Choice::Reset(Reset::Of(vec!["accent"])))));
+        assert!(p.mixing.is_none());
     }
 
     #[test]
@@ -2147,10 +2219,26 @@ mod tests {
         assert_eq!((p.page, p.query.as_str()), (3, ""));
         // back to what it was at first, and the switches at the top
         let mut p = panel("gap between");
-        assert!(!p.spots.iter().any(|(_, s)| matches!(s, Spot::Reset(_))));
+        assert_eq!(at(&mut p, Spot::Reset, 3), None);
+        assert!(p.pick.is_none() && p.says.as_ref().is_some_and(|(_, wrong)| !wrong), "there is nothing to do");
         p.config.look.gaps = 3;
         p.fill();
-        assert_eq!(at(&mut p, Spot::Reset(0), 3), set("gaps", "8"));
+        let back = |which| Some(Choice::Reset(which));
+        assert_eq!((at(&mut p, Spot::Reset, 3), at(&mut p, Spot::Pick(0), 3)), (None, back(Reset::Of(vec!["gaps"]))));
+        // a click beside the list, and one on the button again, only close it
+        for other in [Spot::Row(0), Spot::Reset] {
+            at(&mut p, Spot::Reset, 3);
+            assert!(p.resetting() && at(&mut p, other, 3).is_none() && !p.resetting());
+        }
+        // with the keyboard; everything asks first, and Enter twice is not enough
+        assert_eq!((p.key(Key::Delete), p.key(Key::Move(1)), p.key(Key::Choose), p.key(Key::Choose)), (None, None, None, None));
+        assert!(!p.resetting());
+        assert_eq!((p.key(Key::Delete), p.key(Key::Move(1)), p.key(Key::Choose), p.key(Key::Move(1)), p.key(Key::Choose)), (None, None, None, None, back(Reset::All)));
+        p.config.look.radius = 3;
+        p.go_to("Windows");
+        p.key(Key::Delete);
+        assert_eq!(p.pick.as_ref().unwrap().all.iter().map(|(_, says)| says.as_str()).collect::<Vec<_>>(), ["The page Windows  (2 changed)", "Everything  (2 changed)"]);
+        assert!(p.back() && !p.resetting());
         assert_eq!(at(&mut p, Spot::Top("descriptions"), 9), set("descriptions", "off"));
     }
 

@@ -12,6 +12,7 @@ use crate::{
     frame, launch,
     motion::Run,
     panel::Panel,
+    resets::Reset,
     share::What,
     shell::Wm,
     text::{CH, CW, Fonts, fit, text_cols},
@@ -111,6 +112,7 @@ pub enum Choice {
     SaveTheme(String),
     /// a look to put on, or `save` and a name
     Look(String),
+    Reset(Reset),
     EditConfig,
     /// a text that was copied before
     Clip(Arc<str>),

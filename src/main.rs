@@ -38,6 +38,7 @@ mod players;
 mod places;
 mod quick;
 mod render;
+mod resets;
 mod rules;
 mod screencopy;
 mod session;

@@ -119,8 +119,8 @@ def test_panel_by_keyboard(n):
     n.keys("super", "comma")
     write(n, "sigil"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "my own = desk"), n.keys("enter")
     assert "signature = my own = desk" in saved(n)
-    n.keys("delete")
-    assert "signature = 雪風" in saved(n)
+    n.keys("delete"), n.keys("enter")
+    assert not any(l.startswith("signature") for l in saved(n)), saved(n)
     n.keys("esc"), n.keys("esc")
     n.settle()
 
@@ -157,7 +157,7 @@ def test_own_colours_become_a_theme(n):
     n.keys("super", "comma")
     write(n, "accent"), n.keys("enter")
     assert rows(n)[1].startswith("* Hue"), rows(n)
-    n.keys("end"), n.keys("up"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "ff0000"), n.keys("enter")
+    n.keys("end"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "ff0000"), n.keys("enter")
     assert "accent = #ff0000" in saved(n)
     n.keys("esc"), n.keys("esc"), n.keys("tab"), n.keys("end")
     write_name = lambda name: (n.keys("enter"), write(n, name), n.keys("enter"))
@@ -172,7 +172,7 @@ def test_own_colours_become_a_theme(n):
     n.until(lambda: value(n, "Accent") == "#00ff00", "the theme to be read again")
     write(n, "accent"), n.keys("enter"), n.keys("right")
     assert any(l.startswith("accent = #") for l in saved(n))
-    n.keys("end"), n.keys("enter")
+    n.keys("delete"), n.keys("enter")
     assert "accent =" in saved(n) or not any(l.startswith("accent") for l in saved(n)), saved(n)
     assert value(n, "Accent") == "#00ff00", rows(n)
 
@@ -284,12 +284,42 @@ def test_pick_from_a_list(n):
     n.msg("do", "set", "bar_workspaces", "7")
     mark(n, "Workspaces shown")
     press(n, "reset")
-    assert "bar_workspaces = 5" in saved(n) and "reset" not in buttons(n), buttons(n)
+    assert buttons(n)[-3:] == ["pick Only Workspaces shown", "pick The page Bar  (1 changed)", "pick Everything  (4 changed)"], buttons(n)
+    press(n, "pick Only Workspaces shown")
+    assert "bar_workspaces = 7" not in saved(n) and value(n, "Workspaces shown") == "5", saved(n)
     # the switch for the lines under the settings, which makes room for more
     tall = lambda: n.menu()[4][1] - n.menu()[3][1]
     before = tall()
     press(n, "top descriptions")
     assert "descriptions = off" in saved(n) and (before, tall()) == (56, 34), (before, tall())
+
+
+def test_reset(n):
+    """one button for all of it: a page, everything, and the way back; a screen nobody can read never stays"""
+    before = saved(n)
+    for key, value_ in dict(gaps=20, radius=4, signature="me", icons_size=96).items():
+        n.msg("do", "set", key, str(value_))
+    mine = saved(n)
+    n.msg("do", "settings windows"), n.still()
+    press(n, "reset"), press(n, "pick The page Windows  (2 changed)")
+    get = lambda key: n.msg("get", key).strip().split(" = ")[-1]
+    assert (get("gaps"), get("radius"), get("signature"), get("icons_size")) == ("8", "10", "me", "96"), saved(n)
+    # taken back, word for word, and only once
+    press(n, "reset"), press(n, "pick Undo the last reset")
+    assert saved(n) == mine
+    press(n, "reset")
+    assert not any("Undo" in b for b in buttons(n)), buttons(n)
+    # everything asks first
+    press(n, next(b for b in buttons(n) if b.startswith("pick Everything")))
+    assert saved(n) == mine
+    press(n, "pick No, leave it as it is")
+    assert saved(n) == mine
+    config(n).write_text("scale = 1.5\n" + config(n).read_text())
+    n.until(lambda: get("scale") == "1.5", "the scale"), n.still()
+    press(n, "reset"), press(n, next(b for b in buttons(n) if b.startswith("pick Everything"))), press(n, "pick Yes, shortcuts and programs too"), n.still()
+    assert (get("gaps"), get("signature"), get("icons_size"), get("scale")) == ("8", "雪風", "64", "1") and not any(l.startswith("start") for l in saved(n)), saved(n)
+    assert "Keep the screen like this?" in n.msg("state")
+    assert (n.dir / "home/.local/state/runewm/before-reset").read_text().count("\n") > len(before)
 
 
 def test_sound_page(n):

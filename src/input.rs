@@ -38,6 +38,7 @@ use crate::{
     lens::Zoom,
     looks,
     menu::{Choice, Key, Kind, Menu, Power},
+    resets::{self, Reset},
     panel::{Around, Panel},
     quick::Level,
     motion::Run,
@@ -548,6 +549,21 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// Settings go back to how they were at first, or that is taken back.
+    fn reset(&mut self, which: &Reset) {
+        let done = resets::plan(which).and_then(|new| {
+            let then = Config::parse(&new).0;
+            // nobody should end up with a screen they can't read
+            for key in RISKY {
+                if then.value(key) != self.config.value(key) {
+                    self.try_out(key);
+                }
+            }
+            resets::carry_out(which, new)
+        });
+        self.settle(done);
+    }
+
     /// Puts a whole look on, or saves the one there is.
     fn wear(&mut self, name: &str) {
         let done = match name.split_once(' ') {
@@ -582,6 +598,7 @@ impl Rune {
             Choice::Lines(key, lines) => return self.settle(self.config.save_lines(key, lines).map_err(place)),
             Choice::SaveTheme(name) => return self.settle(self.config.save_theme(name)),
             Choice::Look(name) => return self.wear(&name.clone()),
+            Choice::Reset(which) => return self.reset(which),
             Choice::Forget(which) => return self.forget_clip(which.clone()),
             Choice::Remember => {
                 self.change("clips", "50");
@@ -594,7 +611,7 @@ impl Rune {
         self.close_menu();
         self.leave_bar();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
             Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
