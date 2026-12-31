@@ -88,6 +88,8 @@ struct Pixels {
 pub struct Icon {
     pub id: u32,
     pub title: String,
+    /// of the input method
+    ime: bool,
     to: String,
     path: String,
     menu: Option<String>,
@@ -160,10 +162,11 @@ async fn look(bus: &Connection) -> Tray {
         let size = SIZE.load(Relaxed);
         let picture = |kind: &str| pixels(&about, kind, size);
         let title = ["Title", "Id"].iter().find_map(|k| get::<String>(&about, k).filter(|t| !t.is_empty())).unwrap_or_default();
+        let ime = get::<String>(&about, "Id").is_some_and(|id| id == "Fcitx");
         let menu = get::<OwnedObjectPath>(&about, "Menu").map(|p| p.to_string()).filter(|p| p != "/" && p != "/NO_DBUSMENU");
         let urgent = if status == "NeedsAttention" { picture("AttentionIcon") } else { None };
         let icon = Icon {
-            id, title, to: to.into(), path: path.into(), only_menu: get(&about, "ItemIsMenu").unwrap_or(false), pixels: urgent.or_else(|| picture("Icon")), menu,
+            id, title, ime, to: to.into(), path: path.into(), only_menu: get(&about, "ItemIsMenu").unwrap_or(false), pixels: urgent.or_else(|| picture("Icon")), menu,
         };
         if let Some((_, part)) = tray.open.filter(|(open, _)| *open == id)
             && let Some(menu) = &icon.menu
@@ -257,6 +260,22 @@ pub fn shrink(data: &[u8], w: i32, h: i32, size: i32) -> Vec<u8> {
     out
 }
 
+/// Paints a picture in one colour. What was darker in it stands back, or a letter on a tile would be nothing but a tile.
+fn one_hue(data: &mut [u8], bgr: [u8; 3]) {
+    let dots = data.as_chunks_mut::<4>().0;
+    // blue, green and red, as bright as they look
+    let light = |d: &[u8; 4]| (d[0] as u32 * 11 + d[1] as u32 * 59 + d[2] as u32 * 30) * 255 / (d[3] as u32 * 100);
+    let (low, high) = dots.iter().filter(|d| d[3] > 200).map(light).fold((255, 0), |(low, high), l| (low.min(l), high.max(l)));
+    for dot in dots {
+        let mut a = dot[3] as u32;
+        if a > 0 && high > low + 50 {
+            let part = (light(dot).clamp(low, high) - low) * 255 / (high - low);
+            a = a * (80 + part * 175 / 255) / 255;
+        }
+        *dot = [bgr[0], bgr[1], bgr[2], 255].map(|c| (c as u32 * a / 255) as u8);
+    }
+}
+
 /// The file of an icon with this name.
 pub fn find(name: &str, own: Option<PathBuf>) -> Option<PathBuf> {
     find_in(name, own, &["48x48", "48", "64x64", "scalable", "symbolic", "32x32", "32", "24x24", "24", "22x22", "22", "128x128", "256x256", "16x16", "16"])
@@ -347,16 +366,14 @@ impl Rune {
         // most of them are on the right
         let hues = crate::bar::dress(look, 0.85);
         let [_, r, g, b] = hues.text.to_be_bytes();
+        self.ui.signs.ime_icon = self.tray.icons.iter().find(|i| i.ime).map(|i| i.id);
         self.ui.signs.tray = self.tray.icons.iter().map(|icon| {
             let mut canvas = Canvas::new(own, own);
             match &icon.pixels {
                 Some(p) if p.data.len() == canvas.data().len() => {
                     let mut data = p.data.clone();
                     if p.mono || look.tray_theme {
-                        for dot in data.as_chunks_mut::<4>().0 {
-                            let a = dot[3] as u32;
-                            *dot = [(b as u32 * a / 255) as u8, (g as u32 * a / 255) as u8, (r as u32 * a / 255) as u8, a as u8];
-                        }
+                        one_hue(&mut data, [b, g, r]);
                     }
                     canvas.fill(data);
                 }
@@ -449,6 +466,18 @@ mod tests {
     #[test]
     fn labels_without_marks() {
         assert_eq!((label("_Open"), label("a__b _c"), label("x\ny")), ("Open".into(), "a_b c".into(), "x y".to_string()));
+    }
+
+    #[test]
+    fn a_letter_on_a_tile_can_be_read() {
+        // red, white and nothing at all
+        let mut tile = [[59, 26, 228, 255], [255, 255, 255, 255], [0, 0, 0, 0]].concat();
+        one_hue(&mut tile, [200, 100, 50]);
+        assert_eq!(tile, [[62, 31, 15, 80], [200, 100, 50, 255], [0, 0, 0, 0]].concat());
+        // a shape without anything in it is as bright as the text
+        let mut shape = [[30, 30, 30, 255], [15, 15, 15, 128]].concat();
+        one_hue(&mut shape, [200, 100, 50]);
+        assert_eq!(shape, [[200, 100, 50, 255], [100, 50, 25, 128]].concat());
     }
 
     #[test]

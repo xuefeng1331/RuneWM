@@ -236,9 +236,9 @@ impl Rune {
     }
 
     pub fn renew_clips(&mut self) {
-        let items = self.clips.items(self.clips_most());
+        let (items, now) = (self.clips.items(self.clips_most()), self.time());
         if let Some(menu) = self.ui.menu.as_mut().filter(|m| m.kind == crate::menu::Kind::Clips) {
-            menu.other(items);
+            menu.other(items, &self.config.look, now);
             self.queue_redraw();
         }
     }

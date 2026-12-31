@@ -109,11 +109,9 @@ def test_panel_by_keyboard(n):
     n.keys("enter"), n.keys("ctrl", "u"), write(n, "99"), n.keys("enter")
     assert any(r.startswith("wrong ") for r in rows(n)) and any(r == "typing 99|" for r in rows(n)), rows(n)
     assert "gaps = 17" in saved(n)
-    # one step back at a time
+    # only what is open on top of them keeps the settings open, and not what was looked for
     n.keys("esc")
-    assert not any("typing" in r for r in rows(n))
-    n.keys("esc")
-    assert len(rows(n)) > 4
+    assert n.menu() and not any("typing" in r for r in rows(n))
     n.keys("esc")
     assert not n.menu()
     n.keys("super", "comma")
@@ -159,7 +157,7 @@ def test_own_colours_become_a_theme(n):
     assert rows(n)[1].startswith("* Hue"), rows(n)
     n.keys("end"), n.keys("enter"), n.keys("ctrl", "u"), write(n, "ff0000"), n.keys("enter")
     assert "accent = #ff0000" in saved(n)
-    n.keys("esc"), n.keys("esc"), n.keys("tab"), n.keys("end")
+    n.keys("esc"), n.keys("ctrl", "u"), n.keys("tab"), n.keys("end")
     write_name = lambda name: (n.keys("enter"), write(n, name), n.keys("enter"))
     assert "* Save the colors" in str(rows(n)), rows(n)
     write_name("berry")
@@ -283,12 +281,19 @@ def test_pick_from_a_list(n):
     n.still()
     press(n, "pick fade")
     assert "open = fade" in saved(n) and not any(r.startswith("list") for r in rows(n)), rows(n)
-    # typing looks through it, a click beside it changes nothing
+    # nothing can be written there: letters go to the line they begin, and a click beside it changes nothing
     n.keys("enter"), write(n, "po")
-    assert "list of 1: pop" in rows(n), rows(n)
+    assert "list of 8: pop" in rows(n) and not any("typing" in r for r in rows(n)), rows(n)
     press(n, "page Bar")
     assert "open = fade" in saved(n) and value(n, "Place") == "top", rows(n)
+    press(n, "page Animations")
+    mark(n, "Windows appear")
+    n.keys("enter"), write(n, "sl"), n.keys("enter")
+    assert "open = slide" in saved(n), saved(n)
+    n.keys("enter"), n.keys("esc")
+    assert n.menu() and not any(r.startswith("list") for r in rows(n)), rows(n)
     # one that isn't as it was at first goes back with a click
+    press(n, "page Bar")
     n.msg("do", "set", "bar_workspaces", "7")
     mark(n, "Workspaces shown")
     press(n, "reset")

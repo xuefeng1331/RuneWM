@@ -1,17 +1,17 @@
 //! What opens over everything: apps, windows, settings, power, and the small menus of the bar.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::HashMap, sync::Arc, time::Duration};
 
 use smithay::{input::keyboard::{Keysym, ModifiersState}, utils::{Logical, Point}};
 
 use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
-    config::{AppIcons, AppsView, Config, Effect, Lists, Look, MenuAt, MenuMark, PowerLook, PowerView, WindowsOf, WindowsView},
+    config::{AppIcons, AppsView, Config, Effect, LinesGo, Lists, Look, MenuAt, MenuMark, PowerLook, PowerView, WindowsOf, WindowsView},
     control::{self, TileStyle},
     drops::Act,
     frame, launch,
-    motion::Run,
+    motion::{Run, ease},
     panel::Panel,
     resets::Reset,
     share::What,
@@ -224,6 +224,70 @@ impl Item {
     }
 }
 
+/// A line of a menu, whose place in what is shown it is, and where it is in the picture.
+type Row<'a> = (usize, Cow<'a, Item>, Px);
+
+/// Lines left a list, or came to it.
+struct Flow {
+    run: Run,
+    /// those that left, where they were
+    gone: Vec<(Px, Item)>,
+    /// how far each line that is seen now was from its place; nothing for new ones
+    from: Vec<Option<(i32, i32)>>,
+    /// what the menu took of the screen
+    was: Px,
+}
+
+impl Flow {
+    /// The way to the new places begins once the old lines are nearly gone.
+    const TURN: f32 = 0.45;
+
+    fn moved(&self, now: Duration) -> f32 {
+        let t = self.run.at(now);
+        ease(if self.gone.is_empty() { t } else { ((t - Self::TURN) / (1.0 - Self::TURN)).clamp(0.0, 1.0) })
+    }
+
+    /// How much of the line at this place among those that left is gone. One goes after the other.
+    fn left(&self, n: usize, now: Duration) -> f32 {
+        let from = 0.3 * n as f32 / self.gone.len().max(1) as f32;
+        ((self.run.at(now) - from) / 0.35).clamp(0.0, 1.0)
+    }
+}
+
+/// A text of which a part from 0 to 1 is gone; its other letters stay where they are.
+fn worn(text: &str, gone: f32, how: LinesGo, magic: &[char]) -> String {
+    if gone <= 0.0 || how == LinesGo::Slide {
+        return text.into();
+    }
+    let all = text_cols(text).max(1) as f32;
+    let mut at = 0;
+    text.chars().flat_map(|ch| {
+        let wide = crate::text::char_cols(ch).max(0) as usize;
+        at += wide;
+        // each letter has a moment of its own, always the same one
+        let dice = (at as u32).wrapping_mul(0x9E37_79B9) >> 16;
+        let since = match how {
+            LinesGo::Wipe => gone - (1.0 - at as f32 / all) * 0.8,
+            _ => gone - (dice % 100) as f32 / 100.0 * 0.6,
+        };
+        let instead = match since {
+            s if s <= 0.0 => None,
+            s if s < 0.25 && !magic.is_empty() => Some(magic[(dice as usize + (s * 40.0) as usize) % magic.len()]),
+            _ => Some(' '),
+        };
+        std::iter::repeat_n(instead.unwrap_or(ch), if instead.is_some() { wide } else { 1 })
+    }).collect()
+}
+
+impl Item {
+    /// The line while it goes, or comes.
+    fn worn(&self, gone: f32, how: LinesGo, magic: &[char]) -> Self {
+        let part = |text: &str| worn(text, gone, how, magic);
+        let half = gone > 0.5 && how != LinesGo::Slide;
+        Self { label: part(&self.label), note: if half { String::new() } else { part(&self.note) }, icon: if half { ' ' } else { self.icon }, ..self.clone() }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
     Type(char),
@@ -320,6 +384,7 @@ pub struct Menu {
     pulls: Option<usize>,
     /// what was where before the lines changed, and when that was
     before: (Vec<(Px, String)>, Duration),
+    flow: Option<Flow>,
     pub picture: Picture,
     pub open: Run,
     /// shows how things come or go (true) while it is being chosen
@@ -339,7 +404,7 @@ impl Menu {
         let mut menu = Self {
             kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
-            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None, before: Default::default(),
+            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None, before: Default::default(), flow: None,
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
@@ -527,11 +592,12 @@ impl Menu {
     }
 
     /// Other lines for the same menu; what was typed stays, and the mark as far as it can.
-    pub fn other(&mut self, items: Vec<Item>) {
-        let at = self.at;
+    pub fn other(&mut self, items: Vec<Item>, look: &Look, now: Duration) {
+        let (at, was) = (self.at, self.seen_rows());
         (self.base, self.items) = (items.len(), items);
         self.search();
         self.mark(at);
+        self.flows(was, self.rect, look, now);
     }
 
     /// Whether what is typed looks for a line.
@@ -580,11 +646,11 @@ impl Menu {
     const DROP: i32 = 480;
 
     /// Shows what is there now, with the mark where it was.
-    pub fn renew(&mut self, (title, items): (String, Vec<Item>), screen: Px, now: Duration) {
+    pub fn renew(&mut self, (title, items): (String, Vec<Item>), screen: Px, look: &Look, now: Duration) {
         if (&title, &items) == (&self.title, &self.items) {
             return;
         }
-        let was = self.laid();
+        let (was, before) = (self.laid(), (self.seen_rows(), self.rect));
         // whatever is marked stays marked, even if others came or went above it
         let marked = self.items.get(self.at).map(|i| (i.label.clone(), i.form == Form::Line));
         let (at, top, wrote) = (self.at, self.top, self.asks_for_text());
@@ -602,6 +668,61 @@ impl Menu {
             }
             self.before.1 = now;
         }
+        self.flows(before.0, before.1, look, now);
+    }
+
+    /// Every line that can be seen, and where in the picture.
+    fn seen_rows(&self) -> Vec<(Px, Item)> {
+        (0..self.rows).filter_map(|row| Some((self.spot(row), self.item(self.top + row)?.clone()))).collect()
+    }
+
+    /// Lets lines go and come one by one, if this is still the same list, only shorter or longer.
+    fn flows(&mut self, mut was: Vec<(Px, Item)>, rect: Px, look: &Look, now: Duration) {
+        let rows = self.seen_rows();
+        let many = was.len();
+        let from: Vec<_> = rows.iter().map(|(at, item)| {
+            let same = was.iter().position(|(_, i)| (&i.label, i.icon) == (&item.label, item.icon))?;
+            let (old, _) = was.remove(same);
+            Some((old.loc.x - at.loc.x, old.loc.y - at.loc.y))
+        }).collect();
+        let stayed = from.iter().flatten().count();
+        if self.set.lines_go == LinesGo::Off || rows.len() == many || stayed == 0 {
+            return;
+        }
+        let time = look.menu_time as u32 * if was.is_empty() { 1 } else { 5 } / if was.is_empty() { 1 } else { 2 };
+        self.flow = Some(Flow { run: Run::new(now, time, look), gone: was, from, was: rect });
+    }
+
+    /// Where it is on the screen now, on its way to `rect`.
+    pub fn shown(&self, now: Duration) -> Px {
+        let (Some(flow), to) = (&self.flow, self.rect) else { return self.rect };
+        // frames of letters grow by whole letters
+        let (one, far) = (if self.rim.1 > 0 { CH } else { 1 }, flow.was.size.h - to.size.h);
+        let left = (far as f32 * (1.0 - flow.moved(now)) / one as f32).round() as i32 * one;
+        let part = if far == 0 { 0.0 } else { left as f32 / far as f32 };
+        px(to.loc.x, to.loc.y + ((flow.was.loc.y - to.loc.y) as f32 * part).round() as i32, to.size.w, to.size.h + left)
+    }
+
+    /// The lines as they are to be painted, those that are leaving among them.
+    fn painted(&self, magic: &[char], now: Duration) -> Vec<Row<'_>> {
+        let how = self.set.lines_go;
+        let mut out: Vec<Row> = self.shown.iter().enumerate().skip(self.top).take(self.rows).enumerate()
+            .map(|(row, (place, i))| (place, Cow::Borrowed(&self.items[*i]), self.spot(row))).collect();
+        let Some(flow) = &self.flow else { return out };
+        let aside = |r: Px, gone: f32| if how == LinesGo::Slide { px(r.loc.x + (r.size.w as f32 * gone * gone) as i32, r.loc.y, r.size.w, r.size.h) } else { r };
+        let there = flow.moved(now);
+        for ((_, item, at), from) in out.iter_mut().zip(&flow.from) {
+            match from {
+                Some((x, y)) => at.loc += Point::from(((*x as f32 * (1.0 - there)).round() as i32, (*y as f32 * (1.0 - there)).round() as i32)),
+                None => {
+                    *item = Cow::Owned(item.worn(1.0 - there, how, magic));
+                    *at = aside(*at, 1.0 - there);
+                }
+            }
+        }
+        let gone = flow.gone.iter().enumerate().map(|(n, (at, item))| (at, item, flow.left(n, now))).filter(|(.., gone)| *gone < 1.0);
+        out.extend(gone.map(|(at, item, gone)| (usize::MAX, Cow::Owned(item.worn(gone, how, magic)), aside(*at, gone))));
+        out
     }
 
     /// Becomes the menu of another part of the bar, at the same place.
@@ -957,19 +1078,21 @@ impl Menu {
         // it never leaves what can be seen
         let (first, last) = (self.cell(self.top), self.cell(self.top + self.rows - 1));
         mark.loc.y = mark.loc.y.clamp(first.loc.y, last.loc.y.max(first.loc.y)) - self.down();
-        let lines: Vec<(usize, &Item)> = self.shown.iter().enumerate().skip(self.top).take(self.rows)
-            .map(|(place, i)| (place, &self.items[*i])).collect();
-        let texts: Vec<_> = lines.iter().map(|(place, item)| (place, item.form, item.icon, &item.label, &item.note)).collect();
-        let place = (mark.loc.x, mark.loc.y, self.rect.size.w, self.rect.size.h);
-        let what = (look.stamp, &self.query, &self.title, self.at, place, texts, self.shown.len(), self.rows, self.icons.len(), self.sure);
+        self.flow.take_if(|flow| flow.run.over(now));
         // painted aside, because it needs the rest of the menu to look at
         let mut picture = std::mem::take(&mut self.picture);
+        let lines = self.painted(&if self.flow.is_some() { look.magic() } else { Vec::new() }, now);
+        let texts: Vec<_> = lines.iter().map(|(place, item, at)| (place, item.form, item.icon, &item.label, &item.note, at.loc.x, at.loc.y)).collect();
+        let high = self.shown(now).size.h;
+        let place = (mark.loc.x, mark.loc.y, self.rect.size.w, high);
+        let what = (look.stamp, &self.query, &self.title, self.at, place, texts, self.shown.len(), self.rows, self.icons.len(), self.sure);
         picture.show(what, || {
-            let inside = self.paint(&lines, mark, look, fonts);
+            let inside = self.paint(&lines, high - 2 * self.rim.1, mark, look, fonts);
             frame::framed(inside, &self.title, None, look, fonts)
         });
+        drop(lines);
         self.picture = picture;
-        self.glide.2.is_some_and(|run| !run.over(now))
+        self.flow.is_some() || self.glide.2.is_some_and(|run| !run.over(now))
     }
 
     fn mark_at(&self, now: Duration) -> Px {
@@ -1024,16 +1147,16 @@ impl Menu {
         }
     }
 
-    fn paint(&self, lines: &[(usize, &Item)], mark: Px, look: &Look, fonts: &mut Fonts) -> Canvas {
+    fn paint(&self, lines: &[Row], high: i32, mark: Px, look: &Look, fonts: &mut Fonts) -> Canvas {
         let t = &look.theme;
         let w = self.wide();
-        let mut c = frame::sheet(look, w, self.rect.size.h - 2 * self.rim.1);
+        let mut c = frame::sheet(look, w, high);
         let bright = self.set.mark == MenuMark::Invert;
         let marked = if bright { t.accent } else { mix(t.surface, t.accent, 0.2) };
         // tiles that are filled hide what is behind them
         let tiled = |i: &Item| matches!(i.form, Form::Tile(_) | Form::Button);
-        let backs = |c: &mut Canvas, fonts: &mut Fonts| for (row, (_, item)) in lines.iter().enumerate().filter(|(_, (_, i))| tiled(i)) {
-            control::paint_back(c, fonts, item, self.spot(row), self.round(8), look);
+        let backs = |c: &mut Canvas, fonts: &mut Fonts| for (_, item, r) in lines.iter().filter(|(_, i, _)| tiled(i)) {
+            control::paint_back(c, fonts, item, *r, self.round(8), look);
         };
         let (style, on_tile) = (self.set.control.style, self.item(self.at).is_some_and(tiled));
         if on_tile && style == TileStyle::Letters && self.item(self.at).is_some_and(|i| i.form != Form::Button) {
@@ -1055,8 +1178,7 @@ impl Menu {
                 let title = fit(&self.title, (w - 2 * PAD) / CW);
                 c.text(fonts, (w - text_cols(&title) * CW) / 2, self.head - CH - 2, &title, t.text, true);
             }
-            for (row, (place, item)) in lines.iter().enumerate() {
-                let r = self.spot(row);
+            for (place, item, r) in lines {
                 let below = if self.set.power_names { 86 } else { 48 };
                 let (on, middle, size) = (*place == self.at, r.loc.x + r.size.w / 2, (r.size.h - below).min(r.size.w - 8).max(8));
                 let (label, front) = if self.sure == Some(*place) { ("Sure?", t.alert) } else { (item.label.as_str(), if on && bright { ink(t.accent) } else if on { t.text } else { t.dim }) };
@@ -1113,15 +1235,18 @@ impl Menu {
                 _ => String::new(),
             };
             let says = fit(&says, (right - left) / CW);
-            let tall = self.rect.size.h - 2 * self.rim.1 - self.head;
+            let tall = high - self.head;
             c.text(fonts, (w - text_cols(&says) * CW) / 2, self.head + (tall - CH) / 2, &says, t.dim, false);
         }
-        for (row, (place, item)) in lines.iter().enumerate() {
-            let r = self.spot(row);
+        for (place, item, r) in lines {
+            let (r, item) = (*r, item.as_ref());
             let (y, on) = (r.loc.y + (r.size.h - CH) / 2, *place == self.at && item.can_be_marked());
+            // a line on its way out takes what it says along
+            let aside = if self.cells.0 == 1 && self.places.is_empty() { r.loc.x - PAD } else { 0 };
+            let (left, right) = (left + aside, right + aside);
             if tiled(item) {
                 // all buttons of a row have names, or none of them
-                let named = lines.iter().enumerate().map(|(row, (_, i))| (self.spot(row), i)).filter(|(s, i)| s.loc.y == r.loc.y && i.form == Form::Button).all(|(s, i)| control::named(i, s.size.w));
+                let named = lines.iter().filter(|(_, i, s)| s.loc.y == r.loc.y && i.form == Form::Button).all(|(_, i, s)| control::named(i, s.size.w));
                 control::paint(&mut c, fonts, item, r, (on, named), look);
                 continue;
             }

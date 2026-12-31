@@ -228,12 +228,12 @@ impl XwmHandler for Rune {
 
     fn maximize_request(&mut self, _: XwmId, window: X11Surface) {
         if let Some(id) = self.x11_id(&window) {
-            self.set_maximized(id, true);
+            self.maximize_for_app(id, true);
         }
     }
     fn unmaximize_request(&mut self, _: XwmId, window: X11Surface) {
         if let Some(id) = self.x11_id(&window) {
-            self.set_maximized(id, false);
+            self.maximize_for_app(id, false);
         }
     }
     fn fullscreen_request(&mut self, _: XwmId, window: X11Surface) {

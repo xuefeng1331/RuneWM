@@ -250,7 +250,8 @@ if "player" in WHICH:
 
 # ---- an input method
 FCITX = "org.fcitx.Fcitx.Controller1"
-METHODS = [("keyboard-us", "Keyboard - English", "en"), ("unikey", "Unikey", "vi"), ("pinyin", "Pinyin", "拼"), ("wubi", "Wubi", "五笔")]
+# id, name, a few letters, language
+METHODS = [("keyboard-us", "Keyboard - English", "en", "en"), ("unikey", "Unikey", "", "vi"), ("pinyin", "Pinyin", "拼", "zh_CN"), ("wubi", "Wubi", "五笔", "zh_CN")]
 
 
 class Fcitx(dbus.service.Object):
@@ -267,7 +268,7 @@ class Fcitx(dbus.service.Object):
     @dbus.service.method(FCITX, in_signature="s", out_signature="sssa{sv}a(sssssssbsa{sv})")
     def FullInputMethodGroupInfo(self, name):
         more = dbus.Dictionary({}, signature="sv")
-        return name, "unikey", "us", more, [(id, name, name, "", label, "", "", True, "", more) for id, name, label in METHODS]
+        return name, "unikey", "us", more, [(id, name, name, "", label, language, "", True, "", more) for id, name, label, language in METHODS]
 
     @dbus.service.method(FCITX, in_signature="s")
     def SetCurrentIM(self, id):
@@ -414,11 +415,14 @@ if "tray" in WHICH:
     menu = Menu(BUS, "/Menu")
     about = lambda **more: {SNI: {"Id": "fake", "Title": "Fake program", "Status": "Active", "Menu": O("/Menu"), **more}}
     icons = [Icon("/StatusNotifierItem", **about(IconPixmap=picture)), OnlyMenu("/ayatana", **about(Title="Zed", IconName="no-such-icon"))]
+    if "ime" in WHICH:
+        # Fcitx puts an icon of its own there
+        icons.append(Icon("/fcitx", **about(Id="Fcitx", Title="Input Method", IconPixmap=picture)))
 
     def register(owner):
         if owner:
             watcher = BUS.get_object("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher", introspect=False)
-            for service in [BUS.get_unique_name(), "/ayatana"]:
+            for service in [BUS.get_unique_name(), "/ayatana", "/fcitx"][:len(icons)]:
                 watcher.RegisterStatusNotifierItem(service, dbus_interface="org.kde.StatusNotifierWatcher", signature="s", ignore_reply=True)
 
     BUS.watch_name_owner("org.kde.StatusNotifierWatcher", register)

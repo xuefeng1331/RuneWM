@@ -605,10 +605,10 @@ impl XdgShellHandler for Rune {
     }
 
     fn maximize_request(&mut self, surface: ToplevelSurface) {
-        self.client_wants(&surface, |w| w.maximized = true, |s, id| s.set_maximized(id, true));
+        self.client_wants(&surface, |w| w.maximized = true, |s, id| s.maximize_for_app(id, true));
     }
     fn unmaximize_request(&mut self, surface: ToplevelSurface) {
-        self.client_wants(&surface, |w| w.maximized = false, |s, id| s.set_maximized(id, false));
+        self.client_wants(&surface, |w| w.maximized = false, |s, id| s.maximize_for_app(id, false));
     }
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _: Option<WlOutput>) {
         self.client_wants(&surface, |w| w.fullscreen = true, |s, id| s.set_fullscreen(id, true));

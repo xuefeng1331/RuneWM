@@ -150,8 +150,8 @@ struct Pick {
     /// the marked line, as a place in `shown`; without one, what was typed counts
     at: Option<usize>,
     top: usize,
-    /// nothing else is allowed
-    strict: bool,
+    /// the letters that were typed to get to a line, where nothing can be written
+    begins: String,
     /// what each line does if this is the list of what can go back; nothing leaves all as it is
     resets: Vec<Option<Reset>>,
     open: Option<Run>,
@@ -163,7 +163,7 @@ impl Pick {
     fn look_for(&mut self, text: &str) {
         let text = text.trim().to_lowercase();
         self.shown = (0..self.all.len()).filter(|i| text.is_empty() || [&self.all[*i].0, &self.all[*i].1].iter().any(|t| t.to_lowercase().contains(&text))).collect();
-        self.at = (self.strict && !self.shown.is_empty()).then_some(0);
+        self.at = None;
         self.top = 0;
     }
 
@@ -172,6 +172,33 @@ impl Pick {
         if many > 0 {
             let at = self.at.map_or(if by > 0 { 0 } else { many - 1 }, |at| (at as i32 + by).rem_euclid(many));
             self.mark(at as usize);
+        }
+    }
+
+    fn page(&mut self, by: i32) {
+        if !self.shown.is_empty() {
+            self.mark((self.at.unwrap_or(0) as i32 + by * Self::MOST as i32).clamp(0, self.shown.len() as i32 - 1) as usize);
+        }
+    }
+
+    /// Goes to the next line that begins with what was typed, or at least has it in it.
+    fn jump(&mut self, letter: char) {
+        let letter = letter.to_lowercase().to_string();
+        let find = |text: &str, from: usize| {
+            let says = |line: &usize| self.all[self.shown[*line]].1.to_lowercase();
+            let around = || (0..self.shown.len()).map(|n| (n + from) % self.shown.len());
+            around().find(|line| says(line).starts_with(text)).or_else(|| around().find(|line| says(line).contains(text)))
+        };
+        let more = format!("{}{letter}", self.begins);
+        // the same letter again is the next line with it, and one that leads nowhere begins anew
+        let next = self.at.map_or(0, |at| at + 1);
+        let (begins, at) = match find(&more, self.at.unwrap_or(0)).filter(|_| more != letter) {
+            Some(at) => (more, Some(at)),
+            None => (letter.clone(), find(&letter, next)),
+        };
+        self.begins = begins;
+        if let Some(at) = at {
+            self.mark(at);
         }
     }
 
@@ -430,7 +457,7 @@ impl Panel {
 
     fn offer_all(&mut self, all: Vec<(String, Option<Reset>)>) {
         let (all, resets): (Choices, _) = all.into_iter().map(|(says, which)| ((String::new(), says), which)).unzip();
-        self.pick = Some(Pick { shown: (0..all.len()).collect(), all, at: Some(0), top: 0, strict: true, resets, open: None });
+        self.pick = Some(Pick { shown: (0..all.len()).collect(), all, at: Some(0), top: 0, begins: String::new(), resets, open: None });
         self.lay();
     }
 
@@ -867,7 +894,7 @@ impl Panel {
 
     // ---- what the keyboard does
 
-    /// One step back; false when there is nothing left to go back from.
+    /// Closes what is open in here; false when it is all of it that should close.
     pub fn back(&mut self) -> bool {
         self.stamp += 1;
         self.says = None;
@@ -880,12 +907,6 @@ impl Panel {
             self.fill();
             self.mark(self.rows.iter().position(|r| *r == Row::One(s)).unwrap_or(0), 1);
             self.stay();
-            return true;
-        }
-        if !self.query.is_empty() {
-            self.query.clear();
-            (self.at, self.top) = (0, 0);
-            self.fill();
             return true;
         }
         false
@@ -915,10 +936,16 @@ impl Panel {
         if self.edit.is_some() {
             return self.typed(key);
         }
-        if self.resetting() {
-            match (key, &mut self.pick) {
-                (Key::Move(by), Some(pick)) => pick.step(by),
-                (Key::Choose | Key::Type(' '), _) => return self.take_reset(),
+        if let Some(pick) = &mut self.pick {
+            match key {
+                Key::Move(by) => pick.step(by),
+                Key::Page(by) => pick.page(by),
+                Key::Home => pick.mark(0),
+                Key::End => pick.mark(pick.shown.len().saturating_sub(1)),
+                Key::Choose if pick.resets.is_empty() => return self.commit(),
+                Key::Choose | Key::Type(' ') if !pick.resets.is_empty() => return self.take_reset(),
+                Key::Type(c) if pick.resets.is_empty() => pick.jump(c),
+                Key::Erase | Key::Clear => pick.begins.clear(),
                 _ => self.pick = None,
             }
             self.lay();
@@ -979,9 +1006,7 @@ impl Panel {
             return None;
         }
         if let (Some(pick), Key::Page(by)) = (&mut self.pick, key) {
-            if !pick.shown.is_empty() {
-                pick.mark((pick.at.unwrap_or(0) as i32 + by * Pick::MOST as i32).clamp(0, pick.shown.len() as i32 - 1) as usize);
-            }
+            pick.page(by);
             self.lay();
             return None;
         }
@@ -1218,7 +1243,7 @@ impl Panel {
             // the keys are on Enter
             Row::Bind(_, what) if by > 0 => {
                 self.edit = Some(Edit::new(&what, true));
-                self.offer(keys::ideas(), &what, false);
+                self.offer(keys::ideas(), &what);
                 None
             }
             _ => None,
@@ -1232,12 +1257,12 @@ impl Panel {
     }
 
     /// Opens the list under the field.
-    fn offer(&mut self, all: Choices, now: &str, strict: bool) {
+    fn offer(&mut self, all: Choices, now: &str) {
         if all.is_empty() {
             return self.lay();
         }
         let at = all.iter().position(|(v, _)| v == now);
-        let mut pick = Pick { shown: (0..all.len()).collect(), all, at: None, top: 0, strict, resets: Vec::new(), open: None };
+        let mut pick = Pick { shown: (0..all.len()).collect(), all, at: None, top: 0, begins: String::new(), resets: Vec::new(), open: None };
         if let Some(at) = at {
             pick.mark(at);
             // with some of what comes after it
@@ -1280,10 +1305,10 @@ impl Panel {
                 _ => {
                     let (all, now) = (self.choices(s), self.value(s));
                     let now = self.place_of(&all, s, &now).map_or(now, |at| all[at].0.clone());
-                    let strict = !matches!(s.what, What::Ideas(_) | What::Pick(_)) || s.live && !Me::knows(s.key);
-                    let text = if strict { self.says_of(s, &now) } else { now.clone() };
-                    self.edit = Some(Edit { all: true, ..Edit::new(&text, false) });
-                    self.offer(all, &now, strict);
+                    if s.what.can_be_written() {
+                        self.edit = Some(Edit { all: true, ..Edit::new(&now, false) });
+                    }
+                    self.offer(all, &now);
                 }
             },
             Row::Line(s, n) => {
@@ -1336,7 +1361,7 @@ impl Panel {
                     _ => (String::new(), Vec::new()),
                 };
                 self.edit = Some(Edit::new(&start, false));
-                self.offer(ideas, "", false);
+                self.offer(ideas, "");
             }
             Row::Bind(keys, what) => self.listen = Some((Some(keys), what)),
             Row::SaveTheme | Row::SaveLook => self.edit = Some(Edit::new("", false)),
@@ -1378,9 +1403,14 @@ impl Panel {
 
     /// Takes what was typed or picked, if it is any good.
     fn commit(&mut self) -> Option<Choice> {
-        let edit = self.edit.as_ref()?;
         let picked = self.pick.as_ref().and_then(|p| p.all.get(*p.shown.get(p.at?)?)).map(|(value, _)| value.clone());
-        let (text, what) = (picked.unwrap_or_else(|| edit.text().trim().to_string()), edit.what);
+        let what = self.edit.as_ref().is_some_and(|e| e.what);
+        let Some(text) = picked.or_else(|| Some(self.edit.as_ref()?.text().trim().to_string())) else {
+            // a list with nothing marked in it
+            self.pick = None;
+            self.lay();
+            return None;
+        };
         let done = match self.rows.get(self.at)?.clone() {
             Row::One(s) => self.set(s.key, &text),
             Row::Line(s, n) => {
@@ -1437,7 +1467,7 @@ impl Panel {
         self.says = None;
         let mut done = None;
         // looking into a list changes nothing; what was typed counts
-        if self.edit.as_ref().is_some_and(|e| !e.fresh) && !self.pick.as_ref().is_some_and(|p| p.strict) {
+        if self.edit.as_ref().is_some_and(|e| !e.fresh) {
             if let Some(pick) = &mut self.pick {
                 pick.at = None;
             }
@@ -1456,11 +1486,12 @@ impl Panel {
             pick.at = Some(n);
             return if self.resetting() { self.take_reset() } else { self.commit() };
         }
-        if self.resetting() {
-            // looking into a list changes nothing
+        if self.edit.is_none() && self.pick.is_some() {
+            // looking into a list changes nothing, and a second click on what opened it closes it
+            let opener = if self.resetting() { Spot::Reset } else { Spot::Field(self.at) };
             self.pick = None;
             self.lay();
-            if spot == Spot::Reset {
+            if spot == opener {
                 return None;
             }
         }
@@ -1475,7 +1506,7 @@ impl Panel {
                 return None;
             }
             // looking into a list changes nothing
-            if edit.fresh || self.pick.as_ref().is_some_and(|p| p.strict) || spot == Spot::Remove(self.at) {
+            if edit.fresh || spot == Spot::Remove(self.at) {
                 (self.edit, self.pick) = (None, None);
                 self.lay();
             } else {
@@ -1889,12 +1920,24 @@ impl Panel {
                 pen.count(&value, end - 60, y, if hot(Spot::Field(i)) { t.accent } else { front }, on);
             }
             What::Text | What::Lines => pen.field(c, &value, s.empty, edit, on),
-            _ if edit.is_some() => pen.field(c, "", "", edit, true),
             _ => {
                 let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
                 pen.sign(end(false), "‹", hot(Spot::Less(i)), on);
                 pen.sign(end(true), "›", hot(Spot::More(i)), on);
                 let field = Self::between(r);
+                let arrow = |pen: &mut Pen| pen.c.text(pen.fonts, field.loc.x + field.size.w - 2 * CW, y, "▾", quiet(&t), false);
+                if s.what.can_be_written() {
+                    // the sign says that there are ideas, too
+                    // with room for the sign
+                    pen.field(field, &fit(&self.says_of(s, &value), field.size.w / CW - 5), s.empty, edit, on);
+                    if edit.is_none() {
+                        arrow(pen);
+                    }
+                    return;
+                }
+                if self.pick.is_some() && on && !self.resetting() {
+                    pen.c.ring(field, 7, 1, |_, _| t.accent);
+                }
                 pen.c.round(field, 7, if hot(Spot::Field(i)) { t.raised } else { mix(t.surface, t.raised, 0.6) });
                 let dots = if s.what == What::Theme { 3 } else { 0 };
                 // the sign at the end says that there is a list
@@ -1907,7 +1950,7 @@ impl Panel {
                         pen.c.round(px(after + 8 + n as i32 * 16, r.loc.y + ROW / 2 - 6, 12, 12), 6, colour);
                     }
                 }
-                pen.c.text(pen.fonts, field.loc.x + field.size.w - 2 * CW, y, "▾", quiet(&t), false);
+                arrow(pen);
             }
         }
     }
@@ -2202,7 +2245,7 @@ mod tests {
         }
         assert_eq!(p.edit.as_ref().unwrap().text(), "雪c");
         assert!(p.back() && p.edit.is_none(), "one step back leaves it as it was");
-        assert!(p.back() && p.query.is_empty() && !p.back());
+        assert!(!p.back(), "a search alone keeps nothing open");
     }
 
     #[test]
@@ -2304,34 +2347,44 @@ mod tests {
     fn lists_to_pick_from() {
         let mut p = panel("windows appear");
         p.key(Key::Choose);
-        assert!(p.pick.as_ref().is_some_and(|l| l.strict && l.at == Some(0) && l.shown.len() == Effect::NAMES.len()));
+        assert!(p.edit.is_none() && p.pick.as_ref().is_some_and(|l| l.at == Some(0) && l.shown.len() == Effect::NAMES.len()));
         assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("open", "unroll")));
-        // the first letter takes the place of what was there, and looks through the list
+        // nothing can be written there: letters go to the line that begins with them, and the list stays whole
+        let marked = |p: &Panel| p.pick.as_ref().map(|l| l.all[l.shown[l.at.unwrap()]].0.clone()).unwrap();
         p.key(Key::Choose);
-        "fa".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
-        assert_eq!(p.pick.as_ref().unwrap().shown.len(), 1);
+        "sl".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!((marked(&p).as_str(), p.edit.is_none(), p.pick.as_ref().unwrap().shown.len()), ("slide", true, Effect::NAMES.len()));
+        // one that leads nowhere begins anew, and the same one again is the next line with it
+        "xf".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
         assert_eq!(p.key(Key::Choose), set("open", "fade"));
         assert!(p.pick.is_none() && p.edit.is_none());
-        // nothing of that name: it says so and stays
+        // one step back closes the list, the next one the settings
         p.key(Key::Choose);
-        "xyz".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
-        assert_eq!((p.key(Key::Choose), p.edit.is_some(), p.back(), p.pick.is_none()), (None, true, true, true));
-        // where anything goes, what was typed counts
+        assert!(p.back() && p.pick.is_none() && !p.back());
         let mut p = panel("font");
         p.key(Key::Choose);
-        "a mon".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
-        assert_eq!(p.key(Key::Choose), set("font", "a mon"));
-        p.key(Key::Choose);
-        "a m".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
-        assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("font", "A Mono")));
+        p.key(Key::Type('a'));
+        assert_eq!((marked(&p).as_str(), p.key(Key::Choose)), ("A Mono", set("font", "A Mono")));
         // the mouse, and a click elsewhere changes nothing
         p.key(Key::Choose);
         let (r, spot) = *p.spots.iter().find(|(_, s)| *s == Spot::Pick(1)).unwrap();
         p.point_at(p.at((r.loc.x + 9, r.loc.y + 9)));
         assert_eq!((p.hot, p.click(r.loc.x + 9)), (Some(spot), set("font", "A Mono")));
+        for (_ , other) in [(0, Spot::Field(0)), (1, Spot::Page(2))] {
+            p.key(Key::Choose);
+            assert!(p.pick.is_some());
+            p.point_at(p.spots.iter().position(|(_, s)| *s == other));
+            assert_eq!((p.click(20), p.pick.is_none(), p.edit.is_none()), (None, true, true));
+        }
+        assert_eq!(p.page, 2);
+        // where anything goes, what was typed counts, and finds what is like it
+        let mut p = panel("snowflakes");
         p.key(Key::Choose);
-        p.point_at(p.spots.iter().position(|(_, s)| *s == Spot::Page(2)));
-        assert_eq!((p.click(20), p.page, p.pick.is_none()), (None, 2, true));
+        "x y".chars().for_each(|c| assert_eq!(p.key(Key::Type(c)), None));
+        assert_eq!(p.key(Key::Choose), set("snow_letters", "x y"));
+        p.key(Key::Choose);
+        p.key(Key::Type('♥'));
+        assert_eq!((p.pick.as_ref().unwrap().shown.len(), p.key(Key::Move(1)), p.key(Key::Choose)), (1, None, set("snow_letters", "♥ ♡ ·")));
     }
 
     #[test]

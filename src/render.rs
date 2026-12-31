@@ -514,6 +514,7 @@ impl Rune {
         if self.redraw != Redraw::Queued {
             return;
         }
+        self.look_below();
         // changes made while drawing ask for another frame
         self.redraw = Redraw::Waiting { again: false };
         match self.render() {
@@ -815,8 +816,9 @@ impl Rune {
                 out.extend(pen.portrait(&mut ui.shots, wm, id, r, there));
             }
             // it goes back to where it came from
-            let course = pen.course(way, menu.rect, menu.button, Some(menu.demo.map_or(menu.open, |d| d.3)));
-            pen.appear(effect, course, &menu.picture.buffer, menu.rect, t, &mut out);
+            let area = menu.shown(now);
+            let course = pen.course(way, area, menu.button, Some(menu.demo.map_or(menu.open, |d| d.3)));
+            pen.appear(effect, course, &menu.picture.buffer, area, t, &mut out);
             // switching windows is quick; the screen shouldn't flicker for it
             if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_)) {
                 shade = shade.max(if menu.demo.is_some() { 1.0 } else { t });

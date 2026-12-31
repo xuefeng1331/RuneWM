@@ -111,6 +111,11 @@ impl Run {
         Self { start: self.start.saturating_sub(gone), ..self }
     }
 
+    /// The same, but it waits so many milliseconds first.
+    pub fn later(self, millis: u64) -> Self {
+        Self { start: self.start + Duration::from_millis(if self.seconds > 0.0 { millis } else { 0 }), ..self }
+    }
+
     /// A number that is its own, and stays the same.
     pub fn dice(&self) -> u32 {
         self.start.as_millis() as u32

@@ -73,6 +73,8 @@ named!(TitleBold { Active = "active", Always = "always", Never = "never" });
 named!(ShadowOf { All = "all", Active = "active", Floating = "floating" });
 named!(/// The frame of menus, notifications and widgets.
     PanelFrame { Same = "same", Round = "round", Square = "square", Double = "double", Retro = "retro", Own = "own" });
+named!(/// How a line leaves a list: its letters turn into runes first, or go from the last to the first, or all of it moves aside.
+    LinesGo { Crumble = "crumble", Wipe = "wipe", Slide = "slide", Off = "off" });
 named!(Degrees { Celsius = "celsius", Fahrenheit = "fahrenheit" });
 named!(NoteClick { Open = "open", Close = "close" });
 named!(Buttons { Icons = "icons", Dots = "dots", Text = "text", Off = "off" });
@@ -860,6 +862,8 @@ pub struct Lists {
     /// how high a line is
     pub row: i32,
     pub mark: MenuMark,
+    /// how lines leave a list, and come to it
+    pub lines_go: LinesGo,
     pub letter: String,
     /// how dark the screen gets behind a menu, percent
     pub dim: i32,
@@ -912,7 +916,7 @@ pub struct Lists {
 impl Default for Lists {
     fn default() -> Self {
         Self {
-            row: 34, mark: MenuMark::Panel, letter: "›".into(), dim: 45,
+            row: 34, mark: MenuMark::Panel, lines_go: LinesGo::Crumble, letter: "›".into(), dim: 45,
             apps_view: AppsView::List, apps_rows: 12, apps_columns: 5, apps_width: 600, apps_at: MenuAt::Middle, apps_icons: AppIcons::Off,
             apps_icon_size: 48, apps_notes: false, apps_order: AppOrder::Name, apps_first: String::new(), apps_hidden: String::new(),
             apps_more: false, apps_sums: true, apps_commands: true, apps_web: String::new(), apps_prompt: String::new(),
@@ -1516,7 +1520,7 @@ fields! {
     "workspace_marker" => look.bars.marker, "workspace_empty" => look.bars.empty, "workspace_size" => look.bars.slot,
     "workspace_colors" => look.bars.workspace_colors, "bar_pad" => look.bars.pad, "bar_tips_after" => look.bars.tips_after, "bar_hide_after" => look.bars.hide_after,
     "workspace_letters" => look.workspace_letters,
-    "menu_row" => look.lists.row, "menu_mark" => look.lists.mark, "menu_letter" => look.lists.letter, "menu_dim" => look.lists.dim,
+    "menu_row" => look.lists.row, "menu_mark" => look.lists.mark, "menu_lines" => look.lists.lines_go, "menu_letter" => look.lists.letter, "menu_dim" => look.lists.dim,
     "apps_view" => look.lists.apps_view, "apps_rows" => look.lists.apps_rows, "apps_columns" => look.lists.apps_columns, "apps_width" => look.lists.apps_width,
     "apps_at" => look.lists.apps_at, "apps_icons" => look.lists.apps_icons, "apps_icon_size" => look.lists.apps_icon_size, "apps_notes" => look.lists.apps_notes,
     "apps_order" => look.lists.apps_order, "apps_first" => look.lists.apps_first, "apps_hidden" => look.lists.apps_hidden, "apps_more" => look.lists.apps_more,

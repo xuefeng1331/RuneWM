@@ -233,6 +233,7 @@ impl Rune {
         }
         if let Some(menu) = &self.ui.menu {
             let _ = writeln!(out, "menu {:?} {}", menu.kind, rect(menu.rect));
+            let _ = writeln!(out, "menu-shown {}", rect(menu.shown(self.time())));
             for (i, (x, y, text)) in menu.lines().into_iter().enumerate() {
                 let _ = writeln!(out, "menu-row{i} {x} {y} {text}");
             }

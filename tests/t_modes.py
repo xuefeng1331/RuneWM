@@ -40,6 +40,28 @@ def test_new_tile_over_a_maximized_one(n):
     assert "maximized" not in flags(n)["c"], flags(n)
 
 
+def test_tiles_that_ask_for_all_of_it(n):
+    """many programs remember that they were maximized; the next time this may not hide the other windows"""
+    n.app("a")
+    # both before it is there and afterwards
+    n.app("b", "--maximized")
+    wins = n.settle()
+    assert "maximized" not in str(flags(n)) and len({(w.x, w.w) for w in wins}) == 2, wins
+    # what is asked for because of a click is another thing
+    n.click(*n.window("b").middle)
+    n.msg("do", "focus left")
+    c = n.app("c", "--button")
+    n.settle()
+    n.click(*n.window("c").middle)
+    n.until(lambda: "maximized" in flags(n)["c"], "the button of the program to work")
+    n.click(*n.window("c").middle)
+    n.until(lambda: "maximized" not in flags(n)["c"], "it to go back")
+    # and a window that floats covers whatever it wants
+    n.msg("do", "set window_mode free")
+    n.app("d", "--maximized")
+    n.until(lambda: "maximized" in flags(n)["d"], "it to be maximized")
+
+
 def test_free_windows(n):
     for name in "abcd":
         n.app(name, "--fixed", "500x300")

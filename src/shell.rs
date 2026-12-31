@@ -49,6 +49,8 @@ pub struct Win {
     pub minimized: bool,
     /// a dialog or a warning: over everything else
     pub above: bool,
+    /// somebody clicked or typed into it, so what it asks for now is what the user wants
+    pub used: bool,
     /// the user wants it over everything else, whatever it is
     pub top: bool,
     /// percent, if a rule has its own idea of it
@@ -232,6 +234,12 @@ impl Wm {
     }
     pub fn get_mut(&mut self, id: u64) -> Option<&mut Win> {
         self.wins.iter_mut().find(|w| w.id == id)
+    }
+    /// The user did something in it.
+    pub fn touch(&mut self, id: u64) {
+        if let Some(win) = self.get_mut(id) {
+            win.used = true;
+        }
     }
     pub fn id_of(&self, surface: &WlSurface) -> Option<u64> {
         self.wins.iter().find(|w| w.window.wl_surface().as_deref() == Some(surface)).map(|w| w.id)
@@ -583,7 +591,8 @@ impl Rune {
         let Waiting { window, fullscreen, maximized } = &self.wm.waiting[i];
         let window = window.clone();
         let rule = self.rule_for(&window);
-        let (fullscreen, maximized) = (*fullscreen || rule.fullscreen, *maximized || rule.maximize);
+        let (fullscreen, asked) = (*fullscreen || rule.fullscreen, *maximized || rule.maximize);
+        let mut maximized = asked;
         let (area, room) = (self.usable(), self.room());
         let ws = rule.workspace.unwrap_or(self.wm.ws);
         let mut alone = Alone::Same;
@@ -593,6 +602,7 @@ impl Rune {
             let mut tree = self.wm.trees[ws].clone();
             let floats = self.floats(&window, &rule);
             let tiled = !floats && self.add_tile(&mut tree, 0, ws, self.split_target(ws), area);
+            maximized &= !tiled || rule.maximize;
             if tiled || maximized {
                 alone = self.alone(tree.ids().len(), tree.kind() == Tiling::Tabs, maximized);
             }
@@ -612,7 +622,8 @@ impl Rune {
         toplevel.with_pending_state(|s| {
             s.size = size;
             s.bounds = Some(geo.content(px(0, 0, area.w * CW, area.h * CH)).size);
-            for (state, on) in [(Tl::Fullscreen, fullscreen), (Tl::Maximized, maximized)] {
+            // one that asked and won't be hears yes first and no once it is there, or it would never notice
+            for (state, on) in [(Tl::Fullscreen, fullscreen), (Tl::Maximized, asked)] {
                 if on { s.states.set(state) } else { s.states.unset(state) };
             }
             for edge in [Tl::TiledLeft, Tl::TiledRight, Tl::TiledTop, Tl::TiledBottom] {
@@ -675,6 +686,8 @@ impl Rune {
             floating = !self.add_tile(&mut tree, id, ws, target, area);
             self.wm.trees[ws] = tree;
         }
+        // many apps remember that they were maximized once, and a new tile would hide all others
+        let maximized = maximized && (floating || rule.maximize);
         // a dialog belongs to its window, and a rule knows better
         let alone = floating && parent.is_none() && pocket.is_none() && !is_dialog(&window);
         let known = self.places.of(&app_id(&window)).filter(|_| self.config.float_remember && alone && rule.at.is_none() && rule.size.is_none());
@@ -688,7 +701,7 @@ impl Rune {
         let look = own.as_deref().unwrap_or(&self.config.look);
         let geo = Geo::of(look);
         let mut win = Win {
-            above: self.stays_above(&window), top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
+            above: self.stays_above(&window), used: false, top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
             open: (look.opens() != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
@@ -1269,6 +1282,13 @@ impl Rune {
         if let Some(win) = self.wm.get_mut(id) {
             win.maximized = on;
             self.arrange();
+        }
+    }
+
+    /// The same, but it was the app that asked. A tile nobody has touched yet only remembers how it was the last time.
+    pub fn maximize_for_app(&mut self, id: u64, on: bool) {
+        if self.wm.get(id).is_some_and(|w| !on || w.floating || w.used) {
+            self.set_maximized(id, on);
         }
     }
 

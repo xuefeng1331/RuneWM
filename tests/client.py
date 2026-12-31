@@ -18,6 +18,7 @@ a.add_argument("--loose", action="store_true", help="the child window doesn't ke
 a.add_argument("--late", action="store_true", help="the child only says whose it is once it is open")
 a.add_argument("--fullscreen", action="store_true")
 a.add_argument("--maximized", action="store_true")
+a.add_argument("--button", action="store_true", help="a click maximizes it, and the next one goes back")
 a.add_argument("--menu", help="x,y in the window where a right-click style menu opens on any click")
 a.add_argument("--blink", type=float, help="hides after this many seconds and comes back as long after")
 a.add_argument("--grow", help="WxH taken after a second")
@@ -102,6 +103,8 @@ def on_activate(app):
             pop.popup()
 
     click.connect("pressed", pressed)
+    if args.button:
+        click.connect("released", lambda *_: win.unmaximize() if win.is_maximized() else win.maximize())
     if args.menu:
         for i in range(8):
             act = Gio.SimpleAction(name=f"entry{i}")

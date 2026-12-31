@@ -965,7 +965,12 @@ impl Rune {
                     this.held_keys.insert(code);
                     FilterResult::Intercept(Some(if repeat { Held::Again(action) } else { Held::Action(action) }))
                 }
-                None => FilterResult::Forward,
+                None => {
+                    if let Some(id) = this.wm.focused().filter(|_| sym.is_some_and(|s| !s.is_modifier_key())) {
+                        this.wm.touch(id);
+                    }
+                    FilterResult::Forward
+                }
             }
         });
         let caps = self.keyboard.modifier_state().caps_lock;
@@ -1320,6 +1325,13 @@ impl Rune {
         self.queue_redraw();
     }
 
+    /// Finds out whether a window came, went or grew under a pointer that stands still.
+    pub fn look_below(&mut self) {
+        if self.drag.is_none() && !self.holds_desk() && self.hit(self.pointer.current_location()) != self.hover {
+            self.pointer_moved();
+        }
+    }
+
     /// Something moved under a pointer that stood still.
     pub fn pointer_moved(&mut self) {
         // the window that slid under it must not take the keyboard
@@ -1395,6 +1407,7 @@ impl Rune {
             }
             if let Some(id) = self.window_at(&hit) {
                 self.focus(id);
+                self.wm.touch(id);
             } else if let Hit::App(surface, _) = &hit
                 && let Some(layer) = self.layer_of(&crate::handlers::root_of(surface))
                 && layer.can_receive_keyboard_focus()

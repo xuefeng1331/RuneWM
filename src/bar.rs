@@ -65,6 +65,8 @@ pub struct Signs {
     pub ime: String,
     /// with what they are called
     pub tray: Vec<(u32, Rc<Canvas>, String)>,
+    /// the one of them that is the input method's
+    pub ime_icon: Option<u32>,
     /// an icon and the name of the network; nothing on a computer without any
     pub net: Option<(char, String)>,
     /// whether it is on, and what is connected
@@ -366,7 +368,12 @@ impl Ui {
                 let on = wm.focused();
                 (here.iter().map(|w| Button(BarPart::Window(w.id), w.title(), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
             }
-            Module::Tray => (self.signs.tray.iter().map(|(id, icon, _)| Picture(BarPart::Tray(*id), icon.clone())).collect(), None),
+            Module::Tray => {
+                // the input method has a part of its own, and two buttons for one thing are one too many
+                let twice = !self.signs.ime.is_empty() && look.modules.iter().flatten().any(|m| *m == Module::Ime);
+                let own = self.signs.ime_icon.filter(|_| twice);
+                (self.signs.tray.iter().filter(|(id, ..)| Some(*id) != own).map(|(id, icon, _)| Picture(BarPart::Tray(*id), icon.clone())).collect(), None)
+            }
             Module::Clock if side => (format(&look.clock_side)?.split_whitespace().map(|w| Text(w.into(), t.text, true)).collect(), Some(BarPart::Clock)),
             Module::Clock => (vec![Text(format(&look.clock)?, t.text, true)], Some(BarPart::Clock)),
             Module::Cpu => {

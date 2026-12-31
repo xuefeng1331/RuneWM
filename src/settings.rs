@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Degrees, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{Align, Degrees, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, LinesGo, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     control::TileStyle,
     dock::{DockAgain, DockAt, DockHide, DockIcons, DockLook, DockMarks, DockOpen, DockStart},
@@ -31,6 +31,14 @@ pub enum What {
     Refresh,
     /// it can be there many times
     Lines,
+}
+
+impl What {
+    /// Whether anything goes. Everything else is only picked from its list.
+    pub fn can_be_written(self) -> bool {
+        use List::*;
+        !matches!(self, Self::Switch | Self::Names(_) | Self::Theme | Self::Resolution | Self::Refresh | Self::Pick(Fonts | Themes | Cursors | Speakers | Microphones))
+    }
 }
 
 /// What there is to pick from, found on the computer.
@@ -537,6 +545,7 @@ pub const PAGES: &[Page] = &[
             s("menu_open", "Menus appear", Names(Effect::OR_SAME), "Also this window, the app list and the power menu").when(MOVES),
             s("menu_close", "Menus disappear", Names(Effect::OR_SAME), "How a menu goes away").when(MOVES),
             s("menu_from", "Menus come from", Names(Way::NAMES), "Auto is the side where the button is that opens it").when(MOVES),
+            s("menu_lines", "Lines leave a list", Names(LinesGo::NAMES), "Such as notifications that you clear").when(MOVES),
             s("notes_open", "Notifications appear", Names(Effect::OR_SAME), "How a new notification comes in").when(MOVES),
             s("notes_close", "Notifications disappear", Names(Effect::OR_SAME), "How it goes away").when(MOVES),
             s("notes_from", "Notifications come from", Names(Way::NAMES), "Auto is the side of the screen they are at").when(MOVES),
@@ -1202,6 +1211,10 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("new_place", "after") => "after the active one",
         ("new_place", "first") => "to the front",
         ("new_place", "last") => "to the end",
+        ("menu_lines", "crumble") => "turn into runes",
+        ("menu_lines", "wipe") => "letter by letter",
+        ("menu_lines", "slide") => "move aside",
+        ("menu_lines", "off") => "at once",
         ("menu_mark", "panel") => "on a panel",
         ("menu_mark", "line") => "a line beside it",
         ("menu_mark", "letter") => "a letter in front",

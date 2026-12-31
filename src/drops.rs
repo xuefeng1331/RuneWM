@@ -223,9 +223,15 @@ impl Rune {
             BarPart::Clock => self.calendar_items(),
             BarPart::System => ("Your computer".into(), self.system_items()),
             BarPart::Media => self.media_items(),
-            BarPart::Ime => ("Input method".into(), self.methods.all.iter().map(|m| {
-                line(' ', m.name.clone(), if m.id == self.methods.now { "in use" } else { "" }, Act::Method(m.id.clone()))
-            }).collect()),
+            BarPart::Ime => {
+                let mut out: Vec<Item> = self.methods.all.iter().map(|m| {
+                    line(' ', m.name.clone(), if m.id == self.methods.now { "in use" } else { "" }, Act::Method(m.id.clone()))
+                }).collect();
+                if in_path("fcitx5-configtool") {
+                    out.push(line('\u{f0493}', "Set up", "", Act::Run("fcitx5-configtool".into())));
+                }
+                ("Input method".into(), out)
+            }
             BarPart::Tray(id) => self.tray_items(id),
             _ => Default::default(),
         }
@@ -756,7 +762,7 @@ impl Rune {
         }
         let (room, now) = (self.drop_room(part), self.time());
         if let Some(menu) = &mut self.ui.menu {
-            menu.renew(new, room, now);
+            menu.renew(new, room, &self.config.look, now);
         }
     }
 

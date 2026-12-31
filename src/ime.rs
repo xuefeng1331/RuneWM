@@ -38,7 +38,7 @@ pub enum Wish {
     Toggle,
 }
 
-/// name, its own name, icon, label, language, addon, can be set up, layout, more
+/// id, name, its own name, icon, label, language, addon, can be set up, layout, more
 type Entry = (String, String, String, String, String, String, String, bool, String, Props);
 
 async fn look(bus: &Connection) -> Methods {
@@ -50,7 +50,11 @@ async fn look(bus: &Connection) -> Methods {
     let group: String = call(bus, NAME, PATH, CONTROLLER, "CurrentInputMethodGroup", &()).await.unwrap_or_default();
     let full: zbus::Result<(String, String, String, Props, Vec<Entry>)> = call(bus, NAME, PATH, CONTROLLER, "FullInputMethodGroupInfo", &(group.as_str(),)).await;
     let all = match full {
-        Ok((.., all)) => all.into_iter().map(|e| Method { id: e.0, name: e.1, label: e.4 }).collect(),
+        Ok((.., all)) => all.into_iter().map(|e| {
+            // some have no letters of their own, but all know their language, such as vi or zh_CN
+            let label = if e.4.is_empty() { e.5.split('_').next().unwrap_or_default().into() } else { e.4 };
+            Method { id: e.0, name: e.1, label }
+        }).collect(),
         // an older one
         Err(_) => {
             let few: zbus::Result<(String, Vec<(String, String)>)> = call(bus, NAME, PATH, CONTROLLER, "InputMethodGroupInfo", &(group,)).await;

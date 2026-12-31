@@ -307,6 +307,14 @@ def test_music_and_letters(n):
     assert "* Keyboard - English in use" in lines(n), lines(n)
     line(n, "Unikey")
     asked(n, "use unikey")
+    # its own icon would be a second button for the same thing
+    icons = lambda: sum(k.startswith("bar-tray") for k in (n.state(), n.raw)[1])
+    has(n, "tray"), time.sleep(.3)
+    assert icons() == 2, n.raw
+    n.msg("do", "set part_ime off")
+    n.until(lambda: icons() == 3, "it to come back once ours is gone")
+    n.msg("do", "set part_ime right")
+    n.until(lambda: icons() == 2, "one button again")
     n.click(*n.bar("ime"), RIGHT)
     asked(n, "toggle")
     # switched behind our back, as Ctrl+Space does: the sign follows once the key is up
@@ -370,6 +378,44 @@ def test_notifications(n):
     n.until(lambda: not any("A letter" in l for l in lines(n)), "it to go from the list")
     line(n, "Clear all")
     shows(n, "All quiet")
+
+
+def test_lines_leave_one_by_one(n):
+    """what is cleared goes line by line, and all of it can be used meanwhile"""
+    has(n, "notifications")
+    n.msg("do", "set quiet on")
+    for i in range(5):
+        subprocess.run(["/usr/bin/notify-send", "-a", "Mail", f"Letter {i}", "from somebody"], env=n.env, check=True)
+    n.click(*n.bar("notifications"))
+    shows(n, "Letter 4"), n.still()
+    n.msg("do", "set animations on"), n.msg("do", "set menu_time 1000"), n.still()
+    high = lambda: int(n.raw_line("menu-shown")[4])
+    tall, before = high(), time.time()
+    line(n, "Clear all")
+    # the lines are gone for the mouse and the keyboard at once, and for the eye they go little by little
+    assert not any("Letter" in l for l in lines(n)) and high() == tall, (lines(n), high(), tall)
+    seen = {tall}
+    while "moving true" in n.msg("state"):
+        seen.add(high())
+        assert time.time() - before < 5, "it never stands still"
+    assert len(seen) > 5 and sorted(seen)[0] == high() < tall, seen
+    # in the middle of it a new one may come, and the menu may close
+    subprocess.run(["/usr/bin/notify-send", "-a", "Mail", "Letter 6"], env=n.env, check=True)
+    shows(n, "Letter 6")
+    line(n, "Clear all")
+    subprocess.run(["/usr/bin/notify-send", "-a", "Mail", "Letter 7"], env=n.env, check=True)
+    shows(n, "Letter 7")
+    n.keys("esc")
+    n.until(lambda: not n.menu(), "it to close")
+    # every way there is works, and so does none
+    for way in ["wipe", "slide", "off"]:
+        n.msg("do", f"set menu_lines {way}")
+        n.click(*n.bar("notifications"))
+        n.still(), line(n, "Clear all")
+        if way == "off":
+            assert high() < tall and not any("Letter" in l for l in lines(n)), lines(n)
+        n.keys("esc")
+        subprocess.run(["/usr/bin/notify-send", "-a", "Mail", "Another letter"], env=n.env, check=True)
 
 
 def test_calendar_and_system(n):
@@ -516,7 +562,7 @@ def test_right_click_on_the_bar(n):
     assert any(t.endswith("Place top") for *_, t in n.menu()), n.menu()
 
 
-for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_looks_of_the_bar, test_tips, test_menu_below_its_part, test_tray_gets_dressed]:
+for test in [test_every_place_and_style, test_small_screen, test_sound, test_network, test_bluetooth, test_music_and_letters, test_tray, test_notifications, test_lines_leave_one_by_one, test_looks_of_the_bar, test_tips, test_menu_below_its_part, test_tray_gets_dressed]:
     test.nest = dict(config=NEW + FULL, before=ALL)
 test_calendar_and_system.nest = dict(config=NEW)
 test_places_of_parts.nest = dict(config=NEW)

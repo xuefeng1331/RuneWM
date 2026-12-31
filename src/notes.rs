@@ -667,7 +667,12 @@ impl Rune {
             ("list", _) => self.open_menu(crate::menu::Kind::Drop(crate::ui::BarPart::Notifications)),
             ("clear", _) => {
                 let all: Vec<u32> = self.ui.notes.iter().map(|n| n.id()).filter(|id| *id != TRIAL).collect();
+                let before = self.ui.notes_gone.len();
                 all.into_iter().for_each(|id| self.drop_note(id, Gone::Dismissed));
+                // one after the other
+                for (card, n) in self.ui.notes_gone.iter_mut().skip(before).zip(0..) {
+                    card.run = card.run.later(n * 70);
+                }
             }
             ("dismiss", Some(id)) => self.drop_note(id, Gone::Dismissed),
             ("click", Some(id)) => self.click_note(id, NotePart::Body),
