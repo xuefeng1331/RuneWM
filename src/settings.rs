@@ -1087,7 +1087,12 @@ pub fn template(value: impl Fn(&str) -> Vec<String>) -> String {
     let mut out = String::from("# RuneWM. Take the # away in front of a line to change it. Saving is enough, it shows right away.\n");
     for page in PAGES.iter().filter(|p| p.all().next().is_some()) {
         out += &format!("\n# ---- {}\n", page.name);
-        for s in page.all() {
+        // the ones everybody needs come first
+        let (deep, simple): (Vec<_>, Vec<_>) = page.all().partition(|s| s.expert);
+        for (i, s) in simple.iter().chain(&deep).enumerate() {
+            if i == simple.len() {
+                out += &format!("\n# -- {}, for runesmiths\n", page.name);
+            }
             let how = match s.what {
                 Names(names) => names.join(", "),
                 What::Number(from, to, ..) => format!("{from} to {to}"),
@@ -1147,6 +1152,18 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), many);
+    }
+
+    #[test]
+    fn the_file_begins_with_the_simple_ones() {
+        let text = template(|_| vec!["x".into()]);
+        for page in PAGES {
+            let (Some(start), title) = (text.find(&format!("\n# ---- {}\n", page.name)), format!("\n# -- {}, for runesmiths\n", page.name)) else { continue };
+            for s in page.all() {
+                let at = text[start..].find(&format!("\n#{} = x\n", s.key)).unwrap_or_else(|| panic!("{} isn't there", s.key));
+                assert_eq!(text[start..].find(&title).is_some_and(|deep| at > deep), s.expert, "{}", s.key);
+            }
+        }
     }
 
     /// Beside a slider there is room for ten letters.
