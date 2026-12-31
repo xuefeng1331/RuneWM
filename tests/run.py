@@ -12,6 +12,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import cage  # noqa: E402
 from nest import Nest  # noqa: E402
 
 
@@ -48,5 +49,5 @@ if __name__ == "__main__":
                 print("    " + "\n    ".join(out[-6000:].splitlines()), flush=True)
                 # a long state can push the reason out of the part above
                 print("    why: " + next((l for l in out.splitlines() if "Error: " in l and "ERROR" not in l), "?"), flush=True)
-    print(f"{len(tests) - failed} passed, {failed} failed")
+    print(f"{len(tests) - failed} passed, {failed} failed, {cage.peak()} MB of memory at most")
     sys.exit(bool(failed))
