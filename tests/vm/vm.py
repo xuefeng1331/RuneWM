@@ -4,7 +4,7 @@ import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
-import cage  # noqa: E402, F401
+from cage import LEASH  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 Q = Path(os.environ.get("RUNEWM_QEMU", "/")) / "usr"
@@ -15,7 +15,7 @@ class VM:
         self.d = Path(tempfile.mkdtemp(prefix="runewm-vm-"))
         subprocess.run(["bash", HERE / "mkinit.sh", self.d / "init", self.d / "init.img"], check=True)
         env = dict(os.environ, LD_LIBRARY_PATH=str(Q / "lib"), QEMU_MODULE_DIR=str(Q / "lib/qemu"))
-        self.p = subprocess.Popen([Q / "bin/qemu-system-x86_64", "-L", Q / "share/qemu", "-L", Q / "share/seabios", "-L", Q / "share/qemu-firmware",
+        self.p = subprocess.Popen([*LEASH, Q / "bin/qemu-system-x86_64", "-L", Q / "share/qemu", "-L", Q / "share/seabios", "-L", Q / "share/qemu-firmware",
             "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", "2048", "-nodefaults", "-no-user-config", "-nic", "none", "-display", "none",
             "-device", gpu, "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci", "-device", "virtio-tablet-pci",
             "-kernel", next(Path("/boot").glob("vmlinuz-*")), "-initrd", self.d / "init.img", "-append", "console=ttyS0 quiet loglevel=4 panic=-1 vt.global_cursor_default=0",

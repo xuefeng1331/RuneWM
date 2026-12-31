@@ -8,6 +8,9 @@ import sys
 
 CAGE = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0"]
 
+# in front of a program: the kernel ends it when the test that started it is gone, however that happened
+LEASH = ["setpriv", "--pdeathsig", "KILL", "--"]
+
 if not os.environ.get("RUNEWM_CAGED"):
     os.environ["RUNEWM_CAGED"] = "1"
     if not shutil.which(CAGE[0]) or subprocess.run([*CAGE, "true"], capture_output=True).returncode:

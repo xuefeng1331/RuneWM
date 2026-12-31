@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 
-import cage  # noqa: F401
+from cage import LEASH
 
 ROOT = Path(__file__).resolve().parent.parent
 BINARY = Path(os.environ.get("RUNEWM", ROOT / "target/debug/runewm"))
@@ -133,7 +133,7 @@ class Nest:
 
     def spawn(self, command, **env):
         with open(self.log, "ab") as log:
-            kid = subprocess.Popen(command, env=self.env | env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+            kid = subprocess.Popen([*LEASH, *command], env=self.env | env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                    start_new_session=True, cwd=self.dir / "home")
         self.kids.append(kid)
         return kid
