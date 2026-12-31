@@ -156,6 +156,24 @@ enum Bit {
     Line,
 }
 
+/// The user's own words around what a part says. Some say it in several pieces, such as down and up.
+fn around(bits: &mut Vec<Bit>, pattern: &str) {
+    let is_text = |b: &Bit| matches!(b, Bit::Text(..));
+    let (Some(first), Some(last)) = (bits.iter().position(is_text), bits.iter().rposition(is_text)) else { return };
+    let mut change = |i: usize, new: &dyn Fn(&str) -> String| if let Bit::Text(text, ..) = &mut bits[i] { *text = new(text) };
+    match (pattern.find("{}"), pattern.rfind("{}")) {
+        (Some(from), Some(to)) if first < last => {
+            change(first, &|text| pattern[..from].to_string() + text);
+            change(last, &|text| text.to_string() + &pattern[to + 2..]);
+        }
+        (Some(_), _) => change(first, &|text| pattern.replace("{}", text)),
+        _ => {
+            change(first, &|_| pattern.into());
+            bits.drain(first + 1..=last);
+        }
+    }
+}
+
 /// A part, what is in it, and what a click on it is for.
 type Part = (Module, Vec<Bit>, Option<BarPart>);
 
@@ -276,9 +294,9 @@ impl Ui {
             t.text = own.colours.get(1).copied().unwrap_or(t.text);
         }
         let (module, mut bits, part) = self.plain_part(module, wm, look, &t, slots)?;
-        // an icon can become a text as well, so this one is found first
-        if let (Some(pattern), Some(Bit::Text(text, ..))) = (own.and_then(|o| o.text.as_ref()), bits.iter_mut().find(|b| matches!(b, Bit::Text(..)))) {
-            *text = pattern.replace("{}", text);
+        // an icon can become a text as well, so these come first
+        if let Some(pattern) = own.and_then(|o| o.text.as_ref()) {
+            around(&mut bits, pattern);
         }
         if let (Some(icon), Some(at)) = (own.and_then(|o| o.icon.as_ref()), bits.iter().position(|b| matches!(b, Bit::Icon(..)))) {
             let Bit::Icon(_, colour) = bits[at] else { unreachable!() };
@@ -898,6 +916,22 @@ mod tests {
         for (bytes, says) in [(0, "   0K"), (1536, "   2K"), (999 << 10, " 999K"), (1 << 20, " 1.0M"), (25 << 20, "  25M"), (3 << 30, " 3.0G")] {
             assert_eq!(rate(bytes), says);
         }
+    }
+
+    #[test]
+    fn words_around_a_part() {
+        let of = |pattern: &str, all: &[&str]| {
+            let mut bits = vec![Bit::Icon('x', 0)];
+            for text in all {
+                bits.extend([Bit::Space(4), Bit::Text(text.to_string(), 0, false)]);
+            }
+            around(&mut bits, pattern);
+            bits.iter().filter_map(|b| if let Bit::Text(text, ..) = b { Some(text.clone()) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(of("CPU {}", &["5%"]), ["CPU 5%"]);
+        assert_eq!(of("[{}]", &["down", "up"]), ["[down", "up]"]);
+        assert_eq!(of("net", &["down", "up"]), ["net"]);
+        assert_eq!((of("{} {}", &["a"]), of("x", &[]).len()), (vec!["a a".to_string()], 0));
     }
 
     #[test]
