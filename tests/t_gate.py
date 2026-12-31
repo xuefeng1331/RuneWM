@@ -17,6 +17,8 @@ def gate(n):
 
 
 def spot(n, name):
+    # they have a place once they are drawn
+    n.until(lambda: f"\ngate-{name} " in n.msg("state"), f"{name} to be drawn")
     x, y, w, h = map(int, n.raw_line(f"gate-{name}")[1:])
     return x + w / 2, y + h / 2
 

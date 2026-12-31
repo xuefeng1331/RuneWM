@@ -32,7 +32,7 @@ pub struct Login {
 }
 
 /// The tests have a small computer of their own in a folder.
-fn root() -> PathBuf {
+pub fn root() -> PathBuf {
     std::env::var_os("RUNEWM_LOGIN_ROOT").map_or("/".into(), PathBuf::from)
 }
 

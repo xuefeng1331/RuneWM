@@ -275,6 +275,10 @@ def test_crashes(v):
     login_screen(v)
 
 
+# it is stopped so early that X11 may still be starting
+test_crashes.expected = ["Xwayland terminated"]
+
+
 def test_hanging_desktop(v):
     """a desktop that never shows anything: Ctrl+Alt+F1 still works"""
     v.run("printf '[Desktop Entry]\\nName=Hangs\\nExec=/usr/bin/sleep 1000\\n' > /usr/share/wayland-sessions/broken.desktop")

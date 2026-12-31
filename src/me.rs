@@ -100,11 +100,12 @@ async fn look(bus: &Connection) -> Me {
         me.known = true;
         me.name = get(&all, "RealName").filter(|n: &String| !n.is_empty()).unwrap_or(me.name);
     }
-    if helper().is_some() && ["/etc", "/usr/lib", "/usr/local/lib"].iter().any(|dir| std::path::Path::new(dir).join("systemd/system/runewm-login.service").exists()) {
-        let used = std::fs::read_link("/etc/systemd/system/display-manager.service").is_ok_and(|l| l.ends_with("runewm-login.service"));
+    let root = crate::login::root();
+    if helper().is_some() && ["etc", "usr/lib", "usr/local/lib"].iter().any(|dir| root.join(dir).join("systemd/system/runewm-login.service").exists()) {
+        let used = std::fs::read_link(root.join("etc/systemd/system/display-manager.service")).is_ok_and(|l| l.ends_with("runewm-login.service"));
         me.login = Some(used);
     }
-    let (look, auto) = split(&std::fs::read_to_string("/etc/runewm/login.conf").unwrap_or_default());
+    let (look, auto) = split(&std::fs::read_to_string(root.join("etc/runewm/login.conf")).unwrap_or_default());
     (me.look, me.auto) = (look, auto.is_some_and(|a| a == name));
     me
 }

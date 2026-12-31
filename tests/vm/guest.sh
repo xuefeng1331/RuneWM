@@ -2,6 +2,8 @@
 # runs as root inside the virtual PC; everything it writes to lives in memory
 export PATH=/run/bin:/usr/bin HOME=/run/home
 mount -t tmpfs tmpfs /run; mount -t tmpfs tmpfs /tmp; mount -t tmpfs tmpfs /var; mkdir -p /run/bin /dev/shm /dev/pts /run/home /run/udev /run/user/0 /tmp/.X11-unix; chmod 1777 /tmp /tmp/.X11-unix; chmod 700 /run/user/0
+# as if RuneWM was not installed, even if it is on this PC
+[ -d /usr/share/xdg-desktop-portal/portals ] && mount -t tmpfs tmpfs /usr/share/xdg-desktop-portal/portals
 mount -t tmpfs tmpfs /dev/shm; mount -t devpts devpts /dev/pts
 exec >/dev/ttyS0 2>&1 </dev/null
 # there is no systemd or session bus in here; these write down what they were asked

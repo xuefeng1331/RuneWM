@@ -51,7 +51,13 @@ class Person:
         self.master, theirs = pty.openpty()
         self.resize(*size)
         # the way `curl | bash` does it: the script comes in where the keyboard would be
-        with open(ROOT / "install.sh") as script:
+        text = (ROOT / "install.sh").read_text()
+        # what is installed on this PC is none of its business
+        for real in "/usr/bin/runewm", "/etc/systemd/system/display-manager.service":
+            assert real in text, real
+            text = text.replace(real, f"{self.dir}/system{real}")
+        (self.dir / "install.sh").write_text(text)
+        with open(self.dir / "install.sh") as script:
             self.it = subprocess.Popen(["bash", "-s", "--", *args], stdin=script, stdout=theirs, stderr=theirs, env=env, cwd=self.dir, start_new_session=True,
                                        preexec_fn=(lambda: fcntl.ioctl(1, termios.TIOCSCTTY, 0)) if tty else None)
         os.close(theirs)

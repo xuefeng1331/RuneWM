@@ -54,6 +54,8 @@ def test_tiles_that_ask_for_all_of_it(n):
     n.settle()
     n.click(*n.window("c").middle)
     n.until(lambda: "maximized" in flags(n)["c"], "the button of the program to work")
+    # it has to be drawn as big as it is, or the click goes beside it
+    n.settle(), n.still()
     n.click(*n.window("c").middle)
     n.until(lambda: "maximized" not in flags(n)["c"], "it to go back")
     # and a window that floats covers whatever it wants

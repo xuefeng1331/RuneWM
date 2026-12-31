@@ -9,7 +9,7 @@ ROOT=$(cd "$(dirname "$0")/../.."; pwd); BIN=$(grep -oP 'runewm.bin=\K\S+' /proc
 for d in /run /tmp /var /etc/systemd/system /etc/systemd/user; do mount -t tmpfs tmpfs $d; done
 chmod 1777 /tmp; mkdir -p /var/{lib,log,cache,tmp,spool}; : > /etc/fstab; systemd-id128 new > /etc/machine-id; echo runes > /etc/hostname
 H=$(openssl passwd -6 runes)
-{ grep -E '^(root|nobody|dbus|polkitd|systemd-[a-z]*):' /etc/passwd; echo 'tess:x:1000:1000:Tess Ter:/home/tess:/bin/bash'; echo 'ann:x:1001:1001::/home/ann:/bin/bash'; } > /run/p
+{ grep -E '^(root|nobody|dbus|polkitd|rtkit|systemd-[a-z]*):' /etc/passwd; echo 'tess:x:1000:1000:Tess Ter:/home/tess:/bin/bash'; echo 'ann:x:1001:1001::/home/ann:/bin/bash'; } > /run/p
 { grep -vE '^[^:]*:[^:]*:1[0-9]{3}:' /etc/group | sed 's/:[^:]*$/:/'; echo tess:x:1000:; echo ann:x:1001:; } > /run/g
 rm -f /etc/shadow /etc/gshadow /etc/passwd /etc/group; cat /run/p > /etc/passwd; cat /run/g > /etc/group
 { sed -nE 's/^([^:]*):.*/\1:!*:19000::::::/p' /run/p | grep -vE '^(tess|ann|root):'; for n in root tess ann; do echo "$n:$H:19000::::::"; done; } > /etc/shadow; chmod 600 /etc/shadow
@@ -19,6 +19,7 @@ install -m644 $ROOT/data/login/org.runewm.login.policy /usr/share/polkit-1/actio
 install -m644 $ROOT/data/pam/* /etc/pam.d/; install -m644 $ROOT/data/runewm.desktop /usr/share/wayland-sessions/
 install -m644 $ROOT/data/login/runewm-login.service /etc/systemd/system/; install -Dm644 $ROOT/data/login/sysusers.conf /usr/lib/sysusers.d/runewm-login.conf
 systemd-sysusers /usr/lib/sysusers.d/runewm-login.conf
+install -Dm644 $ROOT/data/runewm.portal -t /usr/share/xdg-desktop-portal/portals; install -m644 $ROOT/data/runewm-portals.conf /usr/share/xdg-desktop-portal/
 rm -f /usr/share/wayland-sessions/hyprland*
 printf '[Desktop Entry]\nName=Broken\nExec=/usr/bin/false\n' > /usr/share/wayland-sessions/broken.desktop
 install -m755 $ROOT/tests/vm/shell.sh /usr/bin/vm-shell
