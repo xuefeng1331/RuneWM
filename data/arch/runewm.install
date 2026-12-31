@@ -1,0 +1,6 @@
+# nobody is left without a way to log in
+pre_remove() {
+	case "$(readlink /etc/systemd/system/display-manager.service)" in
+		*runewm-login.service) runewm-login leave ;;
+	esac
+}

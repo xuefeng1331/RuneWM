@@ -5,6 +5,9 @@ The commits and the dates are the real ones. Yes, most of this happened in very 
 
 ## 1.1.0 (not out yet)
 
+- One line installs it, on Arch and its family: `curl -fsSL https://raw.githubusercontent.com/xuefeng1331/RuneWM/main/install.sh | bash`. It asks, shows the plan, and changes nothing before you agree.
+- Every release comes with a finished package now. Nobody has to wait for a compiler anymore.
+- RuneWM brings its own runes. Before, they were empty boxes if you didn't have the right font.
 - A lock screen of our own. `Super+L`, a big clock, and a password made of random runes. It comes and goes with the same magic as your windows, and it has a page of its own in the settings.
 - It can lock before the PC sleeps, and turn the screen off sooner while it's locked.
 - A login screen of our own, if you want it. Choose who you are, which desktop, and the power mode. `sudo runewm-login use` turns it on, `leave` brings back what you had.

@@ -1,0 +1,48 @@
+# Maintainer: 雪風 <155559136+xuefeng1331@users.noreply.github.com>
+# makepkg -si in this folder builds and installs it. The packages of the releases are made with the same file.
+pkgname=runewm
+pkgver=1.1.0
+pkgrel=1
+pkgdesc="A Wayland window manager with letters in its blood"
+arch=(x86_64)
+url="https://github.com/xuefeng1331/RuneWM"
+license=(MIT OFL-1.1)
+depends=(gcc-libs glibc libinput libpipewire libxkbcommon mesa pam seatd systemd systemd-libs polkit
+         ttf-dejavu ttf-jetbrains-mono-nerd xorg-xwayland)
+makedepends=(cargo clang git pkgconf pipewire)
+optdepends=("noto-fonts-cjk: Chinese, Japanese and Korean letters"
+            "wireplumber: volume and microphone"
+            "xdg-desktop-portal-gtk: file dialogs in some apps"
+            "xdg-desktop-portal: sharing the screen"
+            "imagemagick: your own pictures as wallpaper"
+            "librsvg: SVG icons"
+            "accountsservice: your name and picture"
+            "power-profiles-daemon: power saver, balanced and performance"
+            "grim: screenshots"
+            "slurp: screenshots of a part of the screen"
+            "wl-clipboard: screenshots into the clipboard"
+            "libnotify: a message after a screenshot"
+            "playerctl: play and pause keys"
+            "kitty: the usual terminal"
+            "fcitx5: typing Vietnamese, Chinese, Japanese and more")
+backup=(etc/pam.d/runewm etc/pam.d/runewm-login etc/pam.d/runewm-login-auto etc/pam.d/runewm-login-greeter)
+install=runewm.install
+options=(!lto !debug)
+source=("git+$url.git#${RUNEWM_REF:-tag=v$pkgver}")
+sha256sums=(SKIP)
+
+prepare() {
+	cd RuneWM
+	cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+	cd RuneWM
+	export CARGO_TARGET_DIR=target
+	cargo build --frozen --release
+}
+
+package() {
+	cd RuneWM
+	make DESTDIR="$pkgdir" install
+}

@@ -23,7 +23,7 @@ It isn't a fork. The tiling, the bar, the menus, the settings and the notificati
 
 | | |
 | --- | --- |
-| 🧰 **[Installation](Installation.md)** | what you need, building, trying it without installing, updating, removing |
+| 🧰 **[Installation](Installation.md)** | one line, or building it yourself, trying it first, updating, removing |
 | 👣 **[First Steps](First-Steps.md)** | the first ten minutes |
 | ⌨️ **[Keybindings](Keybindings.md)** | every shortcut, and how to make your own |
 | ❓ **[FAQ](FAQ.md)** | short answers |

@@ -1,0 +1,84 @@
+# Builds the Arch package, installs it with install.sh on a fresh system, takes it off again, and puts it on the release.
+name: package
+on:
+  push:
+    tags: ["v*"]
+    paths-ignore: ["wiki/**", "**.md"]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 60
+    steps:
+      - run: pacman -Syu --noconfirm git
+      - uses: actions/checkout@v7
+      - name: build
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          cp -r data/arch /home/builder/pkg && chown -R builder: /home/builder/pkg
+          version=$(grep -m1 -oP '^version = "\K[^"]+' Cargo.toml)
+          grep -qx "pkgver=$version" data/arch/PKGBUILD || { echo "PKGBUILD and Cargo.toml have different versions"; exit 1; }
+          case $GITHUB_REF in refs/tags/*) [ "$GITHUB_REF" = "refs/tags/v$version" ] || { echo "the tag isn't v$version"; exit 1; } ;; esac
+          sudo -u builder env RUNEWM_REF="commit=$GITHUB_SHA" bash -c 'cd ~/pkg && makepkg -s --noconfirm'
+          mkdir out && cp /home/builder/pkg/runewm-*.pkg.tar.zst out/
+          cd out && for f in *.zst; do sha256sum "$f" > "$f.sha256"; done && ls -l
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: out/
+
+  fresh:
+    needs: build
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: out/
+      - name: install it the way everybody does
+        run: |
+          RUNEWM_PACKAGE=$(ls out/*.zst) bash -s -- --yes < install.sh || { cat ~/.local/state/runewm/install.log; exit 1; }
+          runewm --version && runewm-login --version && runewm-login people
+          getent passwd runewm-login
+      - name: does it draw anything
+        run: |
+          useradd -m tess && install -d -o tess -m 700 /run/user/1000
+          sudo() { setpriv --reuid tess --regid tess --init-groups "$@"; }
+          export XDG_RUNTIME_DIR=/run/user/1000 HOME=/home/tess
+          sudo timeout 30 runewm --headless > /tmp/log 2>&1 &
+          for i in $(seq 60); do sudo runewm msg state > /tmp/state 2>/dev/null && break; sleep .5; done
+          head -5 /tmp/state; sudo runewm msg screenshot /tmp/shot.ppm && ls -l /tmp/shot.ppm; sudo runewm msg quit
+          tail -20 /tmp/log; test -s /tmp/state && test -s /tmp/shot.ppm
+      - name: and away again
+        run: |
+          pacman -R --noconfirm runewm
+          ! ls /usr/bin/runewm* /usr/share/wayland-sessions/runewm.desktop 2>/dev/null
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: fresh
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: out/
+      - run: gh release upload "$GITHUB_REF_NAME" out/* --clobber -R "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

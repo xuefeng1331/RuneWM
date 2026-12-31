@@ -201,6 +201,8 @@ pub struct Fonts {
 }
 
 const FAMILIES: &[&str] = &["JetBrainsMono Nerd Font Mono", "JetBrainsMono NFM", "JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono"];
+/// Hardly any system has runes, and without them there isn't much left of us. So these come along.
+static RUNES: &[u8] = include_bytes!("../data/fonts/NotoSansRunic-Regular.ttf");
 const FALLBACK: &[&str] = &["Noto Sans Mono CJK SC", "Noto Sans CJK SC", "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans Symbols2"];
 
 fn open(db: &mut fontdb::Database, id: fontdb::ID) -> Option<FontRef<'static>> {
@@ -225,7 +227,7 @@ impl Fonts {
         let regular = pick(&mut db, fontdb::Weight::NORMAL).ok_or("no monospace font found (tried JetBrains Mono, Noto Sans Mono, DejaVu Sans Mono)")?;
         let bold = pick(&mut db, fontdb::Weight::BOLD).unwrap_or_else(|| regular.clone());
         let preferred = FALLBACK.iter().filter_map(|name| find(&db, name, fontdb::Weight::NORMAL)).collect();
-        Ok(Self { db, regular, bold, fallback: Vec::new(), preferred, masks: HashMap::new(), icons: HashMap::new(), signs: HashMap::new() })
+        Ok(Self { db, regular, bold, fallback: FontRef::try_from_slice(RUNES).into_iter().collect(), preferred, masks: HashMap::new(), icons: HashMap::new(), signs: HashMap::new() })
     }
 
     /// The fonts that can be used here: all their letters are equally wide.
@@ -645,6 +647,12 @@ mod tests {
         let mut a = vec![0; (CW * CH) as usize];
         assert!(draw_box(ch, CW, CH, &mut a), "{ch} isn't drawn by hand");
         a
+    }
+
+    #[test]
+    fn runes_come_along() {
+        let font = FontRef::try_from_slice(RUNES).unwrap();
+        assert!(('ᚠ'..='ᛪ').all(|c| font.glyph_id(c).0 != 0));
     }
 
     #[test]

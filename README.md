@@ -27,21 +27,22 @@ If you want a desktop that's finished and leaves you alone, take KDE or GNOME. T
 
 ## Get it
 
-On Arch and its friends:
+On Arch, CachyOS, EndeavourOS and their friends:
 
 ```sh
-sudo pacman -S --needed rust clang pkgconf make mesa libinput seatd libxkbcommon pipewire xorg-xwayland \
-    ttf-jetbrains-mono-nerd noto-fonts-cjk xdg-desktop-portal-gtk
-git clone https://github.com/xuefeng1331/RuneWM && cd RuneWM
-make
-sudo make install
+curl -fsSL https://raw.githubusercontent.com/xuefeng1331/RuneWM/main/install.sh | bash
 ```
 
-Log out and pick **RuneWM** on the login screen. `sudo make uninstall` takes every file away again.
+![The installer](wiki/images/installer.webp)
+
+It asks what you want, shows you the plan, and changes nothing before you agree. Restart, and it's there.
+`sudo pacman -R runewm` takes all of it away again.
+
+Another system, or you like compilers? [Build it yourself](wiki/Installation.md#building-it-yourself).
 
 ### Or just look at it first
 
-`target/release/runewm` in a terminal opens it in a window. Super belongs to the desktop around it, so use Alt for the
+Build it, and `target/release/runewm` in a terminal opens it in a window. Super belongs to the desktop around it, so use Alt for the
 shortcuts in there.
 
 For the real thing without installing, press Ctrl+Alt+F3, log in and run the same command. Your other desktop stays
