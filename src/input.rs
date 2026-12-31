@@ -1397,9 +1397,12 @@ impl Rune {
                 }
             }
             (Hit::Menu(Some(line)), _) if button == LEFT => {
-                let at = self.pointer.current_location();
+                let (at, now) = (self.pointer.current_location(), self.time());
                 if let Some(menu) = &mut self.ui.menu {
                     menu.point_at(Some(*line));
+                    if menu.slipped(at.to_i32_floor(), now) {
+                        return true;
+                    }
                     if let Some(choice) = menu.click(at.x as i32) {
                         self.choose(choice);
                     }

@@ -20,6 +20,11 @@ use crate::{
     widgets::{WIDGETS, Which},
 };
 
+/// Nothing in an open list moves away from under the pointer: what was there stays in its place, and what is new comes after it.
+pub fn keep_order<T, K: PartialEq>(new: &mut [T], old: &[T], who: impl Fn(&T) -> K) {
+    new.sort_by_key(|n| old.iter().position(|o| who(o) == who(n)).unwrap_or(usize::MAX));
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Act {
     Nothing,
@@ -51,8 +56,8 @@ pub enum Act {
     Forgetting(bool),
     Bluetooth(bool),
     /// a Bluetooth device, by its place
-    Connect(usize),
-    ForgetThing(usize),
+    Connect(blue::Thing),
+    ForgetThing(blue::Thing),
     Answer(bool),
     /// something in the list of notifications
     Seen(u64),
@@ -355,10 +360,10 @@ impl Rune {
             return out;
         }
         let mut near = false;
-        for (i, t) in blue.things.iter().enumerate() {
+        for t in &blue.things {
             if self.opened.forgetting {
                 if t.known {
-                    out.push(line('\u{f0a7a}', format!("Forget {}", t.name), "", Act::ForgetThing(i)));
+                    out.push(line('\u{f0a7a}', format!("Forget {}", t.name), "", Act::ForgetThing(t.clone())));
                 }
                 continue;
             }
@@ -371,7 +376,7 @@ impl Rune {
                 (true, None) => "connected".into(),
                 _ => String::new(),
             };
-            out.push(line(t.icon(), t.name.clone(), note, Act::Connect(i)));
+            out.push(line(t.icon(), t.name.clone(), note, Act::Connect(t.clone())));
         }
         if blue.finding && !near && !self.opened.forgetting {
             out.push(Item::text(' ', "Looking for devices…", ""));
@@ -656,13 +661,20 @@ impl Rune {
     pub fn after_drop(&mut self, part: BarPart) {
         match part {
             BarPart::Volume | BarPart::Mic => crate::stats::listen_to_apps(false),
+            BarPart::Network => self.net.sort(),
             BarPart::Bluetooth => {
+                self.blue.sort();
                 self.ask_blue(|a| blue::Wish::Find(a, false));
                 // nobody is there to answer
                 self.act(Act::Answer(false));
             }
             _ => {}
         }
+    }
+
+    /// Whether the menu of this part is open.
+    pub fn drops(&self, part: BarPart) -> bool {
+        self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Drop(part))
     }
 
     /// Keeps the open menu of the bar as things are. Runs every loop.
@@ -672,9 +684,9 @@ impl Rune {
         if new.1.is_empty() {
             return self.close_menu();
         }
-        let room = self.menu_room();
+        let (room, now) = (self.menu_room(), self.time());
         if let Some(menu) = &mut self.ui.menu {
-            menu.renew(new, room);
+            menu.renew(new, room, now);
         }
     }
 
@@ -765,12 +777,8 @@ impl Rune {
                     self.ask_blue(|a| blue::Wish::Find(a, true));
                 }
             }
-            Act::Connect(i) => if let (Some(thing), Some(line)) = (self.blue.things.get(i), &self.lines.blue) {
-                line.ask(blue::Wish::Connect(thing.clone()));
-            },
-            Act::ForgetThing(i) => if let Some(thing) = self.blue.things.get(i).cloned() {
-                self.ask_blue(|a| blue::Wish::Forget(a, thing));
-            },
+            Act::Connect(thing) => if let Some(line) = &self.lines.blue { line.ask(blue::Wish::Connect(thing)) },
+            Act::ForgetThing(thing) => self.ask_blue(|a| blue::Wish::Forget(a, thing)),
             Act::Answer(yes) => if let Some(answer) = self.question.take().and_then(|q| q.answer) {
                 let _ = answer.send(yes);
             },

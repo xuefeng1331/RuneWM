@@ -51,6 +51,10 @@ pub struct Blue {
 }
 
 impl Blue {
+    pub fn sort(&mut self) {
+        self.things.sort_by_key(|t| (!t.on, !t.known, t.name.to_lowercase(), t.path.to_string()));
+    }
+
     /// Whether it is on, and what is connected.
     pub fn sign(&self) -> Option<(bool, String)> {
         self.adapter.as_ref()?;
@@ -109,7 +113,7 @@ async fn look(bus: &Connection) -> Blue {
             battery: sides.get("org.bluez.Battery1").and_then(|b| get(b, "Percentage")), path: path.clone(),
         });
     }
-    blue.things.sort_by_key(|t| (!t.on, !t.known, t.name.to_lowercase(), t.path.to_string()));
+    blue.sort();
     blue
 }
 
@@ -208,7 +212,10 @@ pub fn start(state: &Rune) -> Line<Wish> {
     listen(&state.handle, Place::System, "Bluetooth says no", &[
         "type='signal',sender='org.bluez'",
         "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.bluez'",
-    ], 45, look, act, |state, blue: Blue| {
+    ], 45, look, act, |state, mut blue: Blue| {
+        if state.drops(crate::bar::BarPart::Bluetooth) {
+            crate::drops::keep_order(&mut blue.things, &state.blue.things, |t| t.path.clone());
+        }
         if state.blue != blue {
             state.ui.signs.blue = blue.sign();
             state.blue = blue;

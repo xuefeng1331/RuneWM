@@ -53,6 +53,13 @@ pub struct Net {
     pub stuck: bool,
 }
 
+impl Net {
+    /// The one in use, those that are known, and the strong ones first.
+    pub fn sort(&mut self) {
+        self.spots.sort_by_key(|s| (!s.on, s.known.is_none(), std::cmp::Reverse(s.strength), s.name.clone()));
+    }
+}
+
 pub enum Wish {
     Wifi(bool),
     Scan,
@@ -155,7 +162,7 @@ async fn look(bus: &Connection) -> Net {
             _ => {}
         }
     }
-    net.spots.sort_by_key(|s| (!s.on, s.known.is_none(), std::cmp::Reverse(s.strength), s.name.clone()));
+    net.sort();
     net.there = net.wifi.is_some() || !net.cables.is_empty();
     net
 }
@@ -223,7 +230,10 @@ pub fn start(state: &Rune) -> Line<Wish> {
         "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.DBus.Properties',path_namespace='/org/freedesktop/NetworkManager'",
         "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.NetworkManager.Settings'",
         "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0='org.freedesktop.NetworkManager'",
-    ], 30, look, act, |state, net: Net| {
+    ], 30, look, act, |state, mut net: Net| {
+        if state.drops(crate::bar::BarPart::Network) {
+            crate::drops::keep_order(&mut net.spots, &state.net.spots, |s| s.name.clone());
+        }
         if state.net != net {
             state.ui.signs.net = net.sign();
             state.net = net;

@@ -2,7 +2,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use smithay::input::keyboard::{Keysym, ModifiersState};
+use smithay::{input::keyboard::{Keysym, ModifiersState}, utils::{Logical, Point}};
 
 use crate::{
     apps::{self, App},
@@ -239,6 +239,9 @@ impl Key {
     }
 }
 
+/// How long it takes to see that something else is below the pointer.
+const SETTLES: Duration = Duration::from_millis(400);
+
 pub struct Menu {
     pub kind: Kind,
     title: String,
@@ -273,6 +276,8 @@ pub struct Menu {
     pub button: Option<Px>,
     /// a line that is being pulled
     pulls: Option<usize>,
+    /// what was where before the lines changed, and when that was
+    before: (Vec<(Px, String)>, Duration),
     pub picture: Picture,
     pub open: Run,
     /// shows how things come or go (true) while it is being chosen
@@ -292,7 +297,7 @@ impl Menu {
         let mut menu = Self {
             kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
-            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None,
+            rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None, before: Default::default(),
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
@@ -513,10 +518,11 @@ impl Menu {
     const DROP: i32 = 480;
 
     /// Shows what is there now, with the mark where it was.
-    pub fn renew(&mut self, (title, items): (String, Vec<Item>), screen: Px) {
+    pub fn renew(&mut self, (title, items): (String, Vec<Item>), screen: Px, now: Duration) {
         if (&title, &items) == (&self.title, &self.items) {
             return;
         }
+        let was = self.laid();
         // whatever is marked stays marked, even if others came or went above it
         let marked = self.items.get(self.at).map(|i| (i.label.clone(), i.form == Form::Line));
         let (at, top, wrote) = (self.at, self.top, self.asks_for_text());
@@ -527,6 +533,26 @@ impl Menu {
         let same = marked.and_then(|(label, _)| self.items.iter().position(|i| i.can_be_marked() && i.label == label));
         // a line to type into that just came is what the next key is for
         self.mark(self.written().filter(|_| !wrote).or(same).unwrap_or(at));
+        if was != self.laid() {
+            // two changes at once count as one
+            if now.saturating_sub(self.before.1) >= SETTLES {
+                self.before.0 = was;
+            }
+            self.before.1 = now;
+        }
+    }
+
+    /// Which line is where on the screen.
+    fn laid(&self) -> Vec<(Px, String)> {
+        let line = |row| Some((row, self.item(self.top + row)?.label.clone()));
+        (0..self.rows).filter_map(line).map(|(row, label)| (Px::new(self.spot(row).loc + Point::from(self.inside()), self.spot(row).size), label)).collect()
+    }
+
+    /// Whether something would be lost for good through a click that was meant for the line that was here a moment ago,
+    /// such as the second half of a double click.
+    pub fn slipped(&self, at: Point<i32, Logical>, now: Duration) -> bool {
+        let here = self.item(self.at).filter(|i| matches!(i.choice, Choice::Act(Act::ForgetSpot(_) | Act::ForgetThing(_))));
+        here.is_some_and(|i| now.saturating_sub(self.before.1) < SETTLES && !self.before.0.iter().any(|(r, label)| r.contains(at) && *label == i.label))
     }
 
     /// Where what is in it begins on the screen.

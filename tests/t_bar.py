@@ -215,6 +215,7 @@ def test_network(n):
     all = lines(n)
     # the nameless one isn't there, and the one with two access points only once
     assert sum("Home" in l for l in all) == 1 and [w for l in all for w in ("Cafe Rune locked", "Office locked", "Free open", "Cable eth0 not connected") if w in l].__len__() == 4, all
+    order = [l.split()[1] for l in all if any(w in l for w in ("Home", "Cafe", "Office", "Free"))]
     line(n, "Home")
     asked(n, "activate /org/freedesktop/NetworkManager/Settings/0 /org/freedesktop/NetworkManager/AccessPoint/0")
     shows(n, "Home connected")
@@ -239,13 +240,21 @@ def test_network(n):
     n.keys("enter")
     asked(n, "add Cafe Rune correct horse")
     shows(n, "Cafe Rune connected")
+    # and all that time every line stayed where it was
+    assert [l.split()[1] for l in lines(n) if any(w in l for w in ("Home", "Cafe", "Office", "Free"))] == order, (order, lines(n))
     line(n, "Work tunnel")
     shows(n, "Work tunnel on")
     line(n, "Work tunnel")
     asked(n, "deactivate /org/freedesktop/NetworkManager/ActiveConnection/vpn")
     line(n, "Cafe Rune")
     asked(n, "disconnect")
-    line(n, "Forget a network")
+    line(n, "Forget a network"), shows(n, "Forget Home"), time.sleep(.5)
+    # the line below comes up, and is safe from the second half of a double click
+    x, y, _ = next(l for l in n.menu() if "Forget Home" in l[2])
+    n.click(x, y), n.until(lambda: not any("Forget Home" in l for l in lines(n)), "it to leave the list"), n.click(x, y)
+    assert next(l for l in n.menu() if l[1] == y)[2].endswith("Forget Cafe Rune"), n.menu()
+    time.sleep(.5)
+    assert n.asked().count("delete Home") == 1 and n.asked().count("delete Cafe Rune") == 1, n.asked()
     line(n, "Forget Cafe Rune")
     n.until(lambda: n.asked().count("delete Cafe Rune") == 2, "it to be forgotten")
     # the lines below it move up
@@ -276,7 +285,7 @@ def test_bluetooth(n):
     line(n, "Keyboard")
     line(n, "Yes, it's the same")
     asked(n, "paired"), asked(n, "connect Keyboard")
-    line(n, "Forget a device")
+    line(n, "Forget a device"), shows(n, "Forget Keyboard"), time.sleep(.5)
     line(n, "Forget Keyboard")
     asked(n, "remove /org/bluez/hci0/dev_2")
     # closing the menu ends the search, and a question nobody answers is a no
