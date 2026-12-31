@@ -1,0 +1,99 @@
+[RuneWM](../README.md) › [Wiki](README.md) › **The Settings Window**
+
+# The Settings Window
+
+`Super+comma`, or the gear in the bar. Everything you change shows right away and is saved right away. There is no "Apply" button to forget.
+
+![The settings window, with a description under each setting](images/settings.webp)
+
+## With the keyboard
+
+| Press | To |
+| --- | --- |
+| `↑` `↓` | go through the lines |
+| `←` `→` | change the value |
+| `Enter` or `Space` | open the list, or turn a switch |
+| just type | search everything: all pages, all settings, even your shortcuts |
+| `Delete` | go back to the usual value |
+| `Tab`, `Shift+Tab` | next page, previous page |
+| `Esc` | one step back, and in the end close it |
+
+With the mouse, click what you want to change. A click beside an open list closes the list, a click beside a field ends the typing. Sliders can be pulled.
+
+## Reset
+
+There is one button for it, at the top right: **↺ Reset**. It asks what should go back to how it was at first:
+
+- **Only** the setting that is marked (`Delete` does the same without asking),
+- **the page** you are on,
+- or **everything**, shortcuts and programs too. That one asks once more.
+
+A click too many? **Undo the last reset** is in the same list, even tomorrow.
+
+## Lists where you can type
+
+Where there are many choices, such as fonts, a list opens. Type to make it shorter. Where the list only has **ideas**, such as the letters of
+snowflakes, you can type something of your own.
+
+Nothing you type can break the desktop. If a value makes no sense, a message says what it should look like, and the old one stays.
+
+![Searching the settings for a clock](images/settings-search.webp)
+
+## Descriptions
+
+Every setting has a line that says what it does. When you know them all, turn them off with **Descriptions** at the top. More fits on the screen then.
+
+## Runesmith
+
+The switch next to it. Turn it on and the settings for the deep end show up: shaders, own frames for the active and the other windows, single curves for every animation, parts of the bar,
+things that run when something happens.
+
+What is in there and what isn't? A setting is for runesmiths when one of these is true:
+
+- you have to know how to write it, such as a rule for some windows,
+- it only fine-tunes something that already has a simple setting,
+- or it can easily make things look broken.
+
+Everything else is always there. If you never turn it on, you miss nothing that a normal desktop has. A setting you have changed yourself also stays where you can see it,
+with Runesmith on or off.
+
+Settings that depend on another one are hidden while they'd do nothing. The snow settings are gone when it doesn't snow, for example. The search finds them anyway.
+
+## Straight to a page
+
+`runewm msg do settings bar`, or a shortcut: `bind = super+f11 = settings wallpaper`.
+
+## Trying out a screen
+
+A new resolution, refresh rate, scale or rotation asks **"Keep the screen like this?"** No answer in 12 seconds means no, and the old one comes
+back. So you can't lock yourself out with a black screen.
+
+## The eighteen pages
+
+| Page | About |
+| --- | --- |
+| **Looks** | whole desktops, and your own ones. See [Looks](Looks.md) |
+| **Theme** | colors, font, day and night, the letters things are made of |
+| **Wallpaper** | picture, letters, snow |
+| **Desktop** | icons, widgets, screen corners |
+| **Windows** | tiles or free, frame, gaps, title, buttons, shadow |
+| **Snapping** | where windows land when you throw them at an edge |
+| **Animations** | which, how fast, which curve |
+| **Bar** | where, how, what's on it |
+| **Menus** | app menu, power menu, list of windows, clipboard. See [Menus](Menus.md) |
+| **Screen** | resolution, scale, rotation, light, magnifier, screenshots, what happens when you're away |
+| **Sound** | speakers and microphone |
+| **Notifications** | which corner, how long, do not disturb, the quick display |
+| **Mouse** | speed, scrolling, touchpad, swipes, pointer |
+| **Keyboard** | layouts, special keys, repeat |
+| **Shortcuts** | all of them |
+| **Programs** | your terminal, browser and files, what starts by itself |
+| **Rules** | other settings for some windows |
+| **System** | what your PC is made of, and the two switches from above |
+
+All of them line by line: [Settings Reference](Settings-Reference.md).
+
+## Where it's saved
+
+In `~/.config/runewm/config`. The window only changes the line you changed. Your own comments and the order of the file stay as they are.
+See [Configuration Files](Configuration-Files.md).

@@ -11,11 +11,19 @@ menus and the settings are its own, on top of the [Smithay](https://github.com/S
 
 The rune on the rock is Tiwaz, the one of Týr. He stands for courage. You need some to run a window manager this young.
 
-| ![Mountains and a moon made of letters](data/desktop.webp) | ![Pink rain](data/neon-rain.webp) | ![Ink on paper](data/paper.webp) |
+| ![Mountains and a moon made of letters](wiki/images/desktop.webp) | ![Old gold, runes and a tree](wiki/images/rice-futhark.webp) | ![Ink on paper](wiki/images/rice-paper.webp) |
 |:---:|:---:|:---:|
-| how it starts | [neon rain](https://github.com/xuefeng1331/RuneWM/wiki/Rices#neon-rain) | [paper](https://github.com/xuefeng1331/RuneWM/wiki/Rices#paper) |
-| ![Icons, a clock made of runes, and other widgets](data/widgets.webp) | ![Sound, network and notifications in the bar](data/bar-menus.webp) | ![Pink stars](data/sakura.webp) |
-| [icons and widgets](https://github.com/xuefeng1331/RuneWM/wiki/Desktop-Icons-and-Widgets) | [the menus of the bar](https://github.com/xuefeng1331/RuneWM/wiki/The-Bar) | [sakura](https://github.com/xuefeng1331/RuneWM/wiki/Rices#sakura) |
+| how it starts | [futhark](wiki/Rices.md#futhark) | [paper](wiki/Rices.md#paper) |
+| ![Icons, a clock made of runes, and other widgets](wiki/images/widgets.webp) | ![Sound, network and notifications in the bar](wiki/images/bar-menus.webp) | ![Pink stars](wiki/images/rice-sakura.webp) |
+| [icons and widgets](wiki/Desktop-Icons-and-Widgets.md) | [the menus of the bar](wiki/The-Bar.md) | [sakura](wiki/Rices.md#sakura) |
+
+## Is it for you?
+
+What you get is the rock, not the statue. It works from the first minute, but it only gets good once you've carved your
+own thing into it. That's called ricing, and it's the whole point here.
+
+If you can spend an evening moving a clock by four pixels, welcome home. Start with the [Ricing Guide](wiki/Ricing-Guide.md).
+If you want a desktop that's finished and leaves you alone, take KDE or GNOME. They're great at that, and nobody will be mad.
 
 ## Get it
 
@@ -91,7 +99,7 @@ Click it to see who, and to stop them.
 
 Press Super+comma, or click the gear in the bar. There are eighteen pages, and everything you change shows at once.
 
-- **Looks** comes first: twelve ready-made desktops. Click one and wear it, or go back to the one before.
+- **Looks** comes first: eleven ready-made desktops. Click one and wear it, or go back to the one before.
   What you have set yourself stays, such as your sigil and the size of your icons. Save your own look and give it to a friend.
 - Type to search. All pages, all settings, even your shortcuts.
 - Left and right change a value. Enter opens the list, where you can also type. Delete goes back to the usual one.
@@ -162,7 +170,7 @@ snap_left = 0 0 33 100
 
 - **Frames** are eight letters: top left, top, top right, right, bottom right, bottom, bottom left, left.
 - **letters** are what windows and menus are made of while they open and close.
-- **Wallpaper** can be one of eight drawings (some of them move), a picture that gets turned into letters (cats included), or your own text art.
+- **Wallpaper** can be one of seven drawings (some of them move), a picture that gets turned into letters (cats included), or your own text art.
 - **Curve** is how things move, the same four numbers as in CSS. Above 1 it swings.
 - **Snap zones** are left, top, width and height in percent.
 
@@ -212,7 +220,7 @@ From a terminal or a script, `runewm msg do set theme sakura` does the same.
 ### All the way down
 
 Your own shaders, a look for a single app, key modes, pockets, scripts that listen to what happens,
-a config split over many files. The [wiki](https://github.com/xuefeng1331/RuneWM/wiki) has all of it, with whole
+a config split over many files. The [wiki](wiki/README.md) has all of it, with whole
 desktops to copy.
 
 ## What it runs on

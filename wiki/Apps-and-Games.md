@@ -1,0 +1,59 @@
+[RuneWM](../README.md) › [Wiki](README.md) › **Apps and Games**
+
+# Apps and Games
+
+Normal apps just work. This page is for the ones that need a word.
+
+## X11 apps
+
+They run through Xwayland, which starts by itself when the first one needs it. If Xwayland crashes, RuneWM starts a new one. The X11 apps are gone then, but the rest of your desktop isn't.
+
+With a `scale` other than 1, X11 apps look soft. That's the same everywhere, X11 doesn't know better.
+
+## Games
+
+- `Super+F` makes any game full screen, even if it doesn't want to.
+- In full screen the bar, the snow and all animations stop, and the game gets the graphics card for itself.
+- The mouse stays locked in games that need it, and moves without acceleration for those that ask for the raw movement.
+- Games that ask for explicit sync get it. That matters for NVIDIA: without it, frames flicker or come in the wrong order.
+
+**Wine and Proton** work through Xwayland.
+
+To be honest: small games and Wine programs are tested, the big ones aren't yet. If yours doesn't like RuneWM, [write an issue](https://github.com/xuefeng1331/RuneWM/issues) and add the log.
+
+Things that help with games, all in one shortcut:
+
+```
+bind = super+f10 = set animations toggle then set snow toggle then set quiet toggle
+```
+
+## Electron apps (Discord, VS Code, Obsidian)
+
+They pick Wayland by themselves in newer versions. If text looks soft, help them:
+
+```
+env = ELECTRON_OZONE_PLATFORM_HINT=auto
+```
+
+## Java apps with an empty window
+
+```
+env = _JAVA_AWT_WM_NONREPARENTING=1
+```
+
+## Flatpak
+
+Works. When RuneWM runs next to another desktop, file dialogs of Flatpak apps stay with the other one. If you logged in to RuneWM, there is nothing to think about.
+
+## Passwords
+
+Apps that need more rights ask through a **polkit agent**. If `polkit-kde-agent`, or one of the others, is installed, RuneWM starts it for you. Have your own
+`start =` lines? Then it has to be one of them:
+
+```
+start = /usr/lib/polkit-kde-authentication-agent-1
+```
+
+## Dark mode, icons, fonts of apps
+
+RuneWM draws its own things. How GTK and Qt apps look is their business: `nwg-look` for GTK, `qt6ct` for Qt. If `qt6ct` is installed, Qt apps are told to use it.
