@@ -244,7 +244,7 @@ tests/vm/run.py     # a virtual PC with its own monitor, needs QEMU
 ```
 
 A hidden session is a small world of its own: its own home, its own message bus and a few harmless apps. It can't see your
-desktop, so it can't break it. All of the tests together use less than 3 GB of memory, and they aren't allowed more than 4.
+desktop, so it can't break it. All of the tests together need about 3 GB of memory, and they aren't allowed more than 5.
 
 `vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `runewm:`.
 

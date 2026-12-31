@@ -12,7 +12,7 @@ The first one with a number that means something.
 - The readme says who this is for: people who like to change things until it's theirs.
 - Fixed: files you dragged out of an app very quickly often didn't arrive.
 - `runewm --version` says which one you have.
-- The tests need half the memory they were allowed before, and they clean up after themselves.
+- The tests clean up after themselves, and they say how much memory they needed.
 - The numbers for memory, processor and graphics card were measured again, and this time the graphics driver's part is in there too.
 
 ## 0.9.0 (2026-12-31)
