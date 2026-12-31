@@ -110,6 +110,20 @@ def test_out_of_an_app(n):
     assert len(names(n)) == 9
 
 
+def test_quick_hand(n):
+    """An app may only begin once the mouse stands still already. Wherever it is then, that counts."""
+    (n.dir / "late.txt").write_text("late")
+    n.app("files", "--give", f"file://{n.dir}/late.txt\r\n"), n.still()
+    begun = lambda: sum(l.startswith("drag begins") for l in n.heard("files"))
+    for ms in range(12, 28, 2):
+        had, was = len(names(n)), begun()
+        n.drag(middle(n, "files"), beside(n, "files"), pause=ms / 1000)
+        time.sleep(.2)
+        if begun() > was:
+            n.until(lambda: len(names(n)) > had, f"the file, after {ms} ms between two moves")
+    assert len(names(n)) > 8, "not one drag began"
+
+
 def test_what_does_not_fit(n):
     here = f"file://{desk(n)}/a.txt\r\n"
     n.app("same", "--give", here), n.still()
@@ -212,5 +226,5 @@ def test_over_the_bar(n):
     assert (n.state(), n.ws)[1] == 2
 
 
-for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_what_does_not_fit, test_silent_app, test_late_app, test_odd_drops, test_over_the_bar]:
+for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_quick_hand, test_what_does_not_fit, test_silent_app, test_late_app, test_odd_drops, test_over_the_bar]:
     test.nest = dict(config=FREE, before=before)

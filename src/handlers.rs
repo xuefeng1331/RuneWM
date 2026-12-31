@@ -78,7 +78,7 @@ use smithay::{
 use tracing::warn;
 
 use crate::{
-    input::Edges,
+    input::{Edges, Hit},
     shell::{Answered, Waiting},
     state::{ClientState, Rune},
 };
@@ -438,6 +438,10 @@ impl ClientDndGrabHandler for Rune {
     fn started(&mut self, source: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
         self.dnd_icon = icon.map(|icon| (icon, Point::default()));
         self.dnd_source = source;
+        // a slow app may only begin after the last move of the mouse, and then nobody else looks where that is
+        let at = self.pointer.current_location();
+        let below = if self.lock.on || self.ui.map.is_some() { Hit::Bar(None) } else { self.hit(at) };
+        self.feel_files(&below, at.to_i32_floor());
         self.queue_redraw();
     }
     fn takes(&mut self) -> bool {
