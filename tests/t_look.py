@@ -102,7 +102,7 @@ def test_settings_menu(n):
     assert text.count("theme") == 1 and "theme = paper\n" in text and text.startswith(NEW), text
     clicks_land(n, "a")
     # one that opens a file
-    n.keys("super", "comma"), n.keys("shift", "tab"), n.keys("down"), n.keys("down"), n.keys("enter")
+    n.keys("super", "comma"), n.keys("shift", "tab"), [n.keys("down") for _ in range(3)], n.keys("enter")
     n.until(lambda: (n.dir / "stubs").exists() and "xdg-open" in (n.dir / "stubs").read_text(), "the file to open")
     assert not n.menu()
 

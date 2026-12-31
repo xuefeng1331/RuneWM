@@ -33,6 +33,7 @@ super+g = tiling next
 super+shift+g = tiling previous
 super+shift+enter = promote
 super+t = top
+super+grave = pocket terminal
 super+c = center
 super+ctrl+alt+left = snap left
 super+ctrl+alt+right = snap right
@@ -529,9 +530,12 @@ pub fn action(text: &str) -> Result<Action, String> {
         "taller" => return cells().map(|n| A::Grow(0, n)),
         "shorter" => return cells().map(|n| A::Grow(0, -n)),
         "mode" if !rest.contains(char::is_whitespace) => return Ok(A::Mode(if rest == "off" { String::new() } else { rest.to_lowercase() })),
-        "pocket" => return rest.split_once(char::is_whitespace).filter(|(_, command)| !command.trim().is_empty())
-            .map(|(name, command)| A::Pocket(name.into(), command.trim().into()))
-            .ok_or(format!("pocket needs a name and a command, such as pocket music spotify, got {rest:?}")),
+        // without a command it is the terminal
+        "pocket" if !rest.is_empty() => {
+            let (name, command) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            return Ok(A::Pocket(name.into(), command.trim().into()));
+        }
+        "pocket" => return Err("pocket needs a name and a command, such as pocket music spotify".into()),
         "workspace" => return ws().map(A::Go),
         "take" if rest == "next" => return Ok(A::Step(1)),
         "take" if rest == "previous" => return Ok(A::Step(-1)),
@@ -684,7 +688,7 @@ mod tests {
         assert_eq!(find(&binds, Keysym::F5), Some(Action::Go(2)));
         for bad in ["super+q", "super = close", "super+a+b = close", "super+zzz = close", "super+a = dance", "super+a = workspace 11", "super+a = run", "super+a = close now", "super+a = set", "= close",
             "click = close", "scrollup = close", "release super+click = drag", "[] a = close", "[a b] a = close", "[off] a = close", "release = close",
-            "super+a = wider 0", "super+a = pocket x", "super+a = close then dance"] {
+            "super+a = wider 0", "super+a = pocket", "super+a = close then dance"] {
             assert!(binds.add(bad).is_err(), "{bad}");
         }
     }

@@ -56,10 +56,10 @@ bind = super+shift+d = set quiet toggle
 ### When one comes
 
 ```
-on = notification pw-play ~/Sounds/ding.oga
+on = notification ~/bin/blink-the-lamp
 ```
 
-`$RUNEWM_APP` and `$RUNEWM_TITLE` say what it's about. Please don't write `on = notification notify-send …`. That one makes a notification about a notification about a notification.
+`$RUNEWM_APP` and `$RUNEWM_TITLE` say what it's about. For a sound you don't need this, see [Sounds](#sounds). Please don't write `on = notification notify-send …`. That one makes a notification about a notification about a notification.
 
 RuneWM is the notification service itself. Don't start `dunst` or `mako` next to it, they'd have nothing to do.
 
@@ -67,6 +67,24 @@ RuneWM is the notification service itself. Don't start `dunst` or `mako` next to
 
 The bell in the bar keeps them, even after the cards are gone. A number shows how many are new. Click a line to open what it's about. A right click on the bell turns on
 **do not disturb**. It's the part `notifications` of [The Bar](The-Bar.md).
+
+## Sounds
+
+RuneWM is quiet until you want something else. On the page **Sound** you can give a sound to
+
+| Setting | When |
+| --- | --- |
+| `sound_note` | a notification comes |
+| `sound_warning` | a warning comes, such as an empty battery |
+| `sound_shot` | a screenshot is taken |
+| `sound_volume` | you change the volume |
+| `sound_welcome` | you've logged in |
+
+The list has the sounds of your system. Put your own (`ogg`, `wav`, `flac`, `mp3`, `opus`) into `~/.local/share/sounds` and they are in it, too. A path works as well. You hear each one as soon as you pick it.
+
+`sounds_loud` is how loud they are. In **do not disturb** there's no sound for notifications, but warnings still have theirs. Programs that make a sound themselves can ask for silence, and get it.
+
+It needs `pw-play` or `paplay`. One of them comes with every PipeWire or PulseAudio.
 
 ## The quick display
 

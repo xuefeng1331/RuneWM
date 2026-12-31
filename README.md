@@ -56,6 +56,7 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 |---|---|
 | Super+Enter, E, W | terminal, files, browser |
 | Super+Space | start an app |
+| Super+\` (the key above Tab) | a terminal that comes when called, and goes away again |
 | Alt+Tab | pick a window |
 | Super+comma | settings |
 | Super+Q | close. With Shift: kill |

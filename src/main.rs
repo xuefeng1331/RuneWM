@@ -8,6 +8,7 @@ mod bridge;
 mod bus;
 mod canvas;
 mod cast;
+mod chimes;
 mod clips;
 mod config;
 mod control;

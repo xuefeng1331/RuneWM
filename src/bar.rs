@@ -6,7 +6,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 
 use crate::{
     canvas::{Canvas, Px, px},
-    config::{Align, Bar, BarStyle, CpuShows, Empty, GraphStyle, Look, Marker, Module, RamShows, Shows, TitleShows},
+    config::{Align, Bar, BarStyle, CpuShows, Empty, GraphStyle, ImeShows, Look, Marker, Module, RamShows, Shows, TitleShows},
     motion::{Run, lerp},
     shell::{WORKSPACES, Wm},
     state::Rune,
@@ -432,6 +432,7 @@ impl Ui {
             Module::Tiling => (vec![Text(self.signs.tiling.0.into(), t.text, true)], Some(BarPart::Tiling)),
             Module::WindowMode => (vec![Icon(if self.signs.free { '\u{f05b2}' } else { '\u{f0574}' }, t.text)], Some(BarPart::WindowMode)),
             Module::Ime if self.signs.ime.is_empty() => return None,
+            Module::Ime if look.ime_shows == ImeShows::Icon => (vec![Icon('\u{f05ca}', t.accent)], Some(BarPart::Ime)),
             Module::Ime => (vec![Text(self.signs.ime.clone(), t.accent, true)], Some(BarPart::Ime)),
             Module::Control => (vec![Icon('\u{f062e}', t.text)], Some(BarPart::Control)),
             Module::Settings => (vec![Icon('\u{f0493}', t.text)], Some(BarPart::Settings)),

@@ -144,14 +144,14 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `icons` | **Icons.** Your files, folders and apps on the wallpaper. | `on` or `off` | `on` |
+| `icons` | **Show icons.** Your files, folders and apps on the wallpaper. | `on` or `off` | `on` |
 | `icons_look` | **Look.** Drawn with letters, simple symbols, or the usual pictures. Pictures need ImageMagick and an icon theme. Only counts while `icons` is `on`. | `letters`, `symbols`, `pictures` | `letters` |
 | `icons_size` | **Size.** How big each icon is. Only counts while `icons` is `on`. | 24 to 256 pixels | `64` |
 | `icons_colors` | **Colors.** One or more, from the top of an icon to its bottom. Only counts while `icons` is `on` and `icons_look` is not `pictures`. | text | *the colors of the theme* |
 | `icons_plate` | **Behind each icon.** A panel or a frame of its own for every icon. Only counts while `icons` is `on`. | `none`, `panel`, `frame` | `none` |
 | `icons_mark` | **Picked icons get.** Also the one under the pointer, only quieter. Only counts while `icons` is `on`. | `panel`, `frame`, `corners`, `invert` | `panel` |
 | `icons_arrive` | **Icons appear.** When the last window in front of them is gone. Only counts while `icons` is `on` and `animations` is `on`. | `fade`, `wave`, `drop`, `off` | `fade` |
-| `icons_open` | **Open with a.** How many clicks it takes to open something. Double or single. Only counts while `icons` is `on`. | `double`, `single` | `double` |
+| `icons_open` | **Open with.** How many clicks it takes to open something. Double or single. Only counts while `icons` is `on`. | `double`, `single` | `double` |
 | `icons_drawings` 🔨 | **Own drawings.** A text file with your own icons made of letters. A path; the wiki shows how such a file looks. Only counts while `icons` is `on` and `icons_look` is `letters`. | text | *the ones of RuneWM* |
 
 ### Places of the icons
@@ -379,6 +379,15 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `drag_opacity` 🔨 | **Opacity while you move it.** Less than 100% shows what is behind it. | 20 to 100 percent | `100` |
 | `float_remember` | **Remember their place.** An app opens where and as big as you closed it. | `on` or `off` | `off` |
 
+### Pockets
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `pocket_at` | **Place.** A pocket hides a window until you press its shortcut. | `middle`, `top`, `bottom`, `left`, `right` | `middle` |
+| `pocket_wide` | **Width.** Of the screen. | 20 to 100 percent | `70` |
+| `pocket_high` | **Height.** Of the screen without the bar. | 20 to 100 percent | `70` |
+| `pocket_away` | **Put away with a click beside it.** The shortcut always does that. | `on` or `off` | `off` |
+
 ### Overview
 
 | Key | What it does | Values | Usual |
@@ -470,6 +479,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `menu_open` | **Menus appear.** Also this window, the app list and the power menu. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `menu_close` | **Menus disappear.** How a menu goes away. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `menu_from` | **Menus come from.** Auto is the side where the button is that opens it. Only counts while `animations` is `on` and `calm` is `off`. | `auto`, `center`, `edges`, `left`, `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright`, `doors`, `curtain`, `pointer`, `random` | `auto` |
+| `menu_lines` | **Lines leave a list.** Such as notifications that you clear. Only counts while `animations` is `on` and `calm` is `off`. | `crumble`, `wipe`, `slide`, `off` | `crumble` |
 | `notes_open` | **Notifications appear.** How a new notification comes in. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `notes_close` | **Notifications disappear.** How it goes away. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `notes_from` | **Notifications come from.** Auto is the side of the screen they are at. Only counts while `animations` is `on` and `calm` is `off`. | `auto`, `center`, `edges`, `left`, `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright`, `doors`, `curtain`, `pointer`, `random` | `auto` |
@@ -593,6 +603,8 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `clock` | **Clock.** How the bar shows the date and the time. The same letters as `date` uses. Only counts while `bar` is `top` or `bottom`. | anything you type | `%a %d %b  %H:%M` |
 | `clock_side` | **Clock on a side.** Each word is a line of its own. Ideas: `%H:%M %a %d`, `%H %M`, `%H:%M`, `%I:%M %p`, `%H %M %d.%m`. Only counts while `bar` is `left` or `right`. | anything you type | `%H:%M %a %d` |
 | `sunday` | **Weeks begin on Sunday.** In the calendar of the clock. | `on` or `off` | `off` |
+| `ime_shows` | **Input method shows.** The button that says how you type now. Only counts while `bar` is not `off` and `part_ime` is not `off`. | `letters`, `name`, `icon` | `letters` |
+| `ime_names` | **Your words for them.** What the bar says instead of these letters. Such as en EN, vi Tiếng Việt. Only counts while `bar` is not `off` and `part_ime` is not `off` and `ime_shows` is not `icon`. | text | *as they are* |
 | `tray_theme` | **Tray icons in one color.** They get the color of the text. Only counts while `bar` is not `off`. | `on` or `off` | `off` |
 | `tray_size` 🔨 | **Size of tray icons.** The icons of the apps in the background. Only counts while `bar` is not `off` and `part_tray` is not `off`. | 10 to 40 pixels | `18` |
 
@@ -946,6 +958,17 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `microphone` | **Microphone.** What programs listen to. | picked in the settings window | *live, not in the file* |
 | `microphone_volume` | **Microphone volume.** How loud others hear you. | 0 to 100 percent; 0 means silent | *live, not in the file* |
 
+### Sounds of the desktop
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `sound_note` | **A notification comes.** Not while you don't want to be disturbed. The name of a sound in ~/.local/share/sounds, or a path. | `off`, the name of a sound, or a file | `off` |
+| `sound_warning` | **A warning comes.** Such as an empty battery. A name or a path. | `off`, the name of a sound, or a file | `off` |
+| `sound_shot` | **A screenshot is taken.** Like the click of a camera. A name or a path. | `off`, the name of a sound, or a file | `off` |
+| `sound_volume` | **The volume changes.** So you hear how loud it is now. A name or a path. | `off`, the name of a sound, or a file | `off` |
+| `sound_welcome` | **You log in.** When the desktop is ready. A name or a path. | `off`, the name of a sound, or a file | `off` |
+| `sounds_loud` | **How loud they are.** Compared to everything else. | 5 to 100 percent | `60` |
+
 ## Notifications
 
 
@@ -1105,6 +1128,7 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
 | `start` | **Started with the desktop.** They start together with RuneWM. As many as you like. | can be there many times | Fcitx and a password prompt, if they are installed |
+| `start_apps` | **Apps that ask for it.** Such as a chat with "start at login" turned on. | `on` or `off` | `on` |
 
 ### Variables for programs
 

@@ -43,26 +43,36 @@ on = mode runewm msg do set accent $([ -n "$RUNEWM_MODE" ] && echo '#ff5555' || 
 
 A window that comes when you call it and goes away when you're done. Other desktops say *scratchpad* or *dropdown terminal*.
 
+One is there from the start: **`Super` and the key above `Tab`** takes out a terminal. More of them are quickly made:
+
 ```
-bind = super+grave = pocket term kitty --title pocket
 bind = super+shift+n = pocket notes obsidian
 bind = super+y = pocket music spotify
 ```
 
-`pocket`, a name, and a command.
+`pocket`, a name, and a command. Without a command it's your terminal.
 
-1. The first time, the command runs, and its window floats in the middle.
+1. The first time, the command runs, and its window comes out where you want it.
 2. Press it again: it's back in the pocket. The app keeps running.
 3. Press it again: it comes to you, on whatever workspace you are.
 
 If it's open but you're somewhere else, the shortcut gets you there instead of hiding it.
 
-A size and a place come from a rule:
+Where they come out and how big they are is on the page **Windows** of the settings, under **Pockets**. For a dropdown terminal:
 
 ```
-rule = title:pocket float size 100% 45% at 0% 0% frame=square title=off
+pocket_at = top
+pocket_wide = 100
+pocket_high = 45
+pocket_away = on
 ```
 
-And there's your dropdown terminal.
+With `pocket_away`, a click beside the window puts it away, too.
+
+One pocket can be different from the others. That's what [rules](Window-Rules.md) are for:
+
+```
+rule = app:spotify float size 60% 80% at 40% 10% frame=square title=off
+```
 
 If you close the window for real, the next press starts the command again.

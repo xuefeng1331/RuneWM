@@ -1,7 +1,7 @@
 //! Every setting there is, in one table: the file, the settings window, the wiki and `runewm msg do set` all work from it.
 
 use crate::{
-    config::{Align, Degrees, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, LinesGo, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
+    config::{FirstPage, ImeShows, PocketAt, Align, Degrees, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, LinesGo, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     control::TileStyle,
     dock::{DockAgain, DockAt, DockHide, DockIcons, DockLook, DockMarks, DockOpen, DockStart},
@@ -47,6 +47,7 @@ pub enum List {
     Fonts,
     Themes,
     Cursors,
+    Sounds,
     Layouts,
     KeyOptions,
     Pictures,
@@ -483,6 +484,12 @@ pub const PAGES: &[Page] = &[
             s("drag_opacity", "Opacity while you move it", n(20.0, 100.0, 5.0, "%"), "Less than 100% shows what is behind it").expert(),
             s("float_remember", "Remember their place", ON, "An app opens where and as big as you closed it"),
         ]),
+        g("Pockets", &[
+            s("pocket_at", "Place", Names(PocketAt::NAMES), "A pocket hides a window until you press its shortcut"),
+            s("pocket_wide", "Width", n(20.0, 100.0, 5.0, "%"), "Of the screen"),
+            s("pocket_high", "Height", n(20.0, 100.0, 5.0, "%"), "Of the screen without the bar"),
+            s("pocket_away", "Put away with a click beside it", ON, "The shortcut always does that"),
+        ]),
         g("Overview", &[
             s("overview_shows", "Small workspaces show", Names(OverviewShows::NAMES), "Super+O shows all workspaces at once"),
             s("overview_empty", "Empty workspaces", ON, "To put a window there, or to go there"),
@@ -642,6 +649,8 @@ pub const PAGES: &[Page] = &[
                 "How the bar shows the date and the time").when("bar=top|bottom").note("the same letters as `date` uses"),
             s("clock_side", "Clock on a side", Ideas(&["%H:%M %a %d", "%H %M", "%H:%M", "%I:%M %p", "%H %M %d.%m"]), "Each word is a line of its own").when("bar=left|right"),
             s("sunday", "Weeks begin on Sunday", ON, "In the calendar of the clock"),
+            s("ime_shows", "Input method shows", Names(ImeShows::NAMES), "The button that says how you type now").when("bar!=off&part_ime!=off"),
+            s("ime_names", "Your words for them", Text, "What the bar says instead of these letters").empty("as they are").note("such as en EN, vi Tiếng Việt").when("bar!=off&part_ime!=off&ime_shows!=icon"),
             s("tray_theme", "Tray icons in one color", ON, "They get the color of the text").when("bar!=off"),
             s("tray_size", "Size of tray icons", n(10.0, 40.0, 1.0, "px"), "The icons of the apps in the background").when("bar!=off&part_tray!=off").expert(),
         ]),
@@ -946,6 +955,14 @@ pub const PAGES: &[Page] = &[
             s("microphone", "Microphone", Pick(List::Microphones), "What programs listen to").live(),
             s("microphone_volume", "Microphone volume", n(0.0, 100.0, 5.0, "%|silent"), "How loud others hear you").live(),
         ]),
+        g("Sounds of the desktop", &[
+            s("sound_note", "A notification comes", Pick(List::Sounds), "Not while you don't want to be disturbed").note("the name of a sound in ~/.local/share/sounds, or a path"),
+            s("sound_warning", "A warning comes", Pick(List::Sounds), "Such as an empty battery").note("a name or a path"),
+            s("sound_shot", "A screenshot is taken", Pick(List::Sounds), "Like the click of a camera").note("a name or a path"),
+            s("sound_volume", "The volume changes", Pick(List::Sounds), "So you hear how loud it is now").note("a name or a path"),
+            s("sound_welcome", "You log in", Pick(List::Sounds), "When the desktop is ready").note("a name or a path"),
+            s("sounds_loud", "How loud they are", n(5.0, 100.0, 5.0, "%"), "Compared to everything else"),
+        ]),
     ] },
     Page { name: "Notifications", icon: '\u{f009a}', groups: &[
         g("Notifications", &[
@@ -1063,6 +1080,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Started with the desktop", &[
             s("start", "Started with the desktop", Lines, "They start together with RuneWM").note("as many as you like"),
+            s("start_apps", "Apps that ask for it", ON, "Such as a chat with \"start at login\" turned on"),
         ]),
         g("Variables for programs", &[
             s("env", "Variables for programs", Lines, "NAME=value, for everything that is started from here").expert().note("such as EDITOR=nano"),
@@ -1087,6 +1105,7 @@ pub const PAGES: &[Page] = &[
         g("This window", &[
             s("settings_width", "Width of the settings", n(800.0, 3000.0, 20.0, "px"), "As far as the screen has room").expert(),
             s("settings_height", "Height of the settings", n(480.0, 2000.0, 20.0, "px"), "A higher one shows more lines at once").expert(),
+            s("settings_page", "Opens with", Names(FirstPage::NAMES), "The first page, or the one you were on"),
             s("descriptions", "Descriptions", ON, "These lines under the settings"),
             s("runesmith", "Runesmith", ON, "Shows the settings for people who forge their own desktop"),
         ]),
@@ -1154,7 +1173,15 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("cursor_trail_way", "rise") => "rise up",
         ("cursor_trail_way", "burst") => "fly apart",
         ("cursor_trail_way", "stay") => "stay there",
-        ("float_place", "middle") => "in the middle",
+        ("float_place" | "pocket_at", "middle") => "in the middle",
+        ("pocket_at", "top") => "at the top",
+        ("pocket_at", "bottom") => "at the bottom",
+        ("pocket_at", "left") => "on the left",
+        ("pocket_at", "right") => "on the right",
+        ("ime_shows", "name") => "the whole name",
+        ("ime_shows", "icon") => "only an icon",
+        ("settings_page", "first") => "the first page",
+        ("settings_page", "last") => "the last page you saw",
         ("float_place", "mouse") => "at the mouse",
         ("float_place", "room") => "where there is room",
         ("title_double" | "title_middle" | "title_right", what) => match what {

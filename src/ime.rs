@@ -4,6 +4,7 @@ use zbus::Connection;
 
 use crate::{
     bus::{Line, Place, Props, call, is_there, listen},
+    config::{ImeShows, Look},
     state::Rune,
 };
 
@@ -27,9 +28,15 @@ pub struct Methods {
 
 impl Methods {
     /// What the bar shows; nothing if there is only one.
-    pub fn sign(&self) -> String {
-        let now = self.all.iter().find(|m| m.id == self.now).filter(|_| self.all.len() > 1);
-        now.map_or(String::new(), |m| crate::text::fit(if m.label.is_empty() { &m.id } else { &m.label }, 4))
+    pub fn sign(&self, look: &Look) -> String {
+        let Some(now) = self.all.iter().find(|m| m.id == self.now).filter(|_| self.all.len() > 1) else { return String::new() };
+        let own = look.ime_names.split(',').filter_map(|one| one.trim().split_once(char::is_whitespace))
+            .find(|(which, _)| [&now.label, &now.id, &now.name].iter().any(|n| n.eq_ignore_ascii_case(which)));
+        match own {
+            Some((_, words)) => crate::text::fit(words.trim(), 16),
+            None if look.ime_shows == ImeShows::Name => crate::text::fit(&now.name, 16),
+            None => crate::text::fit(if now.label.is_empty() { &now.id } else { &now.label }, 4),
+        }
     }
 }
 
@@ -81,7 +88,7 @@ pub fn start(state: &Rune) -> Line<Wish> {
         "type='signal',interface='org.fcitx.Fcitx.Controller1'",
     ], 3, look, act, |state, methods: Methods| {
         if state.methods != methods {
-            state.ui.signs.ime = methods.sign();
+            state.ui.signs.ime = methods.sign(&state.config.look);
             state.methods = methods;
             state.queue_redraw();
         }

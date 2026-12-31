@@ -325,6 +325,12 @@ def test_music_and_letters(n):
     subprocess.run(["busctl", "--user", address, "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "SetCurrentIM", "s", "wubi"], env=n.env, check=True)
     n.keys("ctrl")
     n.until(lambda: wide() > before, "the new sign")
+    # the user's own word for it, and only an icon
+    before = wide()
+    n.msg("do", "set ime_names en EN, wubi five strokes")
+    n.until(lambda: wide() > before, "the user's own words")
+    n.msg("do", "set ime_shows icon")
+    n.until(lambda: wide() < before, "only an icon")
 
 
 def test_tray(n):

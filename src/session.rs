@@ -10,7 +10,7 @@ use std::{
 
 use tracing::{info, warn};
 
-use crate::state::Rune;
+use crate::{apps::in_path, state::Rune};
 
 const VARS: &str = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DESKTOP_PORTAL_DIR";
 /// These keep what they were told when they started, so they have to start again for another desktop.
@@ -117,6 +117,13 @@ impl Rune {
             }
             self.spawn(&command);
         }
+        // beside or inside another desktop they are running already
+        if self.config.start_apps && matches!(self.session, Session::Alone | Session::Test) {
+            for command in crate::apps::asked_to_start(&crate::config::Config::dir().with_file_name("autostart"), &self.config.terminal, &self.config.start, in_path) {
+                self.spawn(&command);
+            }
+        }
+        self.chime(|c| &c.welcome);
     }
 
     /// Leaves everything the way the next desktop needs it.

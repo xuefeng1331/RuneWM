@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::{BarWheel, Config, Effect, Shots, TitleDoes, TitleWheel},
+    config::{BarWheel, Config, Effect, FirstPage, Shots, TitleDoes, TitleWheel},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -227,12 +227,12 @@ fn whole_notches(turned: &mut i32, notches: f64) -> i32 {
 }
 
 /// One word for the shell, whatever is in it.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 /// What the shell has to do for a picture of the screen; `region` says which part.
-fn picture_script(region: &str, set: &Shots) -> String {
+fn picture_script(region: &str, set: &Shots, chime: Option<String>) -> String {
     // one of them it has to be, or the picture is lost
     let copy = set.copy || !set.save && set.then.is_empty();
     let folder = match set.folder.strip_prefix("~/") {
@@ -250,6 +250,9 @@ fn picture_script(region: &str, set: &Shots) -> String {
         script += &format!("sleep {}\n", set.delay);
     }
     script += &format!("if grim {}\"$@\" \"$file\"; then\n", if set.pointer { "-c " } else { "" });
+    if let Some(chime) = chime {
+        script += &format!("{chime} &\n");
+    }
     if set.note {
         script += &format!("notify-send -a Screenshot '{done}' {} &\n", if set.save { "\"$file\"" } else { "''" });
     }
@@ -356,6 +359,7 @@ impl Rune {
                 // what will come of it can be seen before it is done
                 self.hear_first(false, |volume, _| *volume = (*volume as i32 + by).clamp(0, most.max(*volume as i32)) as u32);
                 self.quick(Level::Volume);
+                self.chime(|c| &c.volume);
             }
             (Action::Mute, _) => {
                 self.audio(&["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]);
@@ -412,7 +416,8 @@ impl Rune {
                 None => String::new(),
             },
         };
-        self.spawn(&picture_script(&region, &self.config.shots));
+        let chimes = &self.config.chimes;
+        self.spawn(&picture_script(&region, &self.config.shots, chimes.command(&chimes.shot)));
     }
 
     /// Changes what the bar says about the speakers, or the microphone, until the real answer comes.
@@ -493,7 +498,11 @@ impl Rune {
                     let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
                     self.look_for_sound();
                     self.look_for_me();
-                    Menu::settings(Panel::new(&self.config, around, Menu::less(screen, crate::frame::rim(look))), look, screen, run)
+                    let mut panel = Panel::new(&self.config, around, Menu::less(screen, crate::frame::rim(look)));
+                    if self.config.settings_page == FirstPage::Last {
+                        panel.begin_at(self.last_page);
+                    }
+                    Menu::settings(panel, look, screen, run)
                 }
                 Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
@@ -540,6 +549,9 @@ impl Rune {
         if let Some(Kind::Drop(part)) = self.ui.menu.as_ref().map(|m| m.kind) {
             self.after_drop(part);
             self.opened.back = false;
+        }
+        if let Some(panel) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()) {
+            self.last_page = panel.page();
         }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.menus().1 != Effect::Off
@@ -1407,6 +1419,9 @@ impl Rune {
             if !matches!(hit, Hit::Icon(_) | Hit::Menu(_)) {
                 self.leave_icons();
             }
+            if self.window_at(&hit).is_some() || matches!(hit, Hit::Icon(_) | Hit::Widget(..) | Hit::Nothing) {
+                self.put_back_pockets(self.window_at(&hit));
+            }
             if let Some(id) = self.window_at(&hit) {
                 self.focus(id);
                 self.wm.touch(id);
@@ -1869,7 +1884,7 @@ mod picture_tests {
     fn scripts_are_shell() {
         let evil = Shots { folder: "~/a'b $(touch x)".into(), name: "it's %Y $(touch y)".into(), then: "satty -f".into(), delay: 3, pointer: true, ..Default::default() };
         for set in [Shots::default(), evil.clone(), Shots { save: false, copy: false, then: String::new(), ..evil }] {
-            let script = picture_script("set -- -g '0,0 5x5'", &set);
+            let script = picture_script("set -- -g '0,0 5x5'", &set, None);
             let ok = std::process::Command::new("sh").args(["-n", "-c", &script]).status().unwrap().success();
             assert!(ok, "{script}");
             assert!(!script.contains("\"$(touch") && (set.save || script.contains("wl-copy")), "{script}");

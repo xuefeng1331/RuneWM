@@ -11,6 +11,7 @@ Every shortcut can be changed, on the page **Shortcuts** of the settings or in t
 | Press | To |
 |---|---|
 | `Super+Enter` | open the terminal |
+| `Super+Grave` | a terminal out of its [pocket](Modes-and-Pockets.md), and back. The key is the one above Tab |
 | `Super+W` | open the browser |
 | `Super+E` | open the file manager |
 | `Super+Space` | start any app |

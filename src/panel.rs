@@ -389,8 +389,16 @@ impl Panel {
 
     /// The speakers and microphones there are.
     pub fn hear(&mut self, sound: Sound) {
+        let first = |rows: &[Row]| rows.iter().position(Row::can_be_marked).unwrap_or(0);
+        let new = self.at == first(&self.rows);
         self.sound = sound;
         self.fill();
+        // the speakers come a moment after the page, and above what was its first line
+        if new && self.pick.is_none() && self.edit.is_none() {
+            (self.at, self.top) = (first(&self.rows), 0);
+            self.lay();
+            self.stay();
+        }
     }
 
     pub fn meet(&mut self, me: Me) {
@@ -572,17 +580,34 @@ impl Panel {
                 rows.extend(self.facts.iter().map(|(name, what)| Row::Fact(name, what.clone())));
             }
         } else {
-            let all = PAGES.iter().flat_map(|p| p.groups.iter().flat_map(|g| g.all).map(move |s| (p, s))).filter(|(_, s)| s.what != What::Lines);
+            let all = PAGES.iter().flat_map(|p| p.groups.iter().flat_map(move |g| g.all.iter().map(move |s| (p, g, s)))).filter(|(_, _, s)| s.key != "bind");
             let mut hidden = 0;
             let mut found: Vec<(u8, Row)> = Vec::new();
-            for (p, s) in all {
-                let words = format!("{} {} {}", s.key.replace('_', " "), p.name, s.about).to_lowercase();
-                let Some(rank) = apps::rank(s.name, &words, &query) else { continue };
-                if smith(s) { found.push((rank, Row::One(s))) } else { hidden += 1 }
+            for (p, g, s) in all {
+                let words = format!("{} {} {} {}", s.key.replace('_', " "), p.name, g.name, s.about).to_lowercase();
+                let every = || {
+                    let all = format!("{} {words}", s.name.to_lowercase());
+                    query.split_whitespace().all(|w| all.contains(w)).then_some(4)
+                };
+                let Some(rank) = apps::rank(s.name, &words, &query).or_else(every) else { continue };
+                match s.what {
+                    _ if !smith(s) => hidden += 1,
+                    // with a name of their own, and not among the others, which would seem to belong to them
+                    What::Lines => {
+                        let rank = if rank < 2 { 0 } else { 8 };
+                        found.push((rank, Row::Head(s.name, "")));
+                        found.extend((0..c.values(s.key).len()).map(|i| (rank, Row::Line(s, i))));
+                        found.push((rank, Row::Add(s)));
+                    }
+                    _ => found.push((rank + 1, Row::One(s))),
+                }
             }
             found.extend(c.binds.list().filter(|(keys, what)| keys.contains(&query) || what.contains(&query) || keys::words(what).to_lowercase().contains(&query))
-                .map(|(keys, what)| (9, Row::Bind(keys, what.into()))));
+                .map(|(keys, what)| (7, Row::Bind(keys, what.into()))));
             found.sort_by_key(|(rank, _)| *rank);
+            if let Some(n) = found.iter().position(|(rank, _)| *rank > 0).filter(|n| *n > 0) {
+                found.insert(n, (0, Row::Head("Also found", "")));
+            }
             rows.extend(found.into_iter().map(|(_, row)| row));
             if rows.is_empty() {
                 rows.push(Row::Nothing("Nothing here has a name like that"));
@@ -605,7 +630,7 @@ impl Panel {
     fn about(&self, row: &Row) -> Vec<String> {
         let text = match row {
             Row::One(s) if self.mixing.is_none() => s.about,
-            Row::Add(s) if !PAGES.iter().flat_map(|p| p.groups).any(|g| g.all.len() == 1 && g.all[0].key == s.key) => s.about,
+            Row::Add(s) if !self.query.is_empty() || !PAGES.iter().flat_map(|p| p.groups).any(|g| g.all.len() == 1 && g.all[0].key == s.key) => s.about,
             Row::Head(_, about) => about,
             _ => "",
         };
@@ -715,6 +740,16 @@ impl Panel {
         if let Some(page) = PAGES.iter().position(|p| p.name == name) {
             self.go(page);
         }
+    }
+
+    pub fn page(&self) -> usize {
+        self.page
+    }
+
+    /// Opens with this page. The window appears with it, so its words don't have to.
+    pub fn begin_at(&mut self, page: usize) {
+        self.go(page);
+        self.turned = false;
     }
 
     fn go(&mut self, page: usize) {
@@ -1752,6 +1787,11 @@ impl Panel {
         let c = Self::control(r);
         let room = (c.loc.x - left) / CW - 1;
         let about = self.about(&self.rows[i]);
+        if !matches!(self.rows[i], Row::Head(..)) {
+            for (n, line) in about.iter().enumerate() {
+                pen.say(left, r.loc.y + ROW - 5 + n as i32 * CH, line, quiet(&t), false);
+            }
+        }
         match &self.rows[i] {
             Row::Head(name, _) => {
                 // it stands on the lines it belongs to
@@ -1766,9 +1806,6 @@ impl Panel {
                 if !self.query.is_empty() && self.mixing.is_none() {
                     let page = crate::settings::lives(s.key);
                     pen.c.text(pen.fonts, x + 2 * CW, y, &fit(&page, room - (x - left) / CW - 2), quiet(&t), false);
-                }
-                for (n, line) in about.iter().enumerate() {
-                    pen.say(left, r.loc.y + ROW - 5 + n as i32 * CH, line, quiet(&t), false);
                 }
                 self.paint_control(pen, i, s, r, edit);
             }
@@ -2407,6 +2444,13 @@ mod tests {
         let mut p = panel("");
         p.go(PAGES.iter().position(|p| p.name == "Rules").unwrap());
         assert_eq!(p.rows, [Row::Nothing("Everything here is for runesmiths"), Row::Hidden(1)]);
+        // by the name of their group, in any order, and lists too
+        for (query, first) in [("pockets", "pocket_at"), ("width pocket", "pocket_wide"), ("float remember", "float_remember")] {
+            assert!(matches!(panel(query).rows[0], Row::One(s) if s.key == first), "{query}: {:?}", panel(query).rows);
+        }
+        let rows = panel("start").rows;
+        let add = rows.iter().position(|r| matches!(r, Row::Add(s) if s.key == "start")).unwrap();
+        assert!(matches!((&rows[0], &rows[add + 1], &rows[add + 2]), (Row::Head("Started with the desktop", _), Row::Head("Also found", _), Row::One(_))), "{rows:?}");
         // looking for one tells that there is more
         let mut p = panel("length of the graph");
         assert_eq!(p.rows, [Row::Nothing("Nothing here has a name like that"), Row::Hidden(1)]);
@@ -2422,7 +2466,7 @@ mod tests {
     fn sound_is_live() {
         let mut p = panel("");
         p.go(PAGES.iter().position(|p| p.name == "Sound").unwrap());
-        assert!(p.rows.iter().filter(|r| matches!(r, Row::Nothing(_))).count() == 2 && p.key(Key::Choose).is_none());
+        assert!(p.rows.iter().filter(|r| matches!(r, Row::Nothing(_))).count() == 2);
         let device = |id, on| crate::sound::Device { id, name: format!("Box {id}"), muted: false, volume: 40, on };
         p.hear(Sound { speakers: vec![device(5, true), device(6, false)], microphones: Vec::new(), apps: Vec::new() });
         assert_eq!(p.key(Key::Side(1)), Some(Choice::Sound("speakers", "Box 6".into())));

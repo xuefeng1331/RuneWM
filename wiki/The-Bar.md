@@ -72,6 +72,8 @@ If the screen is too small for everything, parts first become icons, and then th
 | `mode` | the [mode](Modes-and-Pockets.md) that is on | leave it | | |
 | `line` | a line between parts | | | |
 
+A right click on a part that has nothing of its own to show opens the settings of the bar.
+
 You can also **drop a window on a workspace**: drag it there, and it flies in.
 
 `sharing` and `mode` come by themselves when there's something to say. You can place them, but you can't miss them.
@@ -82,6 +84,18 @@ The dots of `cpu` are the last moments, the newest on the right. They move left 
 jumps around when your CPU goes from 9 % to 10 %.
 
 ![The menus for sound, network and notifications](images/bar-menus.webp)
+
+## The input method
+
+If you type with Fcitx, one button says how: `en`, `vi`, or what your method calls itself. A click opens the list of them, a right click switches it on and off.
+Fcitx has an icon of its own for the tray. RuneWM leaves it out, because two buttons for the same thing are one too many.
+
+```
+ime_shows = name
+ime_names = en EN, vi Tiếng Việt
+```
+
+`ime_shows` is `letters`, `name` or `icon`. With `ime_names` you choose the words: first what the method calls itself, then what the bar should say.
 
 ## Sound
 

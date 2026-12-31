@@ -24,7 +24,7 @@ use tracing::warn;
 
 use crate::{
     canvas::{Picture, Px, px},
-    config::{Alone, Beyond, Effect, FloatPlace, Look, NewTiles, WindowMode, Switch},
+    config::{Alone, Beyond, Effect, FloatPlace, Look, NewTiles, PocketAt, WindowMode, Switch},
     frame::Geo,
     handlers::KeyFocus,
     layout::{Dir, MIN_H, MIN_W, Plan, Rect, Tiling, Tree, neighbour},
@@ -751,7 +751,7 @@ impl Rune {
                 win.float_rect = Some(Rect::new(place.x, place.y, at.w, at.h).clamp_to(area));
             }
             if pocket.is_some() && rule.size.is_none() && fixed_size(&win.window).is_none() {
-                let r = Rect::centred_in(area.w * 7 / 10, area.h * 7 / 10, area);
+                let r = self.pocket_place();
                 win.float_rect = Some(if rule.at.is_some() { rule.place(r, area, (CW, CH)) } else { r });
             }
             // what was left over from the size the app picked is gone when it gets another one
@@ -1386,10 +1386,51 @@ impl Rune {
         if ours || handed_over() { self.pocket.take().map(|p| p.0) } else { None }
     }
 
+    fn pocket_place(&self) -> Rect {
+        let (area, set) = (self.usable(), &self.config.pockets);
+        let (w, h) = (area.w * set.wide / 100, area.h * set.high / 100);
+        let (x, y) = match set.at {
+            PocketAt::Middle => (area.w - w, area.h - h),
+            PocketAt::Top => (area.w - w, 0),
+            PocketAt::Bottom => (area.w - w, 2 * (area.h - h)),
+            PocketAt::Left => (0, area.h - h),
+            PocketAt::Right => (2 * (area.w - w), area.h - h),
+        };
+        Rect::new(area.x + x / 2, area.y + y / 2, w, h)
+    }
+
+    /// Where they come out has been changed in the settings.
+    pub fn place_pockets(&mut self) {
+        let place = self.pocket_place();
+        let ours: Vec<u64> = self.wm.wins.iter().filter(|w| w.pocket.is_some() && fixed_size(&w.window).is_none()).map(|w| w.id).collect();
+        for id in ours {
+            let rule = self.wm.get(id).map(|w| self.rule_for(&w.window));
+            if let Some(win) = self.wm.get_mut(id).filter(|_| rule.is_some_and(|r| r.size.is_none() && r.at.is_none())) {
+                (win.float_rect, win.slack) = (Some(place), (0, 0));
+            }
+        }
+        self.arrange();
+    }
+
+    /// A click beside a window from a pocket puts it back, if the user wants that.
+    pub fn put_back_pockets(&mut self, clicked: Option<u64>) {
+        if !self.config.pockets.away {
+            return;
+        }
+        let ws = self.wm.ws;
+        let out: Vec<u64> = self.wm.wins.iter().filter(|w| w.pocket.is_some() && w.ws == ws && !w.minimized).map(|w| w.id).collect();
+        for id in out {
+            if clicked.is_none_or(|c| !self.wm.family(id).contains(&c)) {
+                self.minimize(id);
+            }
+        }
+    }
+
     /// Takes a window out of its pocket, or puts it back. The first time, a command opens it.
     pub fn pocket(&mut self, name: &str, command: &str) {
         let Some(id) = self.wm.wins.iter().find(|w| w.pocket.as_deref() == Some(name)).map(|w| w.id) else {
             // one that is still starting isn't started twice
+            let command = if command.is_empty() { self.config.terminal.as_str() } else { command };
             let coming = self.pocket.as_ref().is_some_and(|(n, _, since)| n == name && self.time().saturating_sub(*since) < Duration::from_secs(3));
             if !coming && let Some(program) = self.start(command, &[]) {
                 self.pocket = Some((name.into(), program, self.time()));

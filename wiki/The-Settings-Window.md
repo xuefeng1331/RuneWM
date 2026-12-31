@@ -13,10 +13,11 @@
 | `↑` `↓` | go through the lines |
 | `←` `→` | change the value |
 | `Enter` or `Space` | open the list, or turn a switch |
-| just type | search everything: all pages, all settings, even your shortcuts |
+| just type | search everything: settings, groups, lists, even your shortcuts. The order of the words doesn't matter |
 | `Delete` | go back to the usual value |
 | `Tab`, `Shift+Tab` | next page, previous page |
-| `Esc` | one step back, and in the end close it |
+| `Ctrl+U` | empty the search |
+| `Esc` | close an open list, or the settings |
 
 With the mouse, click what you want to change. A click beside an open list closes the list, a click beside a field ends the typing. Sliders can be pulled.
 
@@ -29,6 +30,10 @@ There is one button for it, at the top right: **↺ Reset**. It asks what should
 - or **everything**, shortcuts and programs too. That one asks once more.
 
 A click too many? **Undo the last reset** is in the same list, even tomorrow.
+
+## The page it opens with
+
+The first one. With `settings_page = last` (page **System**) it's the one you were on when you closed it.
 
 ## Lists where you can type
 
@@ -76,13 +81,13 @@ back. So you can't lock yourself out with a black screen.
 | **Theme** | colors, font, day and night, the letters things are made of |
 | **Wallpaper** | picture, letters, snow |
 | **Desktop** | icons, widgets, screen corners |
-| **Windows** | tiles or free, frame, gaps, title, buttons, shadow |
+| **Windows** | tiles or free, frame, gaps, title, buttons, shadow, [pockets](Modes-and-Pockets.md) |
 | **Snapping** | where windows land when you throw them at an edge |
 | **Animations** | which, how fast, which curve |
 | **Bar** | where, how, what's on it |
 | **Menus** | app menu, power menu, list of windows, clipboard. See [Menus](Menus.md) |
 | **Screen** | resolution, scale, rotation, light, magnifier, screenshots, what happens when you're away |
-| **Sound** | speakers and microphone |
+| **Sound** | speakers, microphone, and the [sounds of the desktop](Notifications-and-Screenshots.md#sounds) |
 | **Notifications** | which corner, how long, do not disturb, the quick display |
 | **Mouse** | speed, scrolling, touchpad, swipes, pointer |
 | **Keyboard** | layouts, special keys, repeat |

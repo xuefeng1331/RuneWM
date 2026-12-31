@@ -57,6 +57,26 @@ pub fn installed(terminal: &str) -> Vec<App> {
     apps
 }
 
+/// The programs a command only goes through.
+const HELPERS: [&str; 9] = ["sh", "bash", "env", "systemctl", "flatpak", "gtk-launch", "dex", "python3", "exec"];
+
+/// What the entries in this folder start at login, but for what the user starts already.
+pub fn asked_to_start(folder: &Path, terminal: &str, already: &[String], exists: impl Fn(&str) -> bool) -> Vec<String> {
+    let bare = |command: &str| command.replace(['"', '\''], "");
+    let program = |command: &str| bare(command).split_whitespace().next().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "desktop")).collect();
+    files.sort();
+    files.iter().filter_map(|path| {
+        let text = crate::source::load(path).ok()?;
+        // these entries are not for menus, and some say so
+        let text: String = text.lines().filter(|l| !l.trim_start().starts_with("NoDisplay")).flat_map(|l| [l, "\n"]).collect();
+        let off = text.lines().any(|l| l.replace(' ', "").eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false"));
+        let command = parse(&text, terminal, &exists).filter(|_| !off)?.command;
+        let same = |other: &String| bare(other) == bare(&command) || program(other) == program(&command) && !HELPERS.contains(&program(&command).as_str());
+        (!already.iter().any(same)).then_some(command)
+    }).collect()
+}
+
 pub fn in_path(program: &str) -> bool {
     let found = |p: &Path| p.is_file();
     if program.contains('/') {
@@ -160,6 +180,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_asks_to_start() {
+        let dir = env::temp_dir().join(format!("runewm-autostart-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, more) in [
+            ("a", "Exec=/usr/bin/chat --hidden %U\nNoDisplay=true"), ("b", "Exec=/usr/bin/fcitx5"), ("c", "Exec=\"/opt/g 5\" --watch"), ("d", "Exec=x\nHidden=true"),
+            ("e", "Exec=x\nX-GNOME-Autostart-enabled=false"), ("f", "Exec=x\nOnlyShowIn=KDE;"), ("g", "Exec=systemctl --user start one"), ("h", "Exec=systemctl --user start two"), ("i", "Exec=x\nTryExec=missing"),
+        ] {
+            std::fs::write(dir.join(format!("{name}.desktop")), format!("[Desktop Entry]\nType=Application\nName={name}\n{more}\n")).unwrap();
+        }
+        std::fs::write(dir.join("notes.txt"), "[Desktop Entry]\nType=Application\nName=n\nExec=no\n").unwrap();
+        let already = ["fcitx5 -d", "'/opt/g 5' --watch", "systemctl --user start one"].map(String::from);
+        let got = asked_to_start(&dir, "foot", &already, |p| p != "missing");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(got, ["/usr/bin/chat --hidden", "systemctl --user start two"]);
+        assert!(asked_to_start(Path::new("/no/such/folder"), "foot", &[], |_| true).is_empty());
+    }
 
     #[test]
     fn desktop_files() {

@@ -82,6 +82,7 @@ fn look(list: List, own: &[PathBuf]) -> Choices {
             let found = files(&[Config::dir()], |p| p.extension().is_some_and(|e| e == "frag" || e == "glsl"), 3);
             std::iter::once((String::new(), "none".into())).chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
+        List::Sounds => std::iter::once("off".into()).chain(crate::chimes::all()).map(|n: String| (n.clone(), n.replace(['-', '_'], " "))).collect(),
         List::Fonts | List::Themes | List::Speakers | List::Microphones => Vec::new(),
     }
 }

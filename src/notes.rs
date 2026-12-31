@@ -48,6 +48,8 @@ struct Message {
     /// what to tell the app, and what the button says
     actions: Vec<(String, String)>,
     critical: bool,
+    /// the program makes a sound itself, or wants none
+    silent: bool,
     /// milliseconds; below zero means we decide, zero means until it is clicked
     timeout: i32,
     /// as a canvas has it, `SIZE` wide and high at that time
@@ -117,11 +119,12 @@ impl Server {
             self.last = self.last.checked_add(1).unwrap_or(1);
             self.last
         };
+        let silent = hints.get("suppress-sound").and_then(|v| bool::try_from(v).ok()) == Some(true);
         let critical = hints.get("urgency").and_then(|v| u8::try_from(v).ok()) == Some(2);
         let size = SIZE.load(Relaxed);
         let picture = if size > 0 { picture_of(&hints, &app_icon, size).map(Arc::new) } else { None };
         let _ = self.out.send(Event::Show(Message {
-            picture, many: 1, id, critical, app: plain(&app_name), summary: plain(&summary), body: plain(&body), timeout: expire_timeout,
+            picture, many: 1, id, critical, silent, app: plain(&app_name), summary: plain(&summary), body: plain(&body), timeout: expire_timeout,
             actions: actions.as_chunks::<2>().0.iter().map(|[key, label]| (key.clone(), plain(label))).collect(),
         }));
         id
@@ -557,6 +560,9 @@ impl Rune {
             self.keep_note(&message, self.note_stamp);
             self.tell("NotificationClosed", (message.id, Gone::Expired as u32));
             return;
+        }
+        if !message.silent {
+            if message.critical { self.chime(|c| &c.warning) } else { self.chime(|c| &c.note) }
         }
         self.note_stamp += 1;
         let (id, stamp, now) = (message.id, self.note_stamp, self.time());

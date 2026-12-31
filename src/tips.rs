@@ -83,7 +83,7 @@ impl Ui {
             BarPart::Overview => "All workspaces".into(),
             BarPart::Tiling => format!("Layout: {}", signs.tiling.1),
             BarPart::WindowMode => if signs.free { "Free windows" } else { "Tiles" }.into(),
-            BarPart::Ime => "Input method".into(),
+            BarPart::Ime => format!("Input method: {}", signs.ime),
             BarPart::Language => format!("Keyboard: {}", self.language),
             BarPart::Control => "Control center".into(),
             BarPart::Settings => "Settings".into(),

@@ -19,6 +19,7 @@ use smithay::reexports::calloop::{
 
 use crate::{
     display::{Night, Screen},
+    chimes::Chimes,
     control::{Control, TILES},
     keys::{Binds, DEFAULT_BINDS},
     layout::{NewPlace, Plan, Tiling},
@@ -199,6 +200,25 @@ pub struct Zooming {
     pub most: f32,
     pub sharp: bool,
 }
+
+named!(/// Where a window comes out of its pocket.
+    PocketAt { Middle = "middle", Top = "top", Bottom = "bottom", Left = "left", Right = "right" });
+
+/// How windows come out of their pockets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pockets {
+    pub at: PocketAt,
+    /// percent of the room
+    pub wide: i32,
+    pub high: i32,
+    /// a click beside it puts it back
+    pub away: bool,
+}
+
+named!(/// What the button for the input method says.
+    ImeShows { Letters = "letters", Name = "name", Icon = "icon" });
+named!(/// The page the settings open with.
+    FirstPage { First = "first", Last = "last" });
 
 named!(/// Where a new floating window opens.
     FloatPlace { Middle = "middle", Mouse = "mouse", Room = "room" });
@@ -559,6 +579,9 @@ pub struct Look {
     pub bar_hide: bool,
     /// icons of programs in the colour of the text
     pub tray_theme: bool,
+    pub ime_shows: ImeShows,
+    /// the letters or the name of a method, and what the bar says instead
+    pub ime_names: String,
     pub bar_height: i32,
     /// how wide it is on a side of the screen
     pub bar_width: i32,
@@ -1030,6 +1053,11 @@ pub struct Config {
     pub pick_as: ColorAs,
     pub float_place: FloatPlace,
     pub float_remember: bool,
+    pub pockets: Pockets,
+    pub chimes: Chimes,
+    /// programs that asked to start at login do
+    pub start_apps: bool,
+    pub settings_page: FirstPage,
     /// percent of the screen; 0 is as big as the app wants
     pub float_size: i32,
     /// percent, of a window that is carried
@@ -1182,6 +1210,8 @@ impl Default for Look {
             bar_style: BarStyle::Pills,
             bar_hide: false,
             tray_theme: false,
+            ime_shows: ImeShows::Letters,
+            ime_names: String::new(),
             bar_height: 40,
             bar_width: 64,
             bar_margin: 0,
@@ -1356,7 +1386,7 @@ impl Default for Config {
             paper_order: PaperOrder::Name,
             look: Look::default(),
             dresses: Dresses { colors: true, wallpaper: true, snow: true, sigil: false, desktop: true, windows: true, animations: true, bar: true, menus: true },
-            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall, trail_colors: Blend::default(), trail_size: 1.0 }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, float_size: 0, drag_opacity: 100, panel_width: 1040, panel_height: 760, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
+            night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall, trail_colors: Blend::default(), trail_size: 1.0 }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, pockets: Pockets { at: PocketAt::Middle, wide: 70, high: 70, away: false }, chimes: Chimes::default(), start_apps: true, settings_page: FirstPage::First, float_size: 0, drag_opacity: 100, panel_width: 1040, panel_height: 760, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             nickname: String::new(),
             lines: Vec::new(),
@@ -1510,6 +1540,7 @@ fields! {
     "runes_pattern" => look.runes_pattern, "runes_ragged" => look.runes_ragged, "runes_trail" => look.runes_trail, "runes_size" => look.runes_size,
     "runes_shuffle" => look.runes_shuffle, "runes_colors" => look.runes_colors,
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
+    "ime_shows" => look.ime_shows, "ime_names" => look.ime_names,
     "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_width" => look.bar_width, "bar_hide" => look.bar_hide, "tray_theme" => look.tray_theme, "sunday" => sunday, "clock_side" => look.clock_side, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
     "bar_length" => look.bars.length, "bar_align" => look.bars.align, "bar_gap" => look.bars.gap, "bar_radius" => look.bars.radius,
     "bar_border" => look.bars.border, "bar_border_colors" => look.bars.border_colors, "bar_colors" => look.bars.colors, "bar_text_colors" => look.bars.text, "bar_icon_colors" => look.bars.icons,
@@ -1589,7 +1620,9 @@ fields! {
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
     "cursor_shake" => pointer.shake, "cursor_trail" => pointer.trail, "cursor_trail_time" => pointer.trail_time, "cursor_trail_colors" => pointer.trail_colors, "cursor_trail_size" => pointer.trail_size, "cursor_trail_way" => pointer.trail_way,
     "zoom_step" => zoom.step, "zoom_most" => zoom.most, "zoom_sharp" => zoom.sharp, "pick_as" => pick_as,
-    "float_place" => float_place, "float_remember" => float_remember, "float_size" => float_size, "drag_opacity" => drag_opacity, "settings_width" => panel_width, "settings_height" => panel_height, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
+    "float_place" => float_place, "float_remember" => float_remember, "pocket_at" => pockets.at, "pocket_wide" => pockets.wide, "pocket_high" => pockets.high, "pocket_away" => pockets.away,
+    "sound_note" => chimes.note, "sound_warning" => chimes.warning, "sound_shot" => chimes.shot, "sound_volume" => chimes.volume, "sound_welcome" => chimes.welcome, "sounds_loud" => chimes.loud,
+    "start_apps" => start_apps, "settings_page" => settings_page, "float_size" => float_size, "drag_opacity" => drag_opacity, "settings_width" => panel_width, "settings_height" => panel_height, "title_double" => title_double, "title_middle" => title_middle, "title_right" => title_right, "title_wheel" => title_wheel,
     "quick" => quick.show, "quick_for" => quick.of, "quick_style" => quick.style, "quick_letters" => quick.letters, "quick_at" => quick.at,
     "quick_length" => quick.length, "quick_time" => quick.time, "quick_colors" => quick.colors, "quick_words" => quick.words, "volume_most" => volume_most,
     "shots_folder" => shots.folder, "shots_name" => shots.name, "shots_save" => shots.save, "shots_copy" => shots.copy, "shots_pointer" => shots.pointer,
@@ -1823,6 +1856,7 @@ impl Config {
                 }
                 return Ok(());
             }
+            What::Pick(settings::List::Sounds) if !crate::chimes::is_there(value) => return Err(format!("there is no sound {value:?} in ~/.local/share/sounds or /usr/share/sounds/freedesktop")),
             What::Pick(settings::List::Themes) if !value.is_empty() => { theme::load(value)?; }
             What::Names(names) if !names.contains(&value) => return one_of(names),
             What::Number(from, to, ..) if !value.parse::<f32>().is_ok_and(|n| (from..=to).contains(&n)) => {

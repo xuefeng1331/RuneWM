@@ -161,6 +161,10 @@ pub struct Rune {
     pub mode: String,
     /// a window for this pocket has been asked for: the program that should open it, and since when
     pub pocket: Option<(String, i32, Duration)>,
+    /// when the last sound was played
+    pub chimed: Option<Duration>,
+    /// of the settings, when they were closed
+    pub last_page: usize,
     pub news: News,
     pub drag: Option<Drag>,
     /// what the pointer was last seen on
@@ -396,6 +400,8 @@ impl Rune {
             tap: None,
             mode: String::new(),
             pocket: None,
+            chimed: None,
+            last_page: 0,
             news: News::default(),
             drag: None,
             hover: Hit::Nothing,
@@ -565,6 +571,15 @@ impl Rune {
         self.refit();
         if self.config.window_mode != old.window_mode {
             self.change_mode();
+        }
+        if self.config.chimes != old.chimes {
+            self.try_chimes(&old.chimes);
+        }
+        if (self.config.look.ime_shows, &self.config.look.ime_names) != (old.look.ime_shows, &old.look.ime_names) {
+            self.ui.signs.ime = self.methods.sign(&self.config.look);
+        }
+        if self.config.pockets != old.pockets {
+            self.place_pockets();
         }
         self.arrange();
         self.pointer_moved();

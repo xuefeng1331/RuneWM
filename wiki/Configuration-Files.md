@@ -114,4 +114,7 @@ start = kitty --title main
 ```
 
 They start once, when RuneWM starts. As long as you have no `start` line, RuneWM starts Fcitx and a password prompt for you if they're installed. Your own lines **replace** those, so put them
-back in if you need them. An empty `start =` starts nothing at all.
+back in if you need them. An empty `start =` starts none of them.
+
+Then there are apps that ask for it themselves, such as a chat where you turned on "start at login". They leave a file in `~/.config/autostart`, and RuneWM starts them, too.
+What one of your `start` lines starts already isn't started twice. `start_apps = off` ends all of this.
