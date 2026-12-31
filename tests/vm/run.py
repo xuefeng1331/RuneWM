@@ -154,7 +154,7 @@ def test_start_while_switching(v):
             v.run("pkill -x runewm")
             until("the one before to end", lambda: not v.run("pgrep -x runewm"))
             v.run("chvt 3; sleep .3")
-            v.run(f"{first}(sleep {ms / 1000}; chvt 2; sleep .4; chvt 3) >/dev/null 2>&1 &")
+            v.run(f"rm -f /run/switched; {first}(sleep {ms / 1000}; chvt 2; sleep .4; chvt 3; touch /run/switched) >/dev/null 2>&1 &")
             try:
                 up(v)
             except AssertionError:
@@ -163,7 +163,9 @@ def test_start_while_switching(v):
                 print("note: seatd fell over")
                 v.run("rm -f /run/seatd.sock; setsid seatd >/run/seatd.log 2>&1 & sleep .5")
                 continue
-            time.sleep(.6)
+            # on a busy PC this takes longer than it sleeps
+            until("the consoles to calm down", lambda: v.run("ls /run/switched 2>/dev/null"))
+            time.sleep(.3)
             if not ours(v):
                 # seatd gave it the console that was in front at that moment
                 v.run("chvt 2")
