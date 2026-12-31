@@ -1,1 +1,8 @@
 # how RuneWM looks at first
+theme = yuki
+wallpaper = mountains
+snow = on
+frame = round
+buttons = icons
+bar_style = pills
+title = left

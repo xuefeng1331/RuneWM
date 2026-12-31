@@ -307,7 +307,7 @@ impl Panel {
         }
         self.ours = looks::OURS.len();
         self.looks = looks::OURS.iter().map(|(n, _)| n.to_string()).chain(looks::own()).collect();
-        self.worn = self.looks.iter().position(|name| looks::on(&self.config, name));
+        self.worn = looks::on(&self.config).and_then(|on| self.looks.iter().position(|name| *name == on));
         // one of the user's own may be another one now
         self.small.borrow_mut().retain(|(name, _), _| !looks::own().contains(name));
         if self.on_looks() {
@@ -381,18 +381,19 @@ impl Panel {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
             rows.push(Row::AsTheme);
-        } else if self.on_looks() {
-            let (ours, many) = (self.ours, self.beside() as usize);
-            rows.push(Row::Head("Ready-made", "Changes colors, frames, wallpaper and more, but not your programs"));
-            rows.extend((0..ours).step_by(many).map(Row::Looks));
-            rows.push(Row::Head("Your own", "Files in the folder looks beside the settings, easy to share"));
-            rows.extend((ours..self.looks.len()).step_by(many).map(Row::Looks));
-            rows.push(Row::SaveLook);
-            if looks::text(looks::BACK).is_ok() {
-                rows.push(Row::LookBack);
-            }
         } else if query.is_empty() {
             let page = &PAGES[self.page];
+            if self.on_looks() {
+                let (ours, many) = (self.ours, self.beside() as usize);
+                rows.push(Row::Head("Ready-made", "What you have set yourself stays, unless a look is about just that"));
+                rows.extend((0..ours).step_by(many).map(Row::Looks));
+                rows.push(Row::Head("Your own", "Files in the folder looks beside the settings, easy to share"));
+                rows.extend((ours..self.looks.len()).step_by(many).map(Row::Looks));
+                rows.push(Row::SaveLook);
+                if looks::has_before() {
+                    rows.push(Row::LookBack);
+                }
+            }
             if self.on_papers() {
                 let many = self.beside() as usize;
                 rows.push(Row::Head("Drawings", "Painted in letters, with the colors of your theme"));
@@ -434,7 +435,7 @@ impl Panel {
                     continue;
                 }
                 let about = group.all.iter().find(|s| s.what == What::Lines).map_or("", |s| s.about);
-                if page.groups.len() > 1 || !about.is_empty() || page.name == "System" {
+                if page.groups.len() > 1 || !about.is_empty() || matches!(page.name, "System" | "Looks") {
                     rows.push(Row::Head(group.name, about));
                 }
                 rows.extend(lines);

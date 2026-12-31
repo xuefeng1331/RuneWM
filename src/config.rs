@@ -794,6 +794,20 @@ impl Default for Lists {
     }
 }
 
+/// Which parts of the desktop a look may change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dresses {
+    pub colors: bool,
+    pub wallpaper: bool,
+    pub snow: bool,
+    pub sigil: bool,
+    pub desktop: bool,
+    pub windows: bool,
+    pub animations: bool,
+    pub bar: bool,
+    pub menus: bool,
+}
+
 /// All workspaces at once.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Overview {
@@ -864,6 +878,8 @@ pub struct Config {
     pub paper_every: i32,
     pub paper_order: PaperOrder,
     pub look: Look,
+    /// what a whole look may change
+    pub dresses: Dresses,
     /// what the settings window shows of itself
     pub descriptions: bool,
     /// other colours and another wallpaper after sunset
@@ -1175,6 +1191,7 @@ impl Default for Config {
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
+            dresses: Dresses { colors: true, wallpaper: true, snow: true, sigil: false, desktop: true, windows: true, animations: true, bar: true, menus: true },
             night_theme: String::new(), night_wallpaper: String::new(), night_hours: Night::Between(19 * 60, 7 * 60), day: None, pointer: Pointing { shake: 0.0, trail: String::new(), trail_time: 700, trail_way: TrailWay::Fall }, zoom: Zooming { step: 25, most: 10.0, sharp: true }, pick_as: ColorAs::Hex, float_place: FloatPlace::Middle, float_remember: false, title_double: TitleDoes::Maximize, title_middle: TitleDoes::Close, title_right: TitleDoes::Menu, title_wheel: TitleWheel::Nothing, quick: Quick::default(), shots: Shots::default(), volume_most: 100, descriptions: true,
             runesmith: false,
             lines: Vec::new(),
@@ -1387,6 +1404,8 @@ fields! {
     "shots_folder" => shots.folder, "shots_name" => shots.name, "shots_save" => shots.save, "shots_copy" => shots.copy, "shots_pointer" => shots.pointer,
     "shots_delay" => shots.delay, "shots_note" => shots.note, "shots_then" => shots.then,
     "night_theme" => night_theme, "night_wallpaper" => night_wallpaper, "night_hours" => night_hours,
+    "look_colors" => dresses.colors, "look_wallpaper" => dresses.wallpaper, "look_snow" => dresses.snow, "look_sigil" => dresses.sigil, "look_desktop" => dresses.desktop,
+    "look_windows" => dresses.windows, "look_animations" => dresses.animations, "look_bar" => dresses.bar, "look_menus" => dresses.menus,
     "descriptions" => descriptions, "runesmith" => runesmith,
 }
 
@@ -2041,6 +2060,15 @@ pub fn with(text: &str, key: &str, value: &str) -> String {
         None => lines.push(line),
     }
     lines.join("\n") + "\n"
+}
+
+/// `text` as if `key` had never been changed: the line of the first file that says how it is at first comes back.
+pub fn without(text: &str, key: &str, template: &str) -> String {
+    let usual = template.lines().find(|l| mentions(l, key));
+    let mut usual = usual.filter(|usual| !text.lines().any(|l| l == *usual));
+    let mut new = text.lines().filter_map(|l| if sets(l, key) { usual.take() } else { Some(l) }).collect::<Vec<_>>().join("\n");
+    new.push('\n');
+    new
 }
 
 /// `text` with these lines for `key` and no others: where the first one was, else below where it is mentioned, else at the end.

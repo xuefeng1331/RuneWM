@@ -17,3 +17,4 @@ menu_mark = invert
 icons_look = letters
 switch = runes
 runes_pattern = streaks
+title = left

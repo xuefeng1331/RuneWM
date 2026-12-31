@@ -167,8 +167,20 @@ const OF_LETTERS: &str = "wallpaper=mountains|aurora|ocean|city|yggdrasil|stars|
 const OF_LETTERSCAPES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain&wallpaper_as=letters";
 
 pub const PAGES: &[Page] = &[
-    // it has no settings of its own: a gallery of whole desktops, see `looks`
-    Page { name: "Looks", icon: '\u{f0068}', groups: &[] },
+    // above these is a gallery of whole desktops, see `looks`
+    Page { name: "Looks", icon: '\u{f0068}', groups: &[
+        g("What a look may change", &[
+            s("look_colors", "Looks change the colors", ON, "The theme, and the letters things are made of as they appear"),
+            s("look_wallpaper", "Looks change the wallpaper", ON, "Off keeps your picture, whatever you put on"),
+            s("look_snow", "Looks change the snow", ON, "If it snows, and what falls"),
+            s("look_sigil", "Looks change the sigil", ON, "Off keeps your name or your sign on the wallpaper"),
+            s("look_desktop", "Looks change icons and widgets", ON, "How they look; their size is always yours"),
+            s("look_windows", "Looks change windows", ON, "Frames, titles, buttons, shadows and gaps"),
+            s("look_animations", "Looks change animations", ON, "How things come, go and move"),
+            s("look_bar", "Looks change the bar", ON, "Its style and place, not the parts that are in it"),
+            s("look_menus", "Looks change menus", ON, "The app menu, the power menu and the list of windows"),
+        ]),
+    ] },
     Page { name: "Theme", icon: '\u{f03d8}', groups: &[
         g("Theme", &[
             s("theme", "Theme", Theme, "All colors of the desktop at once")

@@ -21,3 +21,6 @@ bar_margin = 8
 open_from = bottom
 close_to = bottom
 menu_from = bottom
+buttons = icons
+bar_style = pills
+title = left

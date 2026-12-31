@@ -22,3 +22,4 @@ buttons = dots
 title = center
 letters = 01
 open_curve = 0.34 1.56 0.64 1
+bar_style = pills

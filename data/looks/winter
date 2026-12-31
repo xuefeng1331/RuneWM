@@ -16,3 +16,6 @@ shadow_strength = 45
 bar_margin = 10
 bar_opacity = 55
 bar_height = 38
+buttons = icons
+bar_style = pills
+title = left

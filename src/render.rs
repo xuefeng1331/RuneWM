@@ -831,8 +831,9 @@ impl Rune {
                 pen.fx.magic(effect, course, true, shot, whole, left, 1.0, look, now)
             } else {
                 let far = Look { slide_by: if course.slides().0 == 0.0 { screen.h } else { screen.w }, ..look.clone() };
-                let (at, alpha) = pose(effect, course.back(), whole, look.curve.at(left), &far);
-                pen.fx.plain(shot, at, if effect == Effect::Fade { alpha } else { 1.0 }, None)
+                let (at, _) = pose(effect, course.back(), whole, look.curve.at(left), &far);
+                // what shows through is the new one, and that comes the way everything comes: fast at first
+                pen.fx.plain(shot, at, if effect == Effect::Fade { (1.0 - look.curve.at(1.0 - left)).clamp(0.0, 1.0) } else { 1.0 }, None)
             });
         }
         layers(pen.renderer, Layer::Overlay, &mut out);

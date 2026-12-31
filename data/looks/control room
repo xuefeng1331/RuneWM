@@ -10,3 +10,5 @@ title_text = {ws} ᛫ {app}
 bar_style = solid
 bar_height = 34
 graph_length = 16
+buttons = icons
+title = left

@@ -17,3 +17,5 @@ bar_style = island
 open = runes
 open_from = bottom
 switch = runes
+buttons = icons
+title = left

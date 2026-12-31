@@ -25,9 +25,9 @@ def test_on_and_off(n):
     n.kitty("one"), n.still()
     do(n, "look sakura"), n.still()
     assert n.msg("get", "theme").strip().endswith("sakura") and "terminal = foot" in file(n) and "# my file" in file(n)
-    # what a look doesn't say is as it was at first, so two looks never mix
+    # what only the look before had goes with it, so two looks never mix
     do(n, "look winter"), n.still()
-    assert "signature = 花見" not in file(n) and n.msg("get", "bar_margin").strip().endswith("10")
+    assert "letters = 花" not in file(n) and n.msg("get", "bar_margin").strip().endswith("10")
     do(n, "look back"), n.still()
     assert n.msg("get", "theme").strip().endswith("sakura")
     do(n, "look back"), n.still()
@@ -45,10 +45,38 @@ def test_on_and_off(n):
     assert before.splitlines()[0] in now
 
 
+def test_mine_stays(n):
+    """what was set by hand is still there after any number of looks: sizes, the sigil, and everything a look doesn't speak of"""
+    get = lambda key: n.msg("get", key).strip().split(" = ")[-1]
+    mine = dict(icons_size="96", signature="me", widget_size="1.5", opacity="90", notes_time="9", main_size="70")
+    for key, value in mine.items():
+        do(n, f"set {key} {value}")
+    do(n, "set gaps 26")
+    for look in "sakura", "phosphor", "nothing", "winter", "yuki":
+        do(n, f"look {look}"), n.still()
+        assert {key: get(key) for key in mine} == mine, look
+    # yuki says nothing about gaps, so mine are back
+    assert get("gaps") == "26" and "gaps = 26" in file(n)
+    # changed on top of a look, it is mine too
+    do(n, "look sakura"), do(n, "set radius 33"), do(n, "look yuki"), n.still()
+    assert get("radius") == "33", file(n)
+    # the switches: nothing that is off is touched
+    do(n, "set look_wallpaper off"), do(n, "set look_bar off"), do(n, "set look_sigil on"), do(n, "look neon rain"), n.still()
+    assert get("wallpaper") == "mountains" and get("bar_style") == "pills" and get("theme") != "yuki", file(n)
+    do(n, "look sakura"), n.still()
+    assert get("signature") == "花見"
+    # a desktop from before RuneWM took notes: what fits to a look counts as the look's
+    (n.dir / "home/.local/state/runewm/look-on").unlink()
+    do(n, "settings"), n.still()
+    assert cards(n)[2] == "sakura", cards(n)
+    do(n, "settings"), do(n, "look winter"), n.still()
+    assert get("shadow_color") == "#000000" and get("icons_size") == "96" and get("radius") == "14", file(n)
+
+
 def test_gallery(n):
     do(n, "settings"), n.still()
     all, marked, on = cards(n)
-    assert all[:4] == ["yuki", "winter", "sakura", "futhark"] and len(all) == 12 and marked == "yuki" and on is None, (all, marked, on)
+    assert all[:4] == ["yuki", "winter", "sakura", "futhark"] and len(all) == 12 and marked == on == "yuki", (all, marked, on)
     for key, there in ("right", "winter"), ("down", "deep sea"), ("down", "paper"), ("left", "amber"), ("left", "phosphor"), ("right", "amber"), ("up", "northern lights"), ("up", "yuki"), ("left", "nothing"):
         n.keys(key)
         assert cards(n)[1] == there, (key, cards(n), there)
@@ -186,6 +214,6 @@ def test_paper_from_afar(n):
     assert cards(n)[2] == f"{n.dir}/far/away.png", cards(n)
 
 
-for test in [test_at_night, test_on_and_off, test_gallery, test_the_change, test_with_included_files, test_paper_cards, test_paper_from_afar]:
+for test in [test_at_night, test_on_and_off, test_mine_stays, test_gallery, test_the_change, test_with_included_files, test_paper_cards, test_paper_from_afar]:
     test.nest = dict(config="# my file\nterminal = foot\nrepeat_delay = 1000\n" + NEW)
 test_paper_cards.nest = dict(test_paper_cards.nest, before=pictures)

@@ -17,3 +17,4 @@ menu_mark = line
 open = fade
 close = fade
 switch = fade
+title = left

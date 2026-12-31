@@ -6,7 +6,7 @@ use crate::{
     art,
     bar::{bar_strip, dress, free_of_bar, on_side},
     canvas::{Canvas, px},
-    config::{BarStyle, Buttons, Config, Look, template, with, with_all},
+    config::{BarStyle, Buttons, Config, Look, template, with, with_all, without},
     frame,
     settings::{PAGES, Setting, What},
     source,
@@ -23,16 +23,18 @@ pub const OURS: &[(&str, &str)] = ours!("yuki", "winter", "sakura", "futhark", "
 /// The word for the look before this one.
 pub const BACK: &str = "back";
 
-/// Which groups of the settings a look is made of; all of a page where none is named.
+/// Which groups of the settings a look is made of, and the switch that keeps it away from them.
 /// Nothing in them starts a program, so the look of somebody else is safe to put on.
-const GROUPS: &[(&str, &[&str])] = &[
-    ("Theme", &["Theme", "Colors"]),
-    ("Wallpaper", &["Wallpaper", "Taking turns", "When it changes", "Sigil", "Snow"]),
-    ("Desktop", &["Icons", "Look of the widgets"]),
-    ("Windows", &["Frame", "Space", "Title and buttons", "Shadow", "See-through windows"]),
-    ("Animations", &["Windows", "Menus and notifications", "Workspaces", "Runecast", "Timing", "Pop and slide"]),
-    ("Bar", &["Bar", "Look of the bar", "What the parts show", "Workspaces and clock"]),
-    ("Menus", &["All menus", "App menu", "Power menu", "List of windows"]),
+const GROUPS: &[(&str, &[&str], &str)] = &[
+    ("Theme", &["Theme", "Colors"], "look_colors"),
+    ("Wallpaper", &["Wallpaper", "Taking turns", "When it changes"], "look_wallpaper"),
+    ("Wallpaper", &["Sigil"], "look_sigil"),
+    ("Wallpaper", &["Snow"], "look_snow"),
+    ("Desktop", &["Icons", "Look of the widgets"], "look_desktop"),
+    ("Windows", &["Frame", "Space", "Title and buttons", "Shadow", "See-through windows"], "look_windows"),
+    ("Animations", &["Windows", "Menus and notifications", "Workspaces", "Runecast", "Timing", "Pop and slide"], "look_animations"),
+    ("Bar", &["Bar", "Look of the bar", "What the parts show", "Workspaces and clock"], "look_bar"),
+    ("Menus", &["All menus", "App menu", "Power menu", "List of windows"], "look_menus"),
 ];
 
 /// What is in those groups, but a habit or a matter of the eyes, not of the look.
@@ -43,19 +45,105 @@ const KEPT: &[&str] = &[
     "windows_size", "windows_width", "windows_of",
 ];
 
-/// All settings that belong to a look.
+/// How big things are is for the user's eyes. Looks from before may say something about it, but nobody listens.
+const SIZES: &[&str] = &["icons_size", "widget_size", "menu_row", "apps_icon_size", "power_size", "bar_icon_size", "workspace_size"];
+
+/// All settings that belong to a look, each with the switch for it.
+fn all_parts() -> impl Iterator<Item = (&'static Setting, &'static str)> {
+    GROUPS.iter().filter_map(|(name, groups, switch)| Some((PAGES.iter().find(|p| p.name == *name)?, groups, *switch)))
+        .flat_map(|(page, groups, switch)| page.groups.iter().filter(|g| groups.contains(&g.name)).flat_map(|g| g.all).map(move |s| (s, switch)))
+        .filter(|(s, _)| s.what != What::Lines && !KEPT.contains(&s.key))
+}
+
 pub fn parts() -> impl Iterator<Item = &'static Setting> {
-    PAGES.iter().filter_map(|page| Some((page, GROUPS.iter().find(|(name, _)| *name == page.name)?.1)))
-        .flat_map(|(page, groups)| page.groups.iter().filter(|g| groups.contains(&g.name)).flat_map(|g| g.all))
-        .filter(|s| s.what != What::Lines && !KEPT.contains(&s.key))
+    all_parts().map(|(s, _)| s)
+}
+
+/// Whether a look may change this one.
+fn may(config: &Config, key: &str) -> bool {
+    !SIZES.contains(&key) && all_parts().any(|(s, switch)| s.key == key && config.value(switch) == "on")
 }
 
 pub fn folder() -> PathBuf {
     Config::dir().join("looks")
 }
 
-fn before() -> PathBuf {
-    crate::log_path().with_file_name("look-before")
+/// A look that was put on: its name, what it set, and what the user had there; nothing is what is there at first.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Worn {
+    name: String,
+    lines: Vec<(String, String, Option<String>)>,
+}
+
+/// The one that is on, and the one before it.
+const NOW: &str = "look-on";
+const BEFORE: &str = "look-before";
+
+impl Worn {
+    fn text(&self) -> String {
+        let mut text = format!("# {}\n", self.name);
+        for (key, value, was) in &self.lines {
+            text += &format!("{key} = {value}\n");
+            text.extend(was.iter().map(|was| format!("was {key} = {was}\n")));
+        }
+        text
+    }
+
+    fn read(text: &str) -> Self {
+        let mut worn = Self::default();
+        for line in text.lines() {
+            if let Some(name) = line.strip_prefix("# ") {
+                worn.name = name.into();
+            } else if let Some((key, value)) = line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) {
+                match (key.strip_prefix("was "), worn.lines.last_mut()) {
+                    (Some(key), Some(last)) if last.0 == key => last.2 = Some(value.into()),
+                    (Some(_), _) => {}
+                    _ => worn.lines.push((key.into(), value.into(), None)),
+                }
+            }
+        }
+        worn
+    }
+
+    fn file(name: &str) -> PathBuf {
+        crate::log_path().with_file_name(name)
+    }
+
+    fn load(name: &str) -> Option<Self> {
+        // the tests of the parts know nothing about the desktop they run on
+        if cfg!(test) { None } else { std::fs::read_to_string(Self::file(name)).ok().map(|text| Self::read(&text)) }
+    }
+
+    fn save(&self, name: &str) -> Result<(), String> {
+        let file = Self::file(name);
+        std::fs::create_dir_all(file.parent().unwrap()).and_then(|()| std::fs::write(&file, self.text())).map_err(|err| format!("{}: {err}", file.display()))
+    }
+
+    /// The look that is on. Without a note about it, the one that explains the most of how things are.
+    fn now(config: &Config) -> Option<Self> {
+        Self::load(NOW).filter(|worn| worn.holds(config)).or_else(|| Self::guess(config))
+    }
+
+    /// Whether its colours are still there. Whatever else was changed since then belongs to the user.
+    fn holds(&self, config: &Config) -> bool {
+        self.lines.iter().find(|(key, ..)| key == "theme").is_some_and(|(key, value, _)| has(config, key, value))
+    }
+
+    fn guess(config: &Config) -> Option<Self> {
+        let names = OURS.iter().map(|(n, _)| n.to_string()).chain(own());
+        names.filter_map(|name| {
+            let mut lines: Vec<_> = read(&text(&name).ok()?).ok()?.into_iter().map(|(key, value)| (key.to_string(), value, None)).collect();
+            let all = lines.len();
+            lines.retain(|(key, value, _)| has(config, key, value));
+            let worn = Self { name, lines };
+            (worn.holds(config) && worn.lines.len() * 3 >= all * 2).then_some(worn)
+        }).reduce(|best, next| if next.lines.len() > best.lines.len() { next } else { best })
+    }
+}
+
+/// Whether a setting is this now, however it is written.
+fn has(config: &Config, key: &str, value: &str) -> bool {
+    config.with(key, value).is_ok_and(|then| then.value(key) == config.value(key))
 }
 
 /// The user's own.
@@ -70,9 +158,6 @@ pub fn own() -> Vec<String> {
 pub fn text(name: &str) -> Result<String, String> {
     if let Some((_, text)) = OURS.iter().find(|(n, _)| *n == name) {
         return Ok(text.to_string());
-    }
-    if name == BACK {
-        return crate::source::load(&before()).map_err(|_| "there is no look from before".into());
     }
     if name.is_empty() || name.contains('/') || name.starts_with('.') {
         return Err(format!("a look can't be called {name:?}"));
@@ -111,15 +196,14 @@ pub fn written(config: &Config, for_others: bool) -> String {
     }).collect()
 }
 
-/// Whether the desktop looks like this already.
-pub fn on(config: &Config, name: &str) -> bool {
-    let sorted = |text: &str| {
-        let mut lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(String::from).collect();
-        lines.sort();
-        lines
-    };
-    let as_config = |text: &str| read(text).ok().and_then(|lines| dressed(&lines).ok());
-    text(name).ok().and_then(|text| as_config(&text)).is_some_and(|look| sorted(&written(&look, false)) == sorted(&written(config, false)))
+/// The name of the look that is on.
+pub fn on(config: &Config) -> Option<String> {
+    Worn::now(config).map(|worn| worn.name)
+}
+
+/// Whether there is a look to go back to.
+pub fn has_before() -> bool {
+    Worn::load(BEFORE).is_some()
 }
 
 /// A desktop with nothing but this look.
@@ -127,37 +211,61 @@ fn dressed(lines: &[(&'static str, String)]) -> Result<Config, String> {
     lines.iter().try_fold(Config::default(), |config, (key, value)| config.with(key, value))
 }
 
-/// The text of the settings with this look in place of the one before; everything else in it stays.
-fn put_on(text: &str, lines: &[(&'static str, String)], template: &str) -> String {
-    let theirs: Vec<String> = source::read(text, &Config::dir()).lines.into_iter().filter(|l| !l.own).map(|l| l.key).collect();
-    let mut text = text.to_string();
-    for part in parts() {
-        let key = part.key;
-        let new = lines.iter().rfind(|(k, _)| *k == key).map(|(_, v)| v.as_str());
-        // the line that says how it is at first, which was there before anything was changed
-        let usual = template.lines().find(|l| l.strip_prefix('#').is_some_and(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key)));
-        let there = text.lines().any(|l| l.split_once('=').is_some_and(|(k, _)| k.trim() == key));
-        if theirs.iter().any(|k| k == key) {
-            // an included file says something else, so ours has to come after it
-            let value = new.or(usual.and_then(|l| l.split_once('=')).map(|(_, v)| v.trim())).unwrap_or("");
-            text = with_all(&text, key, &[]) + &format!("{key} = {value}\n");
-        } else if let Some(value) = new {
-            text = with(&text, key, value);
-        } else if there {
-            let sets = |l: &str| l.split_once('=').is_some_and(|(k, _)| k.trim() == key);
-            let mut usual = usual.filter(|usual| !text.lines().any(|l| l == *usual));
-            text = text.lines().filter_map(|l| if sets(l) { usual.take() } else { Some(l) }).collect::<Vec<_>>().join("\n") + "\n";
-        }
+/// What the user's own file says about a setting, word for word.
+fn said(text: &str, key: &str) -> Option<String> {
+    source::read(text, &Config::dir()).lines.into_iter().rfind(|l| l.own && l.key == key).map(|l| l.value)
+}
+
+/// The text of the settings without what this look has set in them. What was changed since then stays.
+fn take_off(mut text: String, config: &Config, worn: &Worn, template: &str) -> String {
+    for (key, value, was) in worn.lines.iter().filter(|(key, value, _)| may(config, key) && has(config, key, value)) {
+        text = match was {
+            Some(was) => with(&text, key, was),
+            None => without(&text, key, template),
+        };
+        debug_assert!(said(&text, key) == *was, "{key} = {value}");
     }
     text
 }
 
-/// Puts a look on. The one before is kept, so `back` goes back, and back again.
+/// The text of the settings with this look in it, and a note about what it changed.
+fn put_on(mut text: String, config: &Config, name: &str, lines: &[(String, String)]) -> (String, Worn) {
+    let theirs: Vec<String> = source::read(&text, &Config::dir()).lines.into_iter().filter(|l| !l.own).map(|l| l.key).collect();
+    let mut worn = Worn { name: name.into(), lines: Vec::new() };
+    for (key, value) in lines.iter().filter(|(key, _)| may(config, key)) {
+        worn.lines.push((key.clone(), value.clone(), said(&text, key)));
+        text = if theirs.contains(key) {
+            // an included file says something else, so ours has to come after it
+            with_all(&text, key, &[]) + &format!("{key} = {value}\n")
+        } else {
+            with(&text, key, value)
+        };
+    }
+    (text, worn)
+}
+
+/// Puts a look on in place of the one before, which is kept, so `back` goes back, and back again.
+/// What the user has set on their own stays, unless the look says something else about it.
 pub fn wear(config: &Config, name: &str) -> Result<(), String> {
-    let lines = read(&text(name)?).map_err(|why| format!("look {name}: {why}"))?;
-    let (now, file) = (written(config, false), before());
-    std::fs::create_dir_all(file.parent().unwrap()).and_then(|()| std::fs::write(&file, now)).map_err(|err| format!("{}: {err}", file.display()))?;
-    Config::rewrite(|text| put_on(text, &lines, &template())).map_err(|err| format!("{}: {err}", Config::path().display()))
+    let now = Worn::now(config).unwrap_or_default();
+    let (name, lines) = if name == BACK {
+        let before = Worn::load(BEFORE).ok_or("there is no look from before")?;
+        (before.name, before.lines.into_iter().map(|(key, value, _)| (key, value)).collect())
+    } else {
+        let lines = read(&text(name)?).map_err(|why| format!("look {name}: {why}"))?;
+        (name.to_string(), lines.into_iter().map(|(key, value)| (key.to_string(), value)).collect::<Vec<_>>())
+    };
+    let mut worn = Worn::default();
+    Config::rewrite(|text| {
+        let (text, new) = put_on(take_off(text.into(), config, &now, &template()), config, &name, &lines);
+        worn = new;
+        text
+    }).map_err(|err| format!("{}: {err}", Config::path().display()))?;
+    // the same one again is no way back
+    if now.name != worn.name {
+        now.save(BEFORE)?;
+    }
+    worn.save(NOW)
 }
 
 /// Keeps how everything looks now under a name.
@@ -181,7 +289,7 @@ pub fn save(config: &Config, name: &str) -> Result<(), String> {
 /// The one after the one that is on.
 pub fn next(config: &Config) -> String {
     let all: Vec<String> = OURS.iter().map(|(n, _)| n.to_string()).chain(own()).collect();
-    let now = all.iter().position(|n| on(config, n));
+    let now = on(config).and_then(|on| all.iter().position(|n| *n == on));
     all[now.map_or(0, |at| (at + 1) % all.len())].clone()
 }
 
@@ -314,23 +422,39 @@ fn small(look: &Look, (w, h): (i32, i32), fonts: &mut Fonts) -> Canvas {
 mod tests {
     use super::*;
 
+    /// What the file says after a look, and the note about it.
+    fn change(text: &str, before: &Worn, name: &str) -> (String, Worn) {
+        let (config, wrong) = Config::parse(text);
+        assert_eq!(wrong, Vec::<String>::new());
+        let lines: Vec<(String, String)> = read(&super::text(name).unwrap()).unwrap().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        put_on(take_off(text.into(), &config, before, &template()), &config, name, &lines)
+    }
+
     #[test]
     fn ours_can_all_be_worn() {
         for (name, text) in OURS {
             let lines = read(text).unwrap_or_else(|why| panic!("{name}: {why}"));
             lines.iter().enumerate().for_each(|(i, (key, _))| assert!(lines[..i].iter().all(|(k, _)| k != key), "{name}: {key} is there twice"));
-            assert!(on(&dressed(&lines).unwrap(), name), "{name}");
+            // the user's own shows wherever a look is silent, so it has to speak up about what makes it what it is
+            for key in ["theme", "wallpaper", "snow", "frame", "title", "buttons", "bar_style"] {
+                assert!(lines.iter().any(|(k, _)| *k == key), "{name} doesn't say what {key} is");
+            }
+            assert!(lines.iter().all(|(k, _)| !SIZES.contains(k)), "{name}");
+            assert_eq!(on(&dressed(&lines).unwrap()).as_deref(), Some(*name));
         }
-        assert!(on(&Config::default(), "yuki") && !on(&Config::default(), "winter"));
+        assert_eq!(on(&Config::default()).as_deref(), Some("yuki"));
+        assert_eq!(on(&Config::parse("theme = nord\n").0), None);
     }
 
     #[test]
     fn groups_and_exceptions_exist() {
-        for (page, groups) in GROUPS {
+        for (page, groups, switch) in GROUPS {
             let page = PAGES.iter().find(|p| p.name == *page).unwrap_or_else(|| panic!("{page}"));
             groups.iter().for_each(|g| assert!(page.groups.iter().any(|o| o.name == *g), "{g}"));
+            assert!(crate::settings::find(switch).is_some(), "{switch}");
         }
-        KEPT.iter().for_each(|key| assert!(crate::settings::find(key).is_some(), "{key}"));
+        KEPT.iter().chain(SIZES).for_each(|key| assert!(crate::settings::find(key).is_some(), "{key}"));
+        SIZES.iter().for_each(|key| assert!(!KEPT.contains(key), "{key}"));
     }
 
     #[test]
@@ -339,21 +463,47 @@ mod tests {
             assert!(read(bad).is_err(), "{bad}");
         }
         assert_eq!(read("# hi\n gaps = 4 \n").unwrap(), [("gaps", "4".to_string())]);
+        // one from before that has a size in it is still fine
+        assert!(read("icons_size = 96\n").is_ok());
     }
 
     #[test]
-    fn the_rest_of_the_file_stays() {
-        let template = template();
-        let mine = "# mine\nterminal = foot\ngaps = 3\nstart = a\n#radius = 12\naccent = #ff0000\nbind = super+x = close\n";
-        let new = put_on(mine, &[("radius", "4".into()), ("frame", "double".into())], &template);
-        assert_eq!(Config::parse(&new).1, Vec::<String>::new());
-        for line in ["# mine", "terminal = foot", "start = a", "bind = super+x = close", "radius = 4", "frame = double"] {
-            assert!(new.lines().any(|l| l == line), "{line} in {new}");
+    fn what_is_the_users_stays() {
+        let mine = "# mine\nterminal = foot\ngaps = 3\nstart = a\nicons_size = 96\nsignature = me\nopacity = 90\nbind = super+x = close\n";
+        let (one, worn) = change(mine, &Worn::guess(&Config::parse(mine).0).unwrap(), "sakura");
+        for line in ["# mine", "terminal = foot", "start = a", "icons_size = 96", "signature = me", "opacity = 90", "bind = super+x = close", "theme = sakura", "gaps = 12"] {
+            assert!(one.lines().any(|l| l == line), "{line} in {one}");
         }
-        assert!(!new.lines().any(|l| l.starts_with("gaps") || l.starts_with("accent")), "{new}");
-        // the whole first file, there and back
-        let there = put_on(&template, &read(OURS[2].1).unwrap(), &template);
-        assert!(on(&Config::parse(&there).0, OURS[2].0));
-        assert_eq!(put_on(&there, &[], &template), template);
+        // the note can be read again
+        assert_eq!(Worn::read(&worn.text()), worn);
+        // what only the look wanted goes with it, and what the user had is there again
+        let (two, worn) = change(&one, &worn, "yuki");
+        let now = Config::parse(&two).0;
+        assert_eq!([now.value("gaps"), now.value("radius"), now.value("signature"), now.value("shadow_color")], ["3", "10", "me", "#000000"], "{two}");
+        // a change by hand is the user's own from then on
+        let two = with(&with(&two, "shadow", "44"), "theme", "nord");
+        let (three, worn) = change(&two, &worn, "amber");
+        let (four, _) = change(&three, &worn, "winter");
+        assert_eq!([Config::parse(&three).0.value("shadow"), Config::parse(&four).0.value("theme")], ["0", "yuki"], "{three}");
+        let (five, _) = change(&two, &Worn::default(), "yuki");
+        assert_eq!(Config::parse(&five).0.value("shadow"), "44");
+    }
+
+    #[test]
+    fn the_switches_count() {
+        let mine = "look_bar = off\nlook_colors = off\ntheme = nord\nbar_margin = 3\nlook_sigil = on\n";
+        let (one, _) = change(mine, &Worn::default(), "sakura");
+        let now = Config::parse(&one).0;
+        assert_eq!([now.value("theme"), now.value("bar_margin"), now.value("signature"), now.value("snow_amount")], ["nord", "3", "花見", "90"], "{one}");
+    }
+
+    #[test]
+    fn there_and_back() {
+        let template = template();
+        for (name, _) in OURS.iter().skip(1) {
+            let (there, worn) = change(&template, &Worn::guess(&Config::default()).unwrap(), name);
+            assert_eq!(on(&Config::parse(&there).0).as_deref(), Some(*name));
+            assert_eq!(take_off(there.clone(), &Config::parse(&there).0, &worn, &template), template, "{name}");
+        }
     }
 }
