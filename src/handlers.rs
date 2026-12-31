@@ -385,7 +385,7 @@ impl Rune {
     /// Looks whether anything still keeps the screen on; crashed apps don't say goodbye.
     pub fn check_awake(&mut self) {
         self.awake.retain(|s| s.alive());
-        self.proto.idle.set_is_inhibited(!self.awake.is_empty());
+        self.proto.idle.set_is_inhibited(!self.awake.is_empty() || self.stay_awake);
     }
 }
 

@@ -203,6 +203,12 @@ pub struct Rune {
     pub x11: X11,
     /// windows that keep the screen on, such as a film
     pub awake: Vec<WlSurface>,
+    /// the user wants that, whatever runs
+    pub stay_awake: bool,
+    /// the hours of the night light, while it is switched off by hand
+    pub night_was: Option<String>,
+    /// somebody has opened the control center, so what it shows is kept up to date
+    pub control_used: bool,
     pub copies: Vec<screencopy::Waiting>,
     /// the session bus, once connected
     pub bus: Option<zbus::Connection>,
@@ -420,6 +426,9 @@ impl Rune {
             profiles: Default::default(),
             x11: X11::default(),
             awake: Vec::new(),
+            stay_awake: false,
+            night_was: None,
+            control_used: false,
             copies: Vec::new(),
             bus: None,
             telling: None,

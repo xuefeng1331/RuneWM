@@ -983,6 +983,7 @@ impl Rune {
     }
 
     pub fn gate_key(&mut self, key: Key) {
+        let key = if key == Key::More { Key::Choose } else { key };
         let (now, look, door) = (self.time(), self.config.look.clone(), self.front());
         let Some(gate) = self.gate_at(door) else { return };
         if gate.state == State::Open {

@@ -74,6 +74,7 @@ impl Ui {
             BarPart::WindowMode => if signs.free { "Free windows" } else { "Tiles" }.into(),
             BarPart::Ime => "Input method".into(),
             BarPart::Language => format!("Keyboard: {}", self.language),
+            BarPart::Control => "Control center".into(),
             BarPart::Settings => "Settings".into(),
             BarPart::Power => "Power".into(),
             BarPart::Sharing => "Your screen is being shared".into(),

@@ -8,6 +8,7 @@ use crate::{
     apps::{self, App},
     canvas::{Canvas, Picture, Px, px},
     config::{AppIcons, AppsView, Config, Effect, Lists, Look, MenuAt, MenuMark, PowerLook, PowerView, WindowsOf, WindowsView},
+    control::{self, TileStyle},
     drops::Act,
     frame, launch,
     motion::Run,
@@ -163,6 +164,10 @@ pub enum Form {
     Write,
     /// the same for a password
     Secret,
+    /// one of many beside each other: on, off, or something that can only be done
+    Tile(Option<bool>),
+    /// the same with nothing but a name
+    Button,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -175,6 +180,10 @@ pub struct Item {
     /// an app has a tile: its name, its icon and what it is good for
     tile: Option<Tile>,
     pub choice: Choice,
+    /// what there is to see about it: a press on its end, or with the other button
+    pub more: Option<Act>,
+    /// it is the first of its kind, with a little room above
+    pub begins: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -186,7 +195,7 @@ struct Tile {
 
 impl Item {
     pub fn new(label: impl Into<String>, note: impl Into<String>, choice: Choice) -> Self {
-        Self { form: Form::Line, label: label.into(), note: note.into(), words: String::new(), icon: ' ', tile: None, choice }
+        Self { form: Form::Line, label: label.into(), note: note.into(), words: String::new(), icon: ' ', tile: None, choice, more: None, begins: false }
     }
 
     pub fn act(form: Form, icon: char, label: impl Into<String>, note: impl Into<String>, act: Act) -> Self {
@@ -231,6 +240,8 @@ pub enum Key {
     End,
     Delete,
     Choose,
+    /// what else there is about it
+    More,
     Close,
 }
 
@@ -238,6 +249,8 @@ impl Key {
     pub fn from(mods: ModifiersState, sym: Keysym) -> Option<Self> {
         Some(match sym {
             Keysym::Escape => Self::Close,
+            Keysym::Menu => Self::More,
+            Keysym::Return | Keysym::KP_Enter if mods.shift => Self::More,
             Keysym::Return | Keysym::KP_Enter => Self::Choose,
             Keysym::Up => Self::Move(-1),
             Keysym::ISO_Left_Tab => Self::Tab(-1),
@@ -260,7 +273,7 @@ impl Key {
     }
 
     pub fn repeats(self) -> bool {
-        !matches!(self, Self::Choose | Self::Close)
+        !matches!(self, Self::Choose | Self::More | Self::Close)
     }
 }
 
@@ -281,6 +294,10 @@ pub struct Menu {
     rows: usize,
     /// how many are beside each other, and how big each is
     cells: (i32, i32, i32),
+    /// where each of them is, if they aren't all the same
+    places: Vec<Px>,
+    /// how wide a menu of the bar is
+    wide: i32,
     /// how it was set up when it opened
     set: Lists,
     /// the line of the power menu that needs another press
@@ -320,7 +337,7 @@ impl Menu {
         let rim = frame::rim(look);
         let base = items.len();
         let mut menu = Self {
-            kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), set: look.lists.clone(),
+            kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
             rect: px(0, 0, width, 0), rim, head: if matches!(kind, Kind::Apps | Kind::Clips) || rim.1 == 0 { HEAD } else { PAD / 2 }, anchor: None, button: None, pulls: None, before: Default::default(),
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
@@ -350,8 +367,17 @@ impl Menu {
         let room = (screen.size.w - 2 * PAD - 2 * self.rim.0, screen.size.h - 2 * PAD - 2 * self.rim.1);
         let (set, count) = (&self.set, self.items.len().max(1) as i32);
         let row = set.row;
+        self.places.clear();
         let (w, h) = if let Some(panel) = &self.panel {
             panel.size
+        } else if self.kind == Kind::Drop(BarPart::Control) {
+            let w = (set.control.width.min(room.0) + CW - 1) / CW * CW;
+            let (places, high) = control::lay(&self.items, &set.control, (PAD, w - 2 * PAD), row, room.1 - self.head - PAD);
+            // what there is no room for at all can't be marked either
+            self.places = places.into_iter().take_while(|r| r.loc.y + r.size.h <= (room.1 - self.head - PAD).max(row)).map(|r| px(r.loc.x, r.loc.y + self.head, r.size.w, r.size.h)).collect();
+            self.shown.truncate(self.places.len());
+            (self.cells, self.rows) = ((1, w, row), self.places.len().max(1));
+            (w, self.head + high.min(room.1 - self.head - PAD) + PAD)
         } else if self.cards() {
             let inner = room.0 - 2 * PAD;
             self.head = match self.kind {
@@ -435,6 +461,7 @@ impl Menu {
             Kind::Power => self.set.power_at,
             Kind::Windows => self.set.windows_at,
             Kind::Clips => self.set.clips_at,
+            Kind::Drop(BarPart::Control) => self.set.control.at,
             _ => MenuAt::Middle,
         }
     }
@@ -539,7 +566,9 @@ impl Menu {
     /// Hangs on the part of the bar at `anchor`.
     pub fn drop(part: BarPart, anchor: Px, (title, items): (String, Vec<Item>), look: &Look, screen: Px, open: Run) -> Self {
         let mut menu = Self::new(Kind::Drop(part), &title, items, Self::DROP, look, screen, open);
-        (menu.anchor, menu.button) = (Some(anchor), Some(anchor));
+        if part != BarPart::Control || menu.place() == MenuAt::Button {
+            (menu.anchor, menu.button) = (Some(anchor), Some(anchor));
+        }
         menu.lay(Self::DROP, screen);
         // what can only be read is above the first line that can be marked
         menu.top = 0;
@@ -561,7 +590,7 @@ impl Menu {
         let (at, top, wrote) = (self.at, self.top, self.asks_for_text());
         (self.title, self.items) = (title, items);
         self.shown = (0..self.items.len()).collect();
-        self.lay(Self::DROP, screen);
+        self.lay(self.wide, screen);
         self.top = top.min(self.shown.len().saturating_sub(self.rows));
         let same = marked.and_then(|(label, _)| self.items.iter().position(|i| i.can_be_marked() && i.label == label));
         // a line to type into that just came is what the next key is for
@@ -573,6 +602,24 @@ impl Menu {
             }
             self.before.1 = now;
         }
+    }
+
+    /// Becomes the menu of another part of the bar, at the same place.
+    pub fn turn_into(&mut self, part: BarPart) {
+        // it opened somewhere on the screen, and stays there
+        self.anchor = self.anchor.or(Some(px(self.rect.loc.x, self.rect.loc.y, 0, 0)));
+        self.kind = Kind::Drop(part);
+        self.wide = self.set.control.width;
+        self.query.clear();
+        self.items.clear();
+        self.shown.clear();
+    }
+
+    /// Marks what leads to this, right away.
+    pub fn mark_way(&mut self, to: &Act) {
+        let leads = |i: &Item| i.more.as_ref() == Some(to) || i.choice == Choice::Act(to.clone());
+        self.mark(self.shown.iter().position(|i| leads(&self.items[*i])).unwrap_or(0));
+        self.still();
     }
 
     /// Which line is where on the screen.
@@ -674,6 +721,10 @@ impl Menu {
 
     /// A line up or down, where there may be many beside each other.
     fn step_down(&mut self, by: i32) {
+        if !self.places.is_empty() {
+            let to = control::next(&self.places, self.at, by > 0, |i| self.item(i).is_some_and(Item::can_be_marked));
+            return self.mark(to.unwrap_or(self.at));
+        }
         let (cols, all) = (self.cells.0, self.shown.len() as i32);
         if cols == 1 || all <= cols {
             return self.step(by);
@@ -743,9 +794,12 @@ impl Menu {
             Key::Move(by) => self.step_down(by),
             Key::Tab(by) => self.step(by),
             Key::Side(by) if self.cards() => self.step(by),
-            Key::Side(by) => if let Some(Item { form: Form::Slide(now), choice, .. }) = self.item(self.at) {
-                return Self::slid(choice, now + 5 * by);
+            Key::Side(by) => match self.item(self.at) {
+                Some(Item { form: Form::Slide(now), choice, .. }) => return Self::slid(choice, now + 5 * by),
+                Some(Item { form: Form::Tile(_) | Form::Button, .. }) => self.step(by),
+                _ => {}
             },
+            Key::Type(' ') if !self.places.is_empty() => return self.take(),
             Key::Page(by) => self.mark((self.at as i32 + by * self.rows as i32).max(0) as usize),
             Key::Choose => {
                 // whatever is marked, this is what was typed for
@@ -778,6 +832,11 @@ impl Menu {
         Some(Choice::Act(act.at(to.clamp(0, 100))))
     }
 
+    /// What there is to see about the marked line.
+    pub fn more(&self) -> Option<Choice> {
+        self.item(self.at)?.more.clone().map(Choice::Act)
+    }
+
     /// A press on the marked line. Some things want a second one.
     fn take(&mut self) -> Option<Choice> {
         let choice = self.chosen();
@@ -800,6 +859,9 @@ impl Menu {
 
     /// Where one of them is in the whole list, as if all of it could be seen.
     fn cell(&self, line: usize) -> Px {
+        if let Some(place) = self.places.get(line) {
+            return *place;
+        }
         let ((cols, w, h), line) = (self.cells, line as i32);
         px(PAD + line % cols * w, self.head + line / cols * h, w, h)
     }
@@ -852,6 +914,10 @@ impl Menu {
         if matches!(self.item(self.at)?.form, Form::Slide(_)) && x >= self.track().loc.x - CW {
             self.pulls = Some(self.at);
             return self.pull(x + self.inside().0);
+        }
+        let end = self.cell(self.at);
+        if x >= end.loc.x + end.size.w - control::MORE - CW && let Some(more) = self.more() {
+            return Some(more);
         }
         self.take()
     }
@@ -967,8 +1033,24 @@ impl Menu {
         let mut c = frame::sheet(look, w, self.rect.size.h - 2 * self.rim.1);
         let bright = self.set.mark == MenuMark::Invert;
         let marked = if bright { t.accent } else { mix(t.surface, t.accent, 0.2) };
-        if self.item(self.at).is_some_and(Item::can_be_marked) {
-            self.paint_mark(&mut c, mark, look, fonts);
+        // tiles that are filled hide what is behind them
+        let tiled = |i: &Item| matches!(i.form, Form::Tile(_) | Form::Button);
+        let backs = |c: &mut Canvas, fonts: &mut Fonts| for (row, (_, item)) in lines.iter().enumerate().filter(|(_, (_, i))| tiled(i)) {
+            control::paint_back(c, fonts, item, self.spot(row), self.round(8), look);
+        };
+        let (style, on_tile) = (self.set.control.style, self.item(self.at).is_some_and(tiled));
+        if on_tile && style == TileStyle::Letters && self.item(self.at).is_some_and(|i| i.form != Form::Button) {
+            // inside its frame
+            c.rect(px(mark.loc.x + CW / 2, mark.loc.y + CH / 2, mark.size.w - CW, mark.size.h - CH), mix(t.surface, t.accent, 0.2));
+            backs(&mut c, fonts);
+        } else if on_tile && style != TileStyle::Plain {
+            backs(&mut c, fonts);
+            c.ring(mark, self.round(8), 2, |_, _| if self.item(self.at).is_some_and(|i| i.form == Form::Tile(Some(true))) { t.text } else { t.accent });
+        } else {
+            if self.item(self.at).is_some_and(Item::can_be_marked) {
+                self.paint_mark(&mut c, mark, look, fonts);
+            }
+            backs(&mut c, fonts);
         }
         let own = |place: usize| (!self.set.power_colors.is_empty()).then(|| self.set.power_colors.at(place as f32 / (self.items.len() - 1).max(1) as f32));
         if self.kind == Kind::Power && self.cards() {
@@ -1040,6 +1122,12 @@ impl Menu {
         for (row, (place, item)) in lines.iter().enumerate() {
             let r = self.spot(row);
             let (y, on) = (r.loc.y + (r.size.h - CH) / 2, *place == self.at && item.can_be_marked());
+            if tiled(item) {
+                // all buttons of a row have names, or none of them
+                let named = lines.iter().enumerate().map(|(row, (_, i))| (self.spot(row), i)).filter(|(s, i)| s.loc.y == r.loc.y && i.form == Form::Button).all(|(s, i)| control::named(i, s.size.w));
+                control::paint(&mut c, fonts, item, r, (on, named), look);
+                continue;
+            }
             if self.cards() {
                 let front = if on && bright { ink(t.accent) } else if on { t.text } else { t.dim };
                 let room = r.size.w / CW - 1;
@@ -1180,6 +1268,7 @@ impl Menu {
             };
             let state = match item.form {
                 Form::Switch(on) => if on { "on".into() } else { "off".into() },
+                Form::Tile(Some(on)) => if on { "[on]".into() } else { "[off]".into() },
                 Form::Secret => "•".repeat(self.query.chars().count()),
                 Form::Write => self.query.clone(),
                 Form::Week(Some(day)) => format!("today {day}"),

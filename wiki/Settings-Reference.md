@@ -577,7 +577,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 ### Parts
 
 In the window every part has a line of its own: left, middle, right or off. In the file they're the three lists `bar_left`, `bar_center` and `bar_right`.
-A script can use the lines of the window: `runewm msg do set part_media right`. The names are `part_apps`, `part_workspaces`, `part_title`, `part_windows`, `part_clock`, `part_media`, `part_cpu`, `part_ram`, `part_temp`, `part_disk`, `part_traffic`, `part_tray`, `part_ime`, `part_language`, `part_volume`, `part_mic`, `part_network`, `part_bluetooth`, `part_brightness`, `part_battery`, `part_overview`, `part_tiling`, `part_notifications`, `part_window_mode`, `part_settings`, `part_power`.
+A script can use the lines of the window: `runewm msg do set part_media right`. The names are `part_apps`, `part_workspaces`, `part_title`, `part_windows`, `part_clock`, `part_media`, `part_cpu`, `part_ram`, `part_temp`, `part_disk`, `part_traffic`, `part_tray`, `part_ime`, `part_language`, `part_volume`, `part_mic`, `part_network`, `part_bluetooth`, `part_brightness`, `part_battery`, `part_overview`, `part_tiling`, `part_notifications`, `part_window_mode`, `part_control`, `part_settings`, `part_power`.
 
 ### Order of the parts
 
@@ -585,7 +585,7 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 |---|---|---|---|
 | `bar_left` 🔨 | **Left side.** The parts, one after the other. | text | `apps workspaces title` |
 | `bar_center` 🔨 | **Middle.** These stay in the middle of the screen. | text | `clock` |
-| `bar_right` 🔨 | **Right side.** These end at the right edge. | text | `media cpu ram tray ime language volume mic network bluetooth brightness battery notifications settings power` |
+| `bar_right` 🔨 | **Right side.** These end at the right edge. | text | `media cpu ram tray ime language volume mic network bluetooth brightness battery notifications control settings power` |
 
 ### Single parts
 
@@ -694,6 +694,40 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `clips_width` 🔨 | **Width of the texts.** More room shows more of each text. Only counts while `clips` is not `0`. | 300 to 3000 pixels | `640` |
 | `clips_at` | **Place of the list.** Where on the screen it opens. Only counts while `clips` is not `0`. | `middle`, `top`, `bottom`, `left`, `right` | `middle` |
 
+## Control center
+
+
+### Control center
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `control_shows` | **What is in it.** From the top to the bottom, Super+A opens it. Some of tiles, sliders, music, notifications and buttons. Ideas: `tiles sliders music notifications buttons`, `sliders tiles buttons`, `tiles buttons`, `music sliders tiles notifications buttons`, `buttons tiles sliders music notifications`. | anything you type | `tiles sliders music notifications buttons` |
+| `control_style` | **Tiles look.** Boxes of letters, filled with color, or only the words. | `letters`, `filled`, `plain` | `letters` |
+| `control_columns` | **Tiles beside each other.** More of them make the menu less high. | 1 to 6 | `2` |
+| `control_notes` | **Notifications in it.** The newest ones; fewer if there is no room. | 0 to 10; 0 means none | `3` |
+| `control_at` | **Place of the control center.** Below its button, or anywhere else. | `middle`, `top`, `bottom`, `left`, `right`, `button` | `button` |
+| `control_title` | **Words above.** Knows {user}, {host}, {up} and the codes of a clock. Ideas: `Control center`, `Hello, {user}`, `%H:%M`, `%A, %d %B`, `On for {up}`. | anything you type | `Control center` |
+| `control_width` 🔨 | **Width of the menu.** More room for long names. | 300 to 1200 pixels | `520` |
+
+### Tiles
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+
+### Order, sliders and buttons
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `control_tiles` 🔨 | **Order of the tiles.** From left to right, then the next line. | text | `network bluetooth quiet night awake mode snow windows` |
+| `control_sliders` | **Sliders.** Only those your computer has are shown. Some of volume, mic and brightness. Ideas: `volume mic brightness`, `volume`, `volume brightness`, `brightness volume mic`, `volume mic`. | anything you type | `volume mic brightness` |
+| `control_buttons` | **Buttons.** The last row; everything that can be a tile. The same words as in control_tiles. Ideas: `settings lock power`, `lock power`, `settings screenshot lock power`, `color screenshot clipboard overview`, `settings lock screen power`. | anything you type | `settings lock power` |
+
+### Your own tiles
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `tile` 🔨 | **Your own tiles.** A name, one letter, and what a key can do. Such as `tile = Steam ᛋ run steam. A _ in the name is a space. With set and toggle it shows what is on`. | can be there many times | *nothing* |
+
 ## Account
 
 
@@ -753,6 +787,18 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `lock_clock_size` | **Size.** It gets smaller by itself where there is no room. Only counts while `lock` is `own` and `lock_clock_place` is not `off` and `lock_clock` is `blocks` or `digits` or `runes`. | 1 to 4 times | `2` |
 | `lock_clock_text` 🔨 | **Time.** The codes of a clock. Ideas: `%H:%M`, `%H:%M:%S`, `%I:%M`. Only counts while `lock` is `own` and `lock_clock_place` is not `off`. | anything you type | `%H:%M` |
 | `lock_clock_date` | **Date.** Stands below the time. Ideas: `%A, %d %B`, `%A`, `%d.%m.%Y`, `Week %V`. Only counts while `lock` is `own` and `lock_clock_place` is not `off`. | anything you type | `%A, %d %B` |
+
+### When a program needs your password
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `ask` | **Who asks for it.** RuneWM itself, or another program such as KDE's. | `own`, `other` | `own` |
+| `ask_place` | **Where it asks.** Where on the screen the window is. A corner or a side, or percent from the left and the top such as 50,62. Ideas: `topleft`, `top`, `topright`, `left`, `middle`, `right`. Only counts while `ask` is `own`. | anything you type | `50,45` |
+| `ask_dim` | **Desktop behind it darker by.** So nothing takes your eyes off the question. Only counts while `ask` is `own`. | 0 to 100 percent | `45` |
+| `ask_sign` | **Sign above the question.** A rune, a symbol or a word. The usual one stands for protection. Ideas: `ᛉ`, `ᚦ`, `ᚱ`, `u{f033e}`. Only counts while `ask` is `own`. | anything you type | `ᛉ` |
+| `ask_title` 🔨 | **Words on its frame.** Like the title of a window. Ideas: `Who goes there?`, `ᛉ`, `{host}`. Only counts while `ask` is `own`. | anything you type | *nothing* |
+| `ask_open` 🔨 | **The question comes.** How the window opens; same is like a menu. Only counts while `ask` is `own` and `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `ask_close` 🔨 | **The question goes.** How the window closes; same is like a menu. Only counts while `ask` is `own` and `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 
 ### Coming and going
 

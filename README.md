@@ -72,6 +72,7 @@ If something goes wrong, the reason is in `~/.local/state/runewm/log`. The log f
 | Super+D | show the desktop |
 | Super+O | all workspaces at once |
 | Super+G | another layout for the tiles |
+| Super+A | the control center: switches, sliders, music and what you missed |
 | Super+B | walk along the bar with the arrow keys |
 | Super+V | what you copied before |
 | Super+Ctrl+wheel | magnify the screen. Super+Backspace: back to normal |

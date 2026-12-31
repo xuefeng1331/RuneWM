@@ -66,6 +66,7 @@ If the screen is too small for everything, parts first become icons, and then th
 | `window_mode` | tiles or free windows | the other one | | |
 | `tiling` | the [layout](Windows-and-Tiling.md#six-layouts) of the tiles | the next one | the one before | |
 | `overview` | | [all workspaces at once](Overview-and-Gestures.md) | | |
+| `control` | | the [control center](Control-Center.md) | | |
 | `settings`, `power` | | the settings, the power menu | | |
 | `sharing` | who sees your screen | [a list of them](Recording-and-Sharing.md) | | |
 | `mode` | the [mode](Modes-and-Pockets.md) that is on | leave it | | |

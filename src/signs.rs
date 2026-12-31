@@ -31,7 +31,7 @@ const ALL: &[(char, &str, &str)] = &[
     ('\u{f0581}', "volume-none", "·"), ('\u{f0582}', "vpn", "◊"), ('\u{f059f}', "web", "@"), ('\u{f05af}', "maximize", "□"),
     ('\u{f05b0}', "minimize", "_"), ('\u{f05b2}', "windows", "▣"), ('\u{f05b4}', "workspace", "→"), ('\u{f05c4}', "archive", "▒"),
     ('\u{f05ca}', "language", "あ"), ('\u{f05cc}', "see-through", "░"), ('\u{f061a}', "chip", "##"), ('\u{f0632}', "caps-lock", "A^"),
-    ('\u{f0634}', "shortcuts", "^"), ('\u{f068c}', "force", "†"), ('\u{f06f3}', "network", "┴"), ('\u{f0709}', "restart", "↺"),
+    ('\u{f062e}', "control-center", "⌸"), ('\u{f0634}', "shortcuts", "^"), ('\u{f068c}', "force", "†"), ('\u{f06f3}', "network", "┴"), ('\u{f0709}', "restart", "↺"),
     ('\u{f070e}', "animations", "~"), ('\u{f0717}', "snowflake", "*"), ('\u{f072c}', "desktop", "▞"), ('\u{f075a}', "music", "♫"),
     ('\u{f075f}', "mute", "♪×"), ('\u{f08c6}', "app", "▭"), ('\u{f0904}', "sleep", "zz"), ('\u{f091f}', "wifi-weak", "▂"),
     ('\u{f0922}', "wifi-fair", "▂▄"), ('\u{f0925}', "wifi-good", "▄▆"), ('\u{f0928}', "wifi", "▄█"), ('\u{f092d}', "wifi-off", "▂×"),

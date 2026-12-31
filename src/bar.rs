@@ -38,6 +38,8 @@ pub enum BarPart {
     Tiling,
     Overview,
     Ime,
+    /// tiles, sliders and more in one menu
+    Control,
     Settings,
     Power,
     Sharing,
@@ -422,6 +424,7 @@ impl Ui {
             Module::WindowMode => (vec![Icon(if self.signs.free { '\u{f05b2}' } else { '\u{f0574}' }, t.text)], Some(BarPart::WindowMode)),
             Module::Ime if self.signs.ime.is_empty() => return None,
             Module::Ime => (vec![Text(self.signs.ime.clone(), t.accent, true)], Some(BarPart::Ime)),
+            Module::Control => (vec![Icon('\u{f062e}', t.text)], Some(BarPart::Control)),
             Module::Settings => (vec![Icon('\u{f0493}', t.text)], Some(BarPart::Settings)),
             Module::Power => (vec![Icon('\u{f0425}', t.text)], Some(BarPart::Power)),
             Module::Line => (vec![Line], None),

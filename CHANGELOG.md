@@ -5,6 +5,8 @@ The commits and the dates are the real ones. Yes, most of this happened in very 
 
 ## 1.2.0 (not out yet)
 
+- The control center. `Super+A`, or its new button in the bar: tiles to switch things on and off, sliders, your music, what you missed, and a row of buttons. You choose what is in it, and you can make tiles of your own.
+- **Stay awake**: a tile and a shortcut (`awake`). Nothing locks and the screen stays on, until you turn it off.
 - RuneWM asks for your password itself when a program needs more rights. The window says what is wanted and who wants it. Its place, its rune and the way it opens are yours to change.
 - Closing that window doesn't count as a wrong password. With most others it does, and three of those lock your account for ten minutes.
 - A start that falls into the moment when another desktop is leaving tries again now, instead of giving up.

@@ -167,13 +167,23 @@ pub struct Lines {
 impl Rune {
     /// Asks the services behind the parts that are in the bar now. Once asked, they are listened to until the end.
     pub fn start_lines(&mut self) {
-        let shown = |module| self.config.look.modules.iter().flatten().any(|m| *m == module);
+        let control = &self.config.look.lists.control;
+        // what is in the control center counts from the first time it is opened
+        let there = |name| self.control_used && [&control.tiles, &control.buttons, &control.parts].iter().any(|all| all.split_whitespace().any(|w| w == name));
+        let shown = |module| self.config.look.modules.iter().flatten().any(|m| *m == module) || there(match module {
+            Module::Network => "network",
+            Module::Bluetooth => "bluetooth",
+            Module::Media => "music",
+            Module::Ime => "ime",
+            _ => return false,
+        });
         let new = Lines {
             tray: (self.lines.tray.is_none() && shown(Module::Tray)).then(|| tray::start(self)),
             net: (self.lines.net.is_none() && shown(Module::Network)).then(|| net::start(self)),
             blue: (self.lines.blue.is_none() && shown(Module::Bluetooth)).then(|| blue::start(self)),
             media: (self.lines.media.is_none() && shown(Module::Media)).then(|| players::start(self)),
             ime: (self.lines.ime.is_none() && shown(Module::Ime)).then(|| ime::start(self)),
+            profiles: (self.lines.profiles.is_none() && there("mode")).then(|| crate::profiles::start(self)),
             ..Default::default()
         };
         let lines = &mut self.lines;
@@ -182,5 +192,6 @@ impl Rune {
         lines.blue = lines.blue.take().or(new.blue);
         lines.media = lines.media.take().or(new.media);
         lines.ime = lines.ime.take().or(new.ime);
+        lines.profiles = lines.profiles.take().or(new.profiles);
     }
 }

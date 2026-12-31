@@ -107,6 +107,10 @@ pub enum Action {
     Overview,
     /// uses the bar with the keyboard
     WalkBar,
+    /// tiles, sliders and more in one menu
+    Control,
+    /// the screen stays on and nothing locks, or no longer
+    Awake,
     Zoom(Zoom),
     /// a color from the screen
     Pick,
@@ -173,7 +177,7 @@ impl Action {
     /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
     fn over_the_map(&self) -> bool {
         use Action::*;
-        matches!(self, Overview | Zoom(_) | Pick | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | SwitchUser | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
+        matches!(self, Overview | Control | Awake | Zoom(_) | Pick | ScreenOff | Go(_) | Beside(_) | Back | Vt(_) | Apps | Windows | Power | Settings | Lock | Quit | SwitchUser | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_) | Set(..) | Run(_) | Notes(_))
     }
 }
 
@@ -302,6 +306,8 @@ impl Rune {
             (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),
             (Action::WalkBar, _) => self.walk_bar(),
+            (Action::Control, _) => self.open_menu(Kind::Drop(BarPart::Control)),
+            (Action::Awake, _) => self.toggle_awake(),
             (Action::Desktop, _) => self.show_desktop(!self.wm.bare),
             (Action::Vt(vt), _) => self.backend.change_vt(vt),
             (Action::Wallpaper(way), _) => self.next_wallpaper(way),
@@ -478,7 +484,12 @@ impl Rune {
                     self.before_drop(part);
                     let at = self.pointer.current_location().to_i32_floor::<i32>();
                     let anchor = if matches!(part, BarPart::Desktop | BarPart::Icon | BarPart::Title(_) | BarPart::Widget(_)) { crate::canvas::px(at.x, at.y, 0, 0) } else {
-                        self.ui.place_of(part, (at.x, at.y)).unwrap_or(screen)
+                        // without a button of its own the control center is in the corner where the bar ends
+                        let corner = || match part {
+                            BarPart::Control => crate::canvas::px(screen.loc.x + screen.size.w, if look.bar == crate::config::Bar::Bottom { screen.loc.y + screen.size.h } else { screen.loc.y }, 0, 0),
+                            _ => screen,
+                        };
+                        self.ui.place_of(part, (at.x, at.y)).unwrap_or_else(corner)
                     };
                     Menu::drop(part, anchor, self.drop_items(part), look, screen, run)
                 }
@@ -506,6 +517,7 @@ impl Rune {
         }
         if let Some(Kind::Drop(part)) = self.ui.menu.as_ref().map(|m| m.kind) {
             self.after_drop(part);
+            self.opened.back = false;
         }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.menus().1 != Effect::Off
@@ -526,7 +538,13 @@ impl Rune {
 
     fn menu_key(&mut self, key: Key) {
         let Some(menu) = &mut self.ui.menu else { return };
-        if key == Key::Close {
+        let more = if key == Key::More { menu.more() } else { None };
+        let key = if key == Key::More { Key::Choose } else { key };
+        if let Some(more) = more {
+            self.choose(more);
+        } else if key == Key::Close && self.opened.back {
+            self.act(Act::Into(BarPart::Control));
+        } else if key == Key::Close {
             if !menu.panel.as_mut().is_some_and(|p| p.back()) {
                 self.close_menu();
             }
@@ -879,7 +897,7 @@ impl Rune {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Zoom(_) | Action::Apps | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
+            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Zoom(_) | Action::Apps | Action::Control | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
@@ -1457,6 +1475,12 @@ impl Rune {
                     self.close_menu();
                     self.desk_job(crate::files::Job::Add(app.file));
                     self.say(&format!("{} is on the desktop", app.name), "");
+                }
+            }
+            (Hit::Menu(Some(line)), _) if button == RIGHT => {
+                let more = self.ui.menu.as_mut().and_then(|m| { m.point_at(Some(*line)); m.more() });
+                if let Some(more) = more {
+                    self.choose(more);
                 }
             }
             (Hit::Menu(Some(line)), _) if button == LEFT => {

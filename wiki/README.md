@@ -35,8 +35,9 @@ It isn't a fork. The tiling, the bar, the menus, the settings and the notificati
 | --- | --- |
 | [Windows and Tiling](Windows-and-Tiling.md) | tiles, floating windows, snapping, dialogs, workspaces |
 | [The Bar](The-Bar.md) | where it is, all its parts and menus, your own parts |
+| [Control Center](Control-Center.md) | tiles, sliders, music and notifications in one menu, and your own tiles |
 | [Desktop Icons and Widgets](Desktop-Icons-and-Widgets.md) | files on the wallpaper, a clock, notes, your own widgets, screen corners |
-| [The Settings Window](The-Settings-Window.md) | twenty pages, search, descriptions, one Reset button, Runesmith |
+| [The Settings Window](The-Settings-Window.md) | twenty-one pages, search, descriptions, one Reset button, Runesmith |
 | [Lock screen](Lock-Screen.md) | how it looks, when it locks, who checks the password |
 | [Login screen](Login-Screen.md) | instead of the text console or another login screen, and how to go back |
 | [Screen and Power](Screen-and-Power.md) | resolution, scale, night light, sleep, laptops |

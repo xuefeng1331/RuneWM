@@ -17,6 +17,7 @@ super+enter = terminal
 super+e = files
 super+w = browser
 super+space = apps
+super+a = control
 alt+tab = windows
 super+comma = settings
 ctrl+alt+delete = power
@@ -125,6 +126,8 @@ const WORDS: &[(&str, &str)] = &[
     ("settings", "Open the settings"),
     ("settings wallpaper", "Choose a wallpaper"),
     ("settings looks", "Choose a look"),
+    ("control", "Open the control center"),
+    ("awake", "Stay awake: no lock and no dark screen, on or off"),
     ("bar", "Walk along the bar with the arrow keys"),
     ("power", "Lock, sleep or shut down"),
     ("lock", "Lock the screen"),
@@ -557,6 +560,8 @@ pub fn action(text: &str) -> Result<Action, String> {
         "desktop" => A::Desktop,
         "overview" => A::Overview,
         "bar" => A::WalkBar,
+        "control" => A::Control,
+        "awake" => A::Awake,
         "pick" if rest == "color" => return Ok(A::Pick),
         "zoom" => return match rest {
             "in" => Ok(A::Zoom(Zoom::By(1))),

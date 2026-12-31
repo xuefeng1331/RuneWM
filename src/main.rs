@@ -10,6 +10,7 @@ mod canvas;
 mod cast;
 mod clips;
 mod config;
+mod control;
 mod cursor;
 mod desk;
 mod display;

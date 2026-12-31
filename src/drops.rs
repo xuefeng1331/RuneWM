@@ -65,6 +65,14 @@ pub enum Act {
     /// that many months on
     Month(i32),
     Desk(Do),
+    /// the menu of another part, at the same place, and from there back again
+    Into(BarPart),
+    /// in the words of a shortcut
+    Deed(String),
+    /// the night light, on or off
+    Night,
+    /// a power mode
+    Profile(String),
     /// something with this window
     Win(u64, Action),
     /// how much can be seen through it
@@ -165,13 +173,24 @@ pub struct Opened {
     /// months from now
     pub month: i32,
     pub page: Page,
+    /// it was opened from the control center
+    pub back: bool,
     /// what a file can be opened with
     pub apps: Vec<crate::apps::App>,
 }
 
 impl Rune {
     pub fn drop_items(&self, part: BarPart) -> (String, Vec<Item>) {
+        let (title, mut items) = self.part_items(part);
+        if self.opened.back {
+            items.push(line('\u{f0141}', "Control center", "back", Act::Into(BarPart::Control)));
+        }
+        (title, items)
+    }
+
+    fn part_items(&self, part: BarPart) -> (String, Vec<Item>) {
         match part {
+            BarPart::Control => self.control_items(),
             BarPart::Desktop => self.desktop_items(),
             BarPart::Icon => self.icon_items(),
             BarPart::Widget(which) => self.widget_items(which),
@@ -651,9 +670,14 @@ impl Rune {
             BarPart::Network => if let Some(line) = &self.lines.net { line.ask(net::Wish::Scan) },
             BarPart::Bluetooth if self.blue.on => self.ask_blue(|a| blue::Wish::Find(a, true)),
             BarPart::Notifications => self.ui.signs.missed = 0,
+            BarPart::Control => {
+                self.ui.signs.missed = 0;
+                self.control_used = true;
+                self.start_lines();
+            }
             _ => {}
         }
-        if let (BarPart::Volume | BarPart::Mic, Some(poke)) = (part, &self.poke_stats) {
+        if let (BarPart::Volume | BarPart::Mic | BarPart::Control, Some(poke)) = (part, &self.poke_stats) {
             let _ = poke.send(());
         }
     }
@@ -769,7 +793,27 @@ impl Rune {
             Act::Vpn(name) => if let (Some(vpn), Some(line)) = (self.net.vpns.iter().find(|v| v.name == name), &self.lines.net) {
                 line.ask(net::Wish::Vpn(vpn.clone()));
             },
-            Act::Forgetting(on) => self.opened = Opened { forgetting: on, ..Default::default() },
+            Act::Forgetting(on) => self.opened = Opened { forgetting: on, back: self.opened.back, ..Default::default() },
+            Act::Into(part) => {
+                let Some(Kind::Drop(was)) = self.ui.menu.as_ref().map(|m| m.kind) else { return };
+                self.after_drop(was);
+                self.before_drop(part);
+                self.opened.back = part != BarPart::Control;
+                if let Some(menu) = &mut self.ui.menu {
+                    menu.turn_into(part);
+                }
+                self.renew_drop();
+                // back at the tile it was opened from, or at the first line of what is new
+                if let Some(menu) = &mut self.ui.menu {
+                    menu.mark_way(&if part == BarPart::Control { Act::Into(was) } else { Act::Nothing });
+                }
+            }
+            Act::Deed(what) => self.do_deed(&what),
+            Act::Night => self.flip_night(),
+            Act::Profile(name) => if let Some(line) = &self.lines.profiles {
+                self.profiles.now = name.clone();
+                line.ask(name);
+            },
             Act::Bluetooth(on) => {
                 self.ask_blue(|a| blue::Wish::Power(a, on));
                 self.blue.on = on;

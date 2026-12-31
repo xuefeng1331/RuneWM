@@ -19,6 +19,7 @@ use smithay::reexports::calloop::{
 
 use crate::{
     display::{Night, Screen},
+    control::{Control, TILES},
     keys::{Binds, DEFAULT_BINDS},
     layout::{NewPlace, Plan, Tiling},
     motion::Curve,
@@ -446,6 +447,8 @@ pub enum Module {
     Line,
     /// these are only there if there is something to show
     Ime, Mic, Network, Bluetooth, Media, Temp, Brightness,
+    /// tiles, sliders and more in one menu
+    Control,
     /// only there on a computer that has one
     Battery,
     /// only there with more than one keyboard layout
@@ -458,13 +461,13 @@ pub enum Module {
     Own(usize),
 }
 
-pub const MODULES: [(&str, Module); 29] = [
+pub const MODULES: [(&str, Module); 30] = [
     ("apps", Module::Apps), ("workspaces", Module::Workspaces), ("title", Module::Title), ("clock", Module::Clock), ("cpu", Module::Cpu),
     ("ram", Module::Ram), ("volume", Module::Volume), ("settings", Module::Settings), ("power", Module::Power), ("sharing", Module::Sharing), ("mode", Module::Mode),
     ("battery", Module::Battery), ("language", Module::Language), ("windows", Module::Windows), ("tray", Module::Tray), ("ime", Module::Ime),
     ("mic", Module::Mic), ("network", Module::Network), ("bluetooth", Module::Bluetooth), ("notifications", Module::Notifications), ("media", Module::Media),
     ("temp", Module::Temp), ("disk", Module::Disk), ("traffic", Module::Traffic), ("brightness", Module::Brightness), ("window_mode", Module::WindowMode),
-    ("line", Module::Line), ("tiling", Module::Tiling), ("overview", Module::Overview),
+    ("line", Module::Line), ("tiling", Module::Tiling), ("overview", Module::Overview), ("control", Module::Control),
 ];
 
 /// Where a part of the bar can be, in the order of `SIDES`; and nowhere.
@@ -887,6 +890,7 @@ pub struct Lists {
     pub clips_rows: i32,
     pub clips_width: i32,
     pub clips_at: MenuAt,
+    pub control: Control,
 }
 
 impl Default for Lists {
@@ -901,6 +905,7 @@ impl Default for Lists {
             power_size: 80, power_at: MenuAt::Middle,
             windows_view: WindowsView::List, windows_of: WindowsOf::All, windows_width: 760, windows_size: 300, windows_at: MenuAt::Middle,
             clips: 0, clips_rows: 10, clips_width: 640, clips_at: MenuAt::Middle,
+            control: Control::default(),
         }
     }
 }
@@ -1166,7 +1171,7 @@ impl Default for Look {
             lists: Lists::default(),
             modules: [vec![M::Apps, M::Workspaces, M::Title], vec![M::Clock], vec![
                 M::Media, M::Cpu, M::Ram, M::Tray, M::Ime, M::Language, M::Volume, M::Mic, M::Network, M::Bluetooth, M::Brightness, M::Battery, M::Notifications,
-                M::Settings, M::Power,
+                M::Control, M::Settings, M::Power,
             ]],
             own: Vec::new(),
             clock: "%a %d %b  %H:%M".into(),
@@ -1506,6 +1511,9 @@ fields! {
     "windows_view" => look.lists.windows_view, "windows_of" => look.lists.windows_of, "windows_width" => look.lists.windows_width,
     "windows_size" => look.lists.windows_size, "windows_at" => look.lists.windows_at,
     "clips" => look.lists.clips, "clips_rows" => look.lists.clips_rows, "clips_width" => look.lists.clips_width, "clips_at" => look.lists.clips_at,
+    "control_shows" => look.lists.control.parts, "control_tiles" => look.lists.control.tiles, "control_sliders" => look.lists.control.sliders,
+    "control_buttons" => look.lists.control.buttons, "control_style" => look.lists.control.style, "control_columns" => look.lists.control.columns,
+    "control_width" => look.lists.control.width, "control_notes" => look.lists.control.notes, "control_title" => look.lists.control.title, "control_at" => look.lists.control.at,
     "clock" => look.clock,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,
     "brightness" => screen.brightness, "night" => screen.night, "warmth" => screen.warmth,
@@ -1576,6 +1584,12 @@ pub const FOR_WINDOWS: &[&str] = &[
 const COLOURS: [&str; 9] = ["background", "surface", "raised", "line", "text", "dim", "accent", "accent2", "alert"];
 const SIDES: [&str; 3] = ["bar_left", "bar_center", "bar_right"];
 
+/// The tile of the control center a setting such as `tile_night` is about.
+fn tile_of(key: &str) -> Option<&'static str> {
+    let name = key.strip_prefix("tile_")?;
+    TILES.into_iter().find(|t| *t == name)
+}
+
 /// The part of the bar a setting such as `part_volume` is about.
 fn part_of(key: &str) -> Option<Module> {
     let name = key.strip_prefix("part_")?;
@@ -1618,6 +1632,9 @@ fn misfit(key: &str, value: &str) -> Option<&'static str> {
         "apps_web" if !value.is_empty() && !["https://", "http://"].iter().any(|s| value.starts_with(s)) => Some("needs an address that ends where the words go, such as https://duckduckgo.com/?q="),
         "power_items" if value.split_whitespace().next().is_none() || value.split_whitespace().any(|w| crate::menu::Power::named(w).is_none()) =>
             Some("needs some of the words lock, screen, suspend, hibernate, logout, restart, firmware and shutdown"),
+        "control_shows" if words.is_empty() || words.iter().enumerate().any(|(i, w)| !crate::control::PARTS.contains(w) || words[..i].contains(w)) =>
+            Some("needs some of the words tiles, sliders, music, notifications and buttons, each once"),
+        "control_sliders" if words.iter().any(|w| !crate::control::SLIDERS.contains(w)) => Some("needs some of the words volume, mic and brightness"),
         "quick_for" if words.iter().any(|w| crate::quick::Level::named(w).is_none()) => Some("needs some of the words volume, mic, brightness, language, caps and workspace"),
         "quick_letters" if !narrow || value.chars().count() != 2 => Some("needs two narrow letters: a full one and an empty one"),
         "shots_name" if value.is_empty() || value.contains('/') => Some("needs a name without a /, such as %Y-%m-%d_%H-%M-%S"),
@@ -1733,7 +1750,7 @@ impl Config {
             config.start.clear();
         }
         // others build on these, wherever they stand in the file
-        lines.sort_by_key(|l| !["theme", "module", "widget"].contains(&l.key.as_str()));
+        lines.sort_by_key(|l| !["theme", "module", "widget", "tile"].contains(&l.key.as_str()));
         for line in lines {
             if let Err(why) = config.set(&line.key, &line.value, line.own) {
                 wrong.push((line.n, format!("{}: {why}", line.at)));
@@ -1807,6 +1824,24 @@ impl Config {
             }
             return Ok(());
         }
+        if let Some(name) = tile_of(key) {
+            let tiles = &mut self.look.lists.control.tiles;
+            let mut words: Vec<&str> = tiles.split_whitespace().filter(|w| *w != name).collect();
+            if value == "on" {
+                words.push(name);
+            } else if value != "off" {
+                return Err(format!("{key} is on or off, not {value:?}"));
+            }
+            *tiles = words.join(" ");
+            return Ok(());
+        }
+        if let "control_tiles" | "control_buttons" = key {
+            let own = &self.look.lists.control.own;
+            if let Some(word) = value.split_whitespace().find(|w| !TILES.contains(w) && !own.iter().any(|o| o.name == *w)) {
+                let all: Vec<&str> = TILES.into_iter().chain(own.iter().map(|o| o.name.as_str())).collect();
+                return Err(format!("the control center has {}, not {word:?}", all.join(", ")));
+            }
+        }
         // spaces at the ends count between quotes
         let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).filter(|inner| match setting.what {
             What::Ideas(_) | What::Pick(_) => true,
@@ -1874,6 +1909,12 @@ impl Config {
                     Some(old) => old.1 = to.into(),
                     None => self.env.push((name.into(), to.into())),
                 }
+            }
+            "tile" => {
+                let new = crate::control::own_tile(value)?;
+                let all = &mut self.look.lists.control.own;
+                all.retain(|o| o.name != new.name);
+                all.push(new);
             }
             "module" => {
                 let mut words = value.splitn(3, char::is_whitespace);
@@ -2032,6 +2073,9 @@ impl Config {
         if let Some(side) = SIDES.iter().position(|s| *s == key) {
             return self.look.modules[side].iter().map(|m| self.look.part_name(*m)).collect::<Vec<_>>().join(" ");
         }
+        if let Some(name) = tile_of(key) {
+            return if self.look.lists.control.tiles.split_whitespace().any(|w| w == name) { "on" } else { "off" }.into();
+        }
         if let Some(part) = part_of(key) {
             return PLACES[self.look.modules.iter().position(|side| side.contains(&part)).unwrap_or(3)].into();
         }
@@ -2147,6 +2191,7 @@ impl Config {
             }
             "on" => then.on.clear(),
             "module" => then.look.own.clear(),
+            "tile" => then.look.lists.control.own.clear(),
             "widget" => then.widgets.own.clear(),
             "widget_color" => then.widgets.dress.clear(),
             "part_color" => then.look.bars.parts.iter_mut().for_each(|p| p.colours.clear()),
@@ -2186,6 +2231,7 @@ impl Config {
             let mut text = with_all(text, key, lines);
             // what is said about one that is gone would only be a mistake from now on
             let about: &[&str] = match key {
+                "tile" => &[],
                 "widget" => &["widget_click", "widget_color"],
                 "module" => &["module_click", "part_color", "part_icon", "part_text", "part_click"],
                 _ => return text,
@@ -2199,6 +2245,18 @@ impl Config {
                 }
             }
             if key == "widget" {
+                return text;
+            }
+            if key == "tile" {
+                let own = &self.look.lists.control.own;
+                for (setting, old) in [("control_tiles", &self.look.lists.control.tiles), ("control_buttons", &self.look.lists.control.buttons)] {
+                    let there = |w: &str| TILES.contains(&w) || names.iter().any(|n| n == w);
+                    let new = names.iter().map(String::as_str).filter(|n| setting == "control_tiles" && !own.iter().any(|o| o.name == *n));
+                    let words: Vec<&str> = old.split_whitespace().filter(|w| there(w)).chain(new).collect();
+                    if words.join(" ") != *old {
+                        text = with(&text, setting, &words.join(" "));
+                    }
+                }
                 return text;
             }
             let mut new: Vec<&str> = names.iter().map(String::as_str).filter(|n| !self.look.own.iter().any(|o| o.name == *n)).collect();
@@ -2309,7 +2367,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "picture_folder" | "workspace_tiling" | "rule" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
+        "picture_folder" | "workspace_tiling" | "rule" | "tile" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }

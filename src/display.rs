@@ -373,7 +373,7 @@ impl Rune {
         }
         self.save_power();
         // a film is running, and can be seen
-        if !self.awake.is_empty() && !self.lock.on {
+        if (!self.awake.is_empty() || self.stay_awake) && !self.lock.on {
             self.last_touch = self.time();
             return;
         }

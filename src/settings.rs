@@ -3,6 +3,7 @@
 use crate::{
     config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
+    control::TileStyle,
     signs::Signs,
     gate::Face,
     ways::{Pattern, Travel, Way},
@@ -132,6 +133,11 @@ const fn s(key: &'static str, name: &'static str, what: What, about: &'static st
 /// Where a part of the bar is.
 const fn part(key: &'static str, name: &'static str, about: &'static str) -> Setting {
     s(key, name, Names(PLACES), about).when("bar!=off")
+}
+
+/// Whether the control center has a tile.
+const fn tile(key: &'static str, name: &'static str, about: &'static str) -> Setting {
+    s(key, name, ON, about)
 }
 
 const fn widget(key: &'static str, name: &'static str, about: &'static str) -> Setting {
@@ -634,13 +640,14 @@ pub const PAGES: &[Page] = &[
             part("part_tiling", "Layout", "How the tiles of this workspace share the screen"),
             part("part_notifications", "Notifications", "Everything you may have missed"),
             part("part_window_mode", "Window mode", "Switches between tiles and free windows"),
+            part("part_control", "Control center", "Tiles, sliders, music and more in one menu"),
             part("part_settings", "Settings", "Opens this window"),
             part("part_power", "Power", "Lock, log out, restart and shut down"),
         ]),
         g("Order of the parts", &[
             s("bar_left", "Left side", Text, "The parts, one after the other").expert()
                 .note("apps, workspaces, title, windows, clock, media, cpu, ram, temp, disk, traffic, tray, ime, language, volume, mic, network,\n\
-                # bluetooth, brightness, battery, notifications, window_mode, settings, power, sharing, mode, line, and your own from below"),
+                # bluetooth, brightness, battery, notifications, window_mode, control, settings, power, sharing, mode, line, and your own from below"),
             s("bar_center", "Middle", Text, "These stay in the middle of the screen").expert(),
             s("bar_right", "Right side", Text, "These end at the right edge").expert(),
         ]),
@@ -727,6 +734,52 @@ pub const PAGES: &[Page] = &[
             s("clips_rows", "Height of the list", n(3.0, 40.0, 1.0, "lines"), "Delete takes the marked text out of it").when("clips!=0").expert(),
             s("clips_width", "Width of the texts", n(300.0, 3000.0, 20.0, "px"), "More room shows more of each text").when("clips!=0").expert(),
             s("clips_at", "Place of the list", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens").when("clips!=0"),
+        ]),
+    ]},
+    Page { name: "Control center", icon: '\u{f062e}', groups: &[
+        g("Control center", &[
+            s("control_shows", "What is in it", Ideas(&["tiles sliders music notifications buttons", "sliders tiles buttons", "tiles buttons", "music sliders tiles notifications buttons", "buttons tiles sliders music notifications"]),
+                "From the top to the bottom, Super+A opens it").note("some of tiles, sliders, music, notifications and buttons"),
+            s("control_style", "Tiles look", Names(TileStyle::NAMES), "Boxes of letters, filled with color, or only the words"),
+            s("control_columns", "Tiles beside each other", n(1.0, 6.0, 1.0, ""), "More of them make the menu less high"),
+            s("control_notes", "Notifications in it", n(0.0, 10.0, 1.0, "|none"), "The newest ones; fewer if there is no room"),
+            s("control_at", "Place of the control center", Names(MenuAt::NAMES), "Below its button, or anywhere else"),
+            s("control_title", "Words above", Ideas(&["Control center", "", "Hello, {user}", "%H:%M", "%A, %d %B", "On for {up}"]), "Knows {user}, {host}, {up} and the codes of a clock").empty("nothing"),
+            s("control_width", "Width of the menu", n(300.0, 1200.0, 20.0, "px"), "More room for long names").expert(),
+        ]),
+        g("Tiles", &[
+            tile("tile_network", "Wi-Fi or cable", "On and off; its end shows all networks"),
+            tile("tile_bluetooth", "Bluetooth tile", "Only shown if your computer has it"),
+            tile("tile_quiet", "Do not disturb tile", "Notifications wait in the list"),
+            tile("tile_night", "Night light tile", "Warmer colors, now or at your hours"),
+            tile("tile_awake", "Stay awake", "No lock and no dark screen while it is on"),
+            tile("tile_mode", "Power mode", "Save power, balanced or full speed"),
+            tile("tile_saver", "Save power tile", "Snow and moving wallpapers stand still"),
+            tile("tile_snow", "Snow tile", "Let it snow"),
+            tile("tile_animations", "Animations tile", "Everything moves, or nothing does"),
+            tile("tile_windows", "Tiles or free windows", "How windows share the screen"),
+            tile("tile_sound", "Sound tile", "Mutes the speakers; its end shows every app"),
+            tile("tile_mic", "Microphone tile", "Mutes the microphone"),
+            tile("tile_language", "Keyboard tile", "Only shown if you have more than one layout"),
+            tile("tile_ime", "Input method tile", "The language you type in, with Fcitx"),
+            tile("tile_look", "Next look", "Puts on the next whole look"),
+            tile("tile_wallpaper", "Next wallpaper", "Only shown if a folder of wallpapers takes turns"),
+            tile("tile_screenshot", "Screenshot", "Of a part of the screen"),
+            tile("tile_color", "Pick a color", "Copies a color from the screen"),
+            tile("tile_overview", "Workspaces tile", "Shows all of them at once"),
+            tile("tile_clipboard", "Clipboard tile", "Only shown if copied texts are remembered"),
+            tile("tile_screen", "Screen off", "Until you touch the mouse or a key"),
+        ]),
+        g("Order, sliders and buttons", &[
+            s("control_tiles", "Order of the tiles", Text, "From left to right, then the next line").expert()
+                .note("some of network, bluetooth, quiet, night, awake, mode, snow, windows, sound, mic, saver, animations, language, ime,\n\
+                # look, wallpaper, screenshot, color, overview, clipboard, screen, settings, lock, power, and your own from below"),
+            s("control_sliders", "Sliders", Ideas(&["volume mic brightness", "volume", "volume brightness", "brightness volume mic", "volume mic"]), "Only those your computer has are shown").note("some of volume, mic and brightness"),
+            s("control_buttons", "Buttons", Ideas(&["settings lock power", "lock power", "settings screenshot lock power", "color screenshot clipboard overview", "settings lock screen power"]), "The last row; everything that can be a tile").note("the same words as in control_tiles"),
+        ]),
+        g("Your own tiles", &[
+            s("tile", "Your own tiles", Lines, "A name, one letter, and what a key can do").expert()
+                .note("tile = Steam ᛋ run steam. A _ in the name is a space. With set and toggle it shows what is on"),
         ]),
     ]},
     Page { name: "Account", icon: '\u{f0004}', groups: &[
