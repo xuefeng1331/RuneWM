@@ -18,7 +18,7 @@ macro_rules! ours {
     ($($name:literal),*) => { &[$(($name, include_str!(concat!("../data/looks/", $name)))),*] };
 }
 
-pub const OURS: &[(&str, &str)] = ours!("yuki", "winter", "sakura", "futhark", "northern lights", "deep sea", "neon rain", "phosphor", "amber", "paper", "control room", "nothing");
+pub const OURS: &[(&str, &str)] = ours!("yuki", "winter", "sakura", "futhark", "northern lights", "deep sea", "phosphor", "amber", "paper", "control room", "nothing");
 
 /// The word for the look before this one.
 pub const BACK: &str = "back";

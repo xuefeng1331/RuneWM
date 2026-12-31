@@ -13,7 +13,7 @@ use crate::{
     theme::{Theme, mix},
 };
 
-pub const OWN: [&str; 8] = ["mountains", "aurora", "ocean", "city", "yggdrasil", "stars", "runes", "plain"];
+pub const OWN: [&str; 7] = ["mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"];
 
 /// Whether a wallpaper is one of ours, not a picture file.
 pub fn ours(name: &str) -> bool {
@@ -34,7 +34,6 @@ pub fn paper(look: &Look, cols: i32, rows: i32, tick: u64) -> Grid {
         "runes" => rain(t, &look.magic(), cols, rows, tick),
         "aurora" => aurora(t, cols, rows, tick),
         "ocean" => ocean(t, cols, rows, tick),
-        "city" => city(t, cols, rows),
         "yggdrasil" => {
             let narrow: Vec<char> = look.magic().into_iter().filter(|c| crate::text::char_cols(*c) == 1).collect();
             yggdrasil(t, if narrow.is_empty() { &['*'] } else { &narrow }, cols, rows)
@@ -529,58 +528,6 @@ fn branch(g: &mut Grid, from: (f32, f32), angle: f32, long: f32, depth: i32, bar
         // boughs hang a little towards their ends
         branch(g, to, (angle + off).clamp(-1.75, 1.75), long * (0.62 + noise(seed, i, 97) * 0.2), depth + 1, bark, leaves, seed * 5 + i + 1);
     }
-}
-
-/// Windows that are still lit, late at night.
-fn city(t: &Theme, cols: i32, rows: i32) -> Grid {
-    let mut g = Grid::new(cols, rows, Style::new(t.dim, t.background));
-    stars(&mut g, t);
-    moon(&mut g, t, cols / 5, rows / 4, (rows as f32 / 9.0).max(3.0));
-    let ground = rows - (rows / 12).max(1);
-    for (layer, (low, high, wall, light)) in [(0.34, 0.42, 0.07, 0.35), (0.2, 0.42, 0.13, 0.62), (0.08, 0.3, 0.2, 1.0)].into_iter().enumerate() {
-        let seed = 110 + layer as u32 * 10;
-        let mut x = -(noise(layer as i32, 0, 109) * 9.0) as i32;
-        while x < cols {
-            let w = 9 + (noise(x, 0, seed) * 13.0) as i32;
-            let h = ((low + noise(x, 1, seed) * high) * rows as f32) as i32;
-            let (top, back) = (ground - h, mix(t.background, t.dim, wall));
-            let line = Style::new(mix(t.background, t.dim, wall * 2.6 + 0.12), back);
-            for y in top..ground {
-                for at in x..x + w {
-                    let (dx, dy) = (at - x, y - top);
-                    let window = dx > 1 && dx < w - 2 && dx % 3 != 1 && dy > 0 && dy % 2 == 1;
-                    // whole floors sleep, and single rooms don't
-                    let lit = noise(at / 3 * 3 + x, y, seed + 2) > if noise(x, y, seed + 3) > 0.7 { 0.45 } else { 0.78 };
-                    let ch = if y == top { '▁' } else if dx == 0 || dx == w - 1 { '│' } else if window { '▪' } else { ' ' };
-                    let warm = mix(mix(t.accent, t.accent2, noise(at / 3, y, seed + 4)), t.text, 0.35);
-                    let style = if window { Style::new(if lit { mix(back, warm, light) } else { mix(back, t.dim, 0.16) }, back) } else { line };
-                    // the roof is drawn on whatever is behind it
-                    let behind = g.get(at, y).map_or(t.background, |c| c.bg);
-                    g.put(at, y, ch, if y == top { Style::new(line.fg, behind) } else { style });
-                }
-            }
-            if noise(x, 5, seed) > 0.6 {
-                let (at, high) = (x + w / 2, 2 + (noise(x, 6, seed) * 4.0) as i32);
-                let mut mast = |y: i32, ch, ink| {
-                    let behind = g.get(at, y).map_or(t.background, |c| c.bg);
-                    g.put(at, y, ch, Style::new(ink, behind));
-                };
-                (1..=high).for_each(|i| mast(top - i, '│', line.fg));
-                mast(top - high - 1, '•', mix(t.background, t.alert, light));
-            }
-            x += w + (noise(x, 7, seed) * 3.0) as i32;
-        }
-    }
-    for y in ground..rows {
-        for x in 0..cols {
-            let up = g.get(x, 2 * ground - y - 1).copied();
-            let n = noise(x, y, 141);
-            // the water keeps a little of the light above it
-            let colour = up.filter(|c| c.ch == '▪').map_or(mix(t.background, t.dim, 0.3), |c| mix(t.background, c.fg, 0.7));
-            g.put(x, y, if y == ground { '▔' } else if n > 0.72 { '~' } else if n > 0.5 { '-' } else { ' ' }, Style::new(colour, t.background));
-        }
-    }
-    g
 }
 
 /// A calm sea with the moon in it.

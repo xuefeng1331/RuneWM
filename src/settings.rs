@@ -163,9 +163,9 @@ const MOVES: &str = "animations=on&calm=off";
 const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 /// a picture of the user's, not a drawing of ours
-const OF_PICTURES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain";
-const OF_LETTERS: &str = "wallpaper=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain||wallpaper_as=letters";
-const OF_LETTERSCAPES: &str = "wallpaper!=mountains|aurora|ocean|city|yggdrasil|stars|runes|plain&wallpaper_as=letters";
+const OF_PICTURES: &str = "wallpaper!=mountains|aurora|ocean|yggdrasil|stars|runes|plain";
+const OF_LETTERS: &str = "wallpaper=mountains|aurora|ocean|yggdrasil|stars|runes|plain||wallpaper_as=letters";
+const OF_LETTERSCAPES: &str = "wallpaper!=mountains|aurora|ocean|yggdrasil|stars|runes|plain&wallpaper_as=letters";
 
 pub const PAGES: &[Page] = &[
     // above these is a gallery of whole desktops, see `looks`
@@ -219,7 +219,7 @@ pub const PAGES: &[Page] = &[
     Page { name: "Wallpaper", icon: '\u{f0e09}', groups: &[
         g("Wallpaper", &[
             s("wallpaper", "Wallpaper", Pick(List::Pictures), "A drawing made of letters, or a picture of yours")
-                .note("mountains, aurora, ocean, city, yggdrasil, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
+                .note("mountains, aurora, ocean, yggdrasil, stars, runes, plain, a picture file (needs ImageMagick), or your own art in a .txt file"),
             s("wallpaper_as", "Show the picture as", Names(Paper::NAMES), "A letterscape paints your picture with colored letters").when(OF_PICTURES),
             s("wallpaper_letters", "Letters of the picture", Ideas(&[" .:-=+*#%@", " ░▒▓█", " .oO0@", " 01", " ᛁᛚᚱᚺᛟ"]), "From the darkest place to the brightest")
                 .when(OF_LETTERSCAPES),

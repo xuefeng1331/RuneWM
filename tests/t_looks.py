@@ -90,7 +90,7 @@ def test_mine_stays(n):
     do(n, "look sakura"), do(n, "set radius 33"), do(n, "look yuki"), n.still()
     assert get("radius") == "33", file(n)
     # the switches: nothing that is off is touched
-    do(n, "set look_wallpaper off"), do(n, "set look_bar off"), do(n, "set look_sigil on"), do(n, "look neon rain"), n.still()
+    do(n, "set look_wallpaper off"), do(n, "set look_bar off"), do(n, "set look_sigil on"), do(n, "look deep sea"), n.still()
     assert get("wallpaper") == "mountains" and get("bar_style") == "pills" and get("theme") != "yuki", file(n)
     do(n, "look sakura"), n.still()
     assert get("signature") == "花見"
@@ -105,8 +105,8 @@ def test_mine_stays(n):
 def test_gallery(n):
     do(n, "settings"), n.still()
     all, marked, on = cards(n)
-    assert all[:4] == ["yuki", "winter", "sakura", "futhark"] and len(all) == 12 and marked == on == "yuki", (all, marked, on)
-    for key, there in ("right", "winter"), ("down", "deep sea"), ("down", "paper"), ("left", "amber"), ("left", "phosphor"), ("right", "amber"), ("up", "northern lights"), ("up", "yuki"), ("left", "nothing"):
+    assert all[:4] == ["yuki", "winter", "sakura", "futhark"] and len(all) == 11 and marked == on == "yuki", (all, marked, on)
+    for key, there in ("right", "winter"), ("down", "deep sea"), ("down", "control room"), ("left", "paper"), ("left", "amber"), ("right", "paper"), ("up", "northern lights"), ("up", "yuki"), ("left", "nothing"):
         n.keys(key)
         assert cards(n)[1] == there, (key, cards(n), there)
     n.keys("enter"), n.still()
@@ -193,7 +193,7 @@ def test_paper_cards(n):
     do(n, "settings wallpaper"), n.still()
     all, marked, on = cards(n)
     home = "~/Pictures/deep/"
-    assert all == ["mountains", "aurora", "ocean", "city", "yggdrasil", "stars", "runes", "plain"] + [home + f for f in ("a red one.png", "b green.jpg", "c broken.png", "d art.txt")], all
+    assert all == ["mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"] + [home + f for f in ("a red one.png", "b green.jpg", "c broken.png", "d art.txt")], all
     assert marked == on == n.msg("get", "wallpaper").strip(), (marked, on)
     do(n, "settings"), do(n, "settings wallpaper"), n.still()
     place = lambda name: next((x, y) for x, y, b in buttons(n) if b.endswith("look " + home + name))
@@ -205,7 +205,7 @@ def test_paper_cards(n):
     # to the end of what is seen and around, never to a picture that is not
     n.keys("home"), n.still()
     at = cards(n)[0].index(cards(n)[1])
-    for _ in range(12 - at):
+    for _ in range(11 - at):
         n.keys("right")
     assert cards(n)[1] == "mountains", cards(n)
     n.keys("left")
@@ -217,7 +217,7 @@ def test_paper_cards(n):
     assert n.pixel(3, 500)[1] > n.pixel(3, 500)[0], n.pixel(3, 500)
     # all of them; the one that is on is the first now
     do(n, "settings wallpaper"), n.still()
-    assert cards(n)[0][8] == home + "b green.jpg", cards(n)
+    assert cards(n)[0][7] == home + "b green.jpg", cards(n)
     x, y = next((x, y) for x, y, t in n.menu() if " pictures" in t and "- All" in t)
     n.click(x, y), n.still()
     # the mark is on the first new line, and the arrows go through all of them
@@ -229,7 +229,7 @@ def test_paper_cards(n):
     n.until(lambda: n.pixel(x, y - 20)[2] > 150, "the big one", 20)
     # a page further and back again starts from the beginning
     do(n, "settings theme"), do(n, "settings wallpaper")
-    assert len(cards(n)[0]) == 12
+    assert len(cards(n)[0]) == 11
     # the same shortcut again closes it
     do(n, "settings wallpaper"), n.still()
     assert not n.menu(), n.menu()

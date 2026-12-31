@@ -66,7 +66,7 @@ def test_moving_wallpapers(n):
             assert not moves(), (name, key)
             put(n, **{key: go})
     # these never do
-    for name in ("mountains", "city", "yggdrasil", "stars"):
+    for name in ("mountains", "yggdrasil", "stars"):
         put(n, wallpaper=name)
         n.still()
         assert not moves(), name
@@ -74,13 +74,13 @@ test_moving_wallpapers.nest = dict(config=BASE)
 
 
 def test_wallpapers_change_their_way(n):
-    put(n, wallpaper_time="3000", wallpaper="city")
+    put(n, wallpaper_time="3000", wallpaper="stars")
     n.still(12)
     for how in ("runes", "unroll", "glitch", "slide", "fade"):
         put(n, wallpaper_change=how, wallpaper="plain")
         assert "moving true" in n.msg("state"), how
         # one after the other, without waiting for the end
-        put(n, wallpaper="city")
+        put(n, wallpaper="stars")
     n.still(12)
     put(n, wallpaper_change="off", wallpaper="plain")
     n.still(3)

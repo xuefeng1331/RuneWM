@@ -2306,9 +2306,9 @@ mod tests {
     #[test]
     fn nights() {
         let hour = |from: i32| { let m = (crate::stats::minute_of_day() + from * 60).rem_euclid(1440); format!("{:02}:{:02}", m / 60, m % 60) };
-        let night = read(&format!("theme = paper\naccent = #010203\nwallpaper = city\nnight_theme = nord\nnight_wallpaper = stars\nnight_hours = {}-{}\n", hour(-1), hour(1)));
+        let night = read(&format!("theme = paper\naccent = #010203\nwallpaper = ocean\nnight_theme = nord\nnight_wallpaper = stars\nnight_hours = {}-{}\n", hour(-1), hour(1)));
         assert_eq!((night.look.theme, night.look.wallpaper.as_str()), (theme::named("nord").unwrap(), "stars"));
-        assert_eq!(["theme", "accent", "wallpaper", "text"].map(|k| night.value(k)), ["paper", "#010203", "city", "#2f2a24"].map(String::from));
+        assert_eq!(["theme", "accent", "wallpaper", "text"].map(|k| night.value(k)), ["paper", "#010203", "ocean", "#2f2a24"].map(String::from));
         assert_eq!((night.checked("accent", "#040506").unwrap(), night.changed("theme", "rose").unwrap()), ("#040506".into(), "rose".into()));
         assert!(!night.is_late() && night.dawn() == Some(hour(1)));
         let day = read(&format!("theme = paper\nnight_theme = nord\nnight_hours = {}-{}\n", hour(1), hour(2)));
