@@ -435,17 +435,32 @@ impl DataDeviceHandler for Rune {
     }
 }
 impl ClientDndGrabHandler for Rune {
-    fn started(&mut self, _: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
+    fn started(&mut self, source: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
         self.dnd_icon = icon.map(|icon| (icon, Point::default()));
+        self.dnd_source = source;
         self.queue_redraw();
     }
-    fn dropped(&mut self, _: Option<WlSurface>, _: bool, _: Seat<Self>) {
+    fn takes(&mut self) -> bool {
+        self.desk.takes.is_some()
+    }
+    fn dropped(&mut self, target: Option<WlSurface>, validated: bool, _: Seat<Self>) {
         self.dnd_icon = None;
+        let (source, place) = (self.dnd_source.take(), self.desk.takes.take());
+        if let (None, true, Some(source), Some(place)) = (target, validated, source, place) {
+            self.take_files(source, place);
+        }
         self.queue_redraw();
     }
 }
+/// Icons of the desktop on their way into an app.
 impl ServerDndGrabHandler for Rune {
-    fn send(&mut self, _: String, _: OwnedFd, _: Seat<Self>) {}
+    fn accept(&mut self, kind: Option<String>, _: Seat<Self>) {
+        self.cursor_status = CursorImageStatus::Named(if kind.is_some() { smithay::input::pointer::CursorIcon::Copy } else { smithay::input::pointer::CursorIcon::NoDrop });
+        self.queue_redraw();
+    }
+    fn send(&mut self, kind: String, fd: OwnedFd, _: Seat<Self>) {
+        crate::clips::hand_over(self.desk.given(&kind).into(), fd);
+    }
 }
 delegate_data_device!(Rune);
 

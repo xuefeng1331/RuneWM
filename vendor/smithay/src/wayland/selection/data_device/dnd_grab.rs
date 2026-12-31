@@ -255,6 +255,9 @@ where
                 data.active = false;
             }
         }
+        // runewm: the desktop is no client, but files can go there
+        let validated = validated
+            || self.current_focus.is_none() && self.data_source.is_some() && ClientDndGrabHandler::takes(data);
         if let Some(ref source) = self.data_source {
             if !validated {
                 source.cancelled();

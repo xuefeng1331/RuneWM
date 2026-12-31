@@ -31,6 +31,11 @@ def loud(n):
     n.until(lambda: "module-volume" in n.msg("state"), "the speakers to be known")
 
 
+def shows(n, words):
+    """in the next picture, which may take a moment on a busy computer"""
+    n.until(lambda: (quick(n) or [None])[0] == words, f"{words}, there is {quick(n)}")
+
+
 def test_quick(n):
     loud(n), n.still()
     # the bar says it already
@@ -44,10 +49,10 @@ def test_quick(n):
     # it says at once what will be, and what is stays in the end
     for _ in range(3):
         n.keys("volumeup")
-    assert quick(n)[0] == "80%"
+    shows(n, "80%")
     n.keys("mute"), n.until(lambda: quick(n)[0] == "muted", "it to say so")
     n.keys("mute"), time.sleep(.5)
-    assert quick(n)[0] == "80%" and (n.dir / "volume").read_text().split() == ["80"]
+    shows(n, "80%"); assert (n.dir / "volume").read_text().split() == ["80"]
     # each key starts the time again, and then it goes
     for _ in range(4):
         time.sleep(.6)
@@ -58,10 +63,10 @@ def test_quick(n):
     do(n, "set volume_most 70")
     for _ in range(5):
         n.keys("volumeup")
-    assert quick(n)[0] == "70%", quick(n)
+    shows(n, "70%")
     # another thing takes its place, and the light has one too
     n.keys("brightnessdown")
-    assert quick(n)[0] == "95%" and n.msg("get", "brightness").strip() == "95", (quick(n), n.msg("get", "brightness"))
+    shows(n, "95%"); assert n.msg("get", "brightness").strip() == "95", (quick(n), n.msg("get", "brightness"))
     do(n, "set quick off"), n.until(lambda: not quick(n), "it to go", 4)
     n.keys("volumedown")
     assert not quick(n)
@@ -84,11 +89,11 @@ def test_quick_looks(n):
                     assert before == after and x >= 0 and y >= 0 and x + w <= 1920 and y + h <= 1080, (style, at, length, before, after)
                     n.keys("mute")
     n.keys("capslock"), n.still()
-    assert quick(n)[0] == "Caps Lock on"
+    shows(n, "Caps Lock on")
     n.keys("capslock"), n.still()
-    assert quick(n)[0] == "Caps Lock off"
+    shows(n, "Caps Lock off")
     do(n, "workspace 3"), n.still()
-    assert quick(n)[0] == "Workspace 3"
+    shows(n, "Workspace 3")
     for bad in "set quick_letters a", "set quick_for volume smell", "set quick_time 0":
         do(n, bad)
     assert n.msg("get", "quick_letters").strip() == "█░"

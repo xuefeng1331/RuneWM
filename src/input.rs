@@ -844,6 +844,10 @@ impl Rune {
                 // somebody goes on typing, or uses a shortcut
                 this.leave_bar();
             }
+            if sym == Some(Keysym::Escape) && this.put_back() {
+                this.held_keys.insert(code);
+                return FilterResult::Intercept(None);
+            }
             if this.lens.picking.is_some() && sym == Some(Keysym::Escape) {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Some(Held::Action(Action::Pick)));
@@ -1150,7 +1154,13 @@ impl Rune {
         if self.holds_desk() {
             self.pull_desk(at.to_i32_floor());
         }
-        let hit = if self.drag.is_some() || self.holds_desk() { Hit::Nothing } else { self.hit(at) };
+        let below = if self.drag.is_some() { Hit::Nothing } else { self.hit(at) };
+        if !self.lock.on && self.ui.map.is_none() {
+            self.feel_files(&below, at.to_i32_floor());
+            self.rest_with_files(&below);
+            self.gather_icons(&below);
+        }
+        let hit = if self.holds_desk() { self.below_icons(below) } else { below };
         let focus = match &hit {
             Hit::App(surface, origin) => Some((surface.clone(), *origin)),
             _ => None,
@@ -1235,6 +1245,8 @@ impl Rune {
             }
             if button == LEFT && self.holds_desk() {
                 self.drop_desk();
+                self.end_offer();
+                self.pointer_moved();
             }
             if button == LEFT {
                 self.release_map(self.pointer.current_location().to_i32_floor());

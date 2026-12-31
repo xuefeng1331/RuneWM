@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    os::fd::AsFd,
     path::{Path, PathBuf},
     sync::mpsc,
     time::Duration,
@@ -9,8 +10,13 @@ use std::{
 
 use smithay::{
     backend::renderer::gles::GlesRenderer,
-    input::keyboard::Keysym,
-    utils::{Logical, Point},
+    input::{keyboard::Keysym, pointer::{CursorIcon, CursorImageStatus, GrabStartData, MotionEvent}},
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_server::{Resource, protocol::{wl_data_device_manager::DndAction, wl_data_source::{self, WlDataSource}}},
+    },
+    utils::{Logical, Point, SERIAL_COUNTER, Size},
+    wayland::selection::data_device::{SourceMetadata, start_dnd, with_source_metadata},
 };
 
 use crate::{
@@ -38,6 +44,9 @@ struct Shown {
     buttons: Vec<(Px, Act)>,
 }
 
+/// how long something dragged has to rest on a part of the bar
+const SPRING: Duration = Duration::from_millis(500);
+
 /// What the mouse has in its hand.
 #[derive(Clone, Debug, PartialEq)]
 enum Held {
@@ -46,6 +55,9 @@ enum Held {
     Box { from: Point<i32, Logical> },
     Widget { which: Which, grab: Point<i32, Logical>, at: Px, moved: bool },
 }
+
+/// Where files from an app would go: into this folder, or onto the desktop itself.
+pub type Landing = (Option<PathBuf>, Point<i32, Logical>);
 
 #[derive(Default)]
 pub struct Desk {
@@ -57,6 +69,14 @@ pub struct Desk {
     kept: HashMap<String, (i32, i32)>,
     pub picked: HashSet<PathBuf>,
     held: Option<Held>,
+    /// the icons in the hand can also go into an app
+    offers: bool,
+    /// the files an app may ask for, also after the drop
+    given: Vec<PathBuf>,
+    pub takes: Option<Landing>,
+    /// they are away from the desktop, close together, and since when that is so
+    away: (bool, Option<Run>),
+    many: Picture,
     click: Option<(PathBuf, Duration)>,
     /// the keyboard is for the icons
     keys: bool,
@@ -106,6 +126,11 @@ impl Slots {
         let x = if self.right { self.room.loc.x + self.room.size.w - 1 - p.x } else { p.x - self.room.loc.x };
         let y = if self.bottom { self.room.loc.y + self.room.size.h - 1 - p.y } else { p.y - self.room.loc.y };
         (x.div_euclid(self.size.0 + self.gap).clamp(0, self.many.0 - 1), y.div_euclid(self.size.1 + self.gap).clamp(0, self.many.1 - 1))
+    }
+
+    /// The free place that is closest to this one.
+    fn nearest(self, to: (i32, i32), taken: &HashSet<(i32, i32)>) -> Option<(i32, i32)> {
+        self.all().filter(|p| !taken.contains(p)).min_by_key(|p| (p.0 - to.0).pow(2) + (p.1 - to.1).pow(2))
     }
 
     /// From the corner down, then the next column; or in rows.
@@ -262,6 +287,18 @@ impl Rune {
                     self.turn_page(Page::Rename);
                 }
             }
+            // in an order of its own everything has its place already
+            News::Landed(names, at) => if self.config.icons.order == IconOrder::Own {
+                let (slots, to) = (self.slots(), self.slots().at(at));
+                let mut taken: HashSet<(i32, i32)> = self.desk.places.iter().flatten().copied().collect();
+                for name in names {
+                    if let Some(near) = slots.nearest(to, &taken) {
+                        taken.insert(near);
+                        self.desk.kept.insert(name, near);
+                    }
+                }
+                self.keep_places();
+            },
             News::Trouble(why) => self.say("That didn't work", &why),
         }
         self.queue_redraw();
@@ -355,6 +392,9 @@ impl Rune {
 
     /// Something else has the user's attention now.
     pub fn leave_icons(&mut self) {
+        if self.desk.offers {
+            return;
+        }
         if !std::mem::take(&mut self.desk.picked).is_empty() || std::mem::take(&mut self.desk.keys) {
             self.queue_redraw();
         }
@@ -366,6 +406,7 @@ impl Rune {
 
     /// The pointer moved with something in its hand.
     pub fn pull_desk(&mut self, at: Point<i32, Logical>) {
+        let before = self.carries();
         let far = |a: Point<i32, Logical>| (at.x - a.x).abs().max((at.y - a.y).abs()) > 5;
         let (slots, room) = (self.slots(), widget_room(self.menu_room(), &self.config));
         match &mut self.desk.held {
@@ -391,6 +432,146 @@ impl Rune {
             }
             None => {}
         }
+        if self.carries() && !before {
+            self.offer_icons();
+        }
+    }
+
+    /// Whether icons hang on the pointer.
+    fn carries(&self) -> bool {
+        matches!(self.desk.held, Some(Held::Icons { moved: true, .. }))
+    }
+
+    /// From now on apps hear of the icons in the hand when the pointer is over them.
+    fn offer_icons(&mut self) {
+        self.desk.given = self.picked().into_iter().filter(|f| f.real()).map(|f| f.path.clone()).collect();
+        if self.desk.given.is_empty() || self.pointer.is_grabbed() {
+            return;
+        }
+        let start = GrabStartData { focus: None, button: crate::input::LEFT, location: self.pointer.current_location() };
+        let kinds = std::iter::once(files::URIS).chain(crate::clips::TEXT).map(String::from).collect();
+        let (dh, seat) = (self.dh.clone(), self.seat.clone());
+        start_dnd(&dh, &seat, self, SERIAL_COUNTER.next_serial(), Some(start), None, SourceMetadata { mime_types: kinds, dnd_action: DndAction::Copy | DndAction::Move });
+        self.desk.offers = true;
+        self.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
+    }
+
+    /// The hand is empty again; the app below keeps what it took.
+    pub fn end_offer(&mut self) {
+        if std::mem::take(&mut self.desk.offers) {
+            let (pointer, time) = (self.pointer.clone(), self.time().as_millis() as u32);
+            pointer.unset_grab(self, SERIAL_COUNTER.next_serial(), time);
+        }
+    }
+
+    /// Changed their mind: the icons are where they were, and no app gets them. Returns whether there were any.
+    pub fn put_back(&mut self) -> bool {
+        if !self.carries() {
+            return false;
+        }
+        self.desk.held = None;
+        if self.desk.offers {
+            // over nothing there is nobody to take them
+            let (pointer, time) = (self.pointer.clone(), self.time().as_millis() as u32);
+            let location = pointer.current_location();
+            pointer.motion(self, None, &MotionEvent { location, serial: SERIAL_COUNTER.next_serial(), time });
+            self.end_offer();
+        }
+        self.queue_redraw();
+        true
+    }
+
+    /// What of all that is below the pointer has a use for the icons in the hand.
+    pub fn below_icons(&self, below: Hit) -> Hit {
+        let useful = match &below {
+            Hit::App(..) | Hit::Bar(Some(BarPart::Workspace(_) | BarPart::Window(_))) => self.desk.offers,
+            Hit::Icon(i) => self.carries() && self.desk.found.files.get(*i).is_some_and(|f| {
+                !self.desk.picked.contains(&f.path) && (matches!(f.kind, Kind::Trash | Kind::Folder | Kind::Home) || f.command.is_some() && !f.strange)
+            }),
+            _ => false,
+        };
+        if useful { below } else { Hit::Nothing }
+    }
+
+    /// The icons gather around the pointer when they leave the desktop, and spread out again when they are back.
+    pub fn gather_icons(&mut self, below: &Hit) {
+        // over a folder they make room, too, or nobody could read its name
+        let here = matches!(below, Hit::Nothing | Hit::Widget(..)) || matches!(below, Hit::Icon(_)) && self.below_icons(below.clone()) == Hit::Nothing;
+        let away = self.carries() && !(self.desk.open && here);
+        if away != self.desk.away.0 {
+            let now = self.time();
+            let there = self.desk.away.1.map_or(1.0, |run| run.at(now));
+            self.desk.away = (away, Some(Run::new(now, 180, &self.config.look).after(1.0 - there)));
+        }
+        if self.desk.offers && !matches!(below, Hit::App(..)) {
+            self.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
+        }
+    }
+
+    /// Whether they are still on their way together, or apart.
+    pub fn gathers(&mut self, now: Duration) -> bool {
+        self.desk.away.1.take_if(|run| run.over(now));
+        self.desk.away.1.is_some()
+    }
+
+    /// What an app drags is over something else now. The app hears whether it could be let go there.
+    pub fn feel_files(&mut self, below: &Hit, at: Point<i32, Logical>) {
+        let Some(source) = self.dnd_source.as_ref().filter(|s| s.is_alive()) else { return };
+        // only ever a copy; an app that wants to give the file away has to do that itself
+        let fits = with_source_metadata(source, |about| {
+            about.mime_types.iter().any(|kind| kind == files::URIS) && (source.version() < 3 || about.dnd_action.contains(DndAction::Copy))
+        });
+        let to = match below {
+            _ if !self.desk.open || !self.config.icons.on || !fits.unwrap_or(false) => None,
+            Hit::Icon(i) => match self.desk.found.files.get(*i) {
+                Some(File { kind: Kind::Trash, .. }) => None,
+                Some(File { kind: Kind::Folder | Kind::Home, path, .. }) => Some(Some(path.clone())),
+                _ => Some(None),
+            },
+            Hit::Nothing | Hit::Widget(..) => Some(None),
+            _ => None,
+        };
+        if to.is_some() != self.desk.takes.is_some() {
+            source.target(to.is_some().then(|| files::URIS.into()));
+            if source.version() >= wl_data_source::EVT_ACTION_SINCE {
+                source.action(if to.is_some() { DndAction::Copy } else { DndAction::None });
+            }
+        }
+        self.desk.takes = to.map(|to| (to, at));
+    }
+
+    /// They were let go here.
+    pub fn take_files(&mut self, source: WlDataSource, (to, at): Landing) {
+        let Ok((reader, writer)) = std::io::pipe() else { return source.cancelled() };
+        source.send(files::URIS.into(), writer.as_fd());
+        self.desk_job(Job::Take { list: std::os::fd::OwnedFd::from(reader).into(), source, to, at });
+    }
+
+    /// Something that is dragged rests on a workspace or a window in the bar: after a moment that comes up.
+    pub fn rest_with_files(&mut self, below: &Hit) {
+        let on = match below {
+            Hit::Bar(Some(part @ (BarPart::Workspace(_) | BarPart::Window(_)))) if self.desk.offers || self.dnd_source.is_some() => Some(*part),
+            _ => None,
+        };
+        if on == self.spring {
+            return;
+        }
+        self.spring = on;
+        if on.is_none() {
+            return;
+        }
+        let since = self.time();
+        self.sprung = since;
+        let _ = self.handle.insert_source(Timer::from_duration(SPRING), move |_, _, state| {
+            if state.spring == on && state.sprung == since && state.pointer.is_grabbed() {
+                match on {
+                    Some(BarPart::Workspace(ws)) => state.go_to(ws),
+                    Some(BarPart::Window(id)) => state.show(id),
+                    _ => {}
+                }
+            }
+            TimeoutAction::Drop
+        });
     }
 
     /// The button is up again.
@@ -447,7 +628,10 @@ impl Rune {
     }
 
     fn drop_icons(&mut self, from: Point<i32, Logical>, at: Point<i32, Logical>) {
-        // over a window, or the bar: there is nothing they could do there
+        if !self.desk.open {
+            return;
+        }
+        // over a window it is the app's turn, and the bar has no use for them
         let over = match self.hit(self.pointer.current_location()) {
             Hit::Icon(i) => self.desk.found.files.get(i).filter(|f| !self.desk.picked.contains(&f.path)).cloned(),
             Hit::Nothing | Hit::Widget(..) => None,
@@ -476,8 +660,7 @@ impl Rune {
         let mut taken: HashSet<(i32, i32)> = kept.values().copied().collect();
         for (key, at, _) in all.into_iter().filter(|(.., moves)| *moves) {
             let to = ((at.0 + by.0).clamp(0, slots.many.0 - 1), (at.1 + by.1).clamp(0, slots.many.1 - 1));
-            // the nearest one that is free
-            let near = slots.all().filter(|p| !taken.contains(p)).min_by_key(|p| (p.0 - to.0).pow(2) + (p.1 - to.1).pow(2)).unwrap_or(at);
+            let near = slots.nearest(to, &taken).unwrap_or(at);
             taken.insert(near);
             kept.insert(key, near);
         }
@@ -620,7 +803,8 @@ impl Rune {
             let icons = &self.config.icons;
             let millis = match icons.arrive { Arrive::Off if icons.on => 0, Arrive::Wave | Arrive::Drop if open => 700, _ => 220 };
             self.desk.faded = Some(Run::new(now, millis, &self.config.look));
-            if !open {
+            // icons on their way to a window have left already
+            if !open && !self.desk.offers {
                 self.desk.held = None;
             }
         }
@@ -714,24 +898,20 @@ impl Desk {
                 out.push(render::solid(&ids[0], r, t.accent, 0.18, config.look.stamp as usize));
             }
         }
-        let carried = match &self.held { Some(Held::Icons { from, moved: true }) => pointer - *from, _ => (0, 0).into() };
+        let carries = matches!(self.held, Some(Held::Icons { moved: true, .. }));
         let along = self.faded.filter(|_| self.open).map(|run| run.at(now));
         let many = self.places.len().max(1) as f32;
-        for front in [true, false] {
-            for (i, (file, place)) in self.found.files.iter().zip(&self.places).enumerate() {
-                // the last one starts when half of the time is over
-                let own = along.map_or(1.0, |t| config.look.curve.at(((t - i as f32 / many * 0.5) * 2.0).clamp(0.0, 1.0)));
-                let (alpha, up) = match config.icons.arrive {
-                    Arrive::Wave | Arrive::Drop if config.look.calm || config.icons.arrive == Arrive::Wave => (if self.open { own } else { alpha }, 0),
-                    Arrive::Drop => (if self.open { own } else { alpha }, ((1.0 - own) * -60.0) as i32),
-                    _ => (alpha, 0),
-                };
-                let moves = carried != (0, 0).into() && self.picked.contains(&file.path);
-                let (Some(place), Some(picture)) = (place, self.icons.get(&file.path)) else { continue };
-                if moves == front {
-                    let at = slots.rect(*place).loc + if moves { carried } else { (0, up).into() };
-                    render::picture(renderer, &picture.buffer, at, None, alpha * if moves { 0.8 } else { 1.0 }, out);
-                }
+        for (i, (file, place)) in self.found.files.iter().zip(&self.places).enumerate() {
+            // the last one starts when half of the time is over
+            let own = along.map_or(1.0, |t| config.look.curve.at(((t - i as f32 / many * 0.5) * 2.0).clamp(0.0, 1.0)));
+            let (alpha, up) = match config.icons.arrive {
+                Arrive::Wave | Arrive::Drop if config.look.calm || config.icons.arrive == Arrive::Wave => (if self.open { own } else { alpha }, 0),
+                Arrive::Drop => (if self.open { own } else { alpha }, ((1.0 - own) * -60.0) as i32),
+                _ => (alpha, 0),
+            };
+            // those in the hand are over everything, see `draw_carried`
+            if let (Some(place), Some(picture)) = (place, self.icons.get(&file.path).filter(|_| !carries || !self.picked.contains(&file.path))) {
+                render::picture(renderer, &picture.buffer, slots.rect(*place).loc + Point::from((0, up)), None, alpha, out);
             }
         }
         for widget in self.shown.iter().rev() {
@@ -739,6 +919,44 @@ impl Desk {
                 render::picture(renderer, &picture.buffer, widget.place.loc, None, alpha * config.widgets.opacity as f32 / 100.0, out);
             }
         }
+    }
+
+    /// The icons that hang on the pointer. On the desktop they keep their distance, anywhere else they become a small one with a number.
+    pub fn draw_carried(&mut self, renderer: &mut GlesRenderer, config: &Config, room: Px, pointer: Point<i32, Logical>, now: Duration, fonts: &mut Fonts, out: &mut Vec<Elem>) {
+        let Some(Held::Icons { from, moved: true }) = &self.held else { return };
+        let (slots, t) = (Slots::new(&config.icons, room), self.away.1.map_or(1.0, |run| run.eased(now)));
+        let away = if self.away.0 { t } else { 1.0 - t };
+        let all: Vec<_> = self.found.files.iter().zip(&self.places).filter(|(f, _)| self.picked.contains(&f.path)).filter_map(|(f, p)| Some((self.icons.get(&f.path)?, (*p)?))).collect();
+        // beside the pointer, so it can be seen what is below
+        let small = Size::from(((slots.size.0 as f32 * (1.0 - 0.35 * away)) as i32, (slots.size.1 as f32 * (1.0 - 0.35 * away)) as i32));
+        let beside = pointer + Point::from((12, 8));
+        if all.len() > 1 && away > 0.0 {
+            let (says, look) = (all.len().to_string(), &config.look);
+            let wide = (says.len() as i32 + 1) * CW;
+            self.many.show((look.stamp, &says), || {
+                let mut c = Canvas::new(wide, CH);
+                c.round(px(0, 0, wide, CH), if look.frame.written() { 0 } else { CH / 2 }, look.theme.accent);
+                c.text(fonts, CW / 2, 0, &says, crate::theme::ink(look.theme.accent), true);
+                c
+            });
+            render::picture(renderer, &self.many.buffer, beside + Point::from((small.w - wide, 0)), None, away.clamp(0.0, 1.0), out);
+        }
+        for (i, (picture, place)) in all.into_iter().enumerate() {
+            let spread = slots.rect(place).loc + (pointer - *from);
+            let at = spread + (beside - spread).to_f64().upscale(away as f64).to_i32_round();
+            let alpha = if i == 0 { 0.8 } else { 0.8 * (1.0 - away).clamp(0.0, 1.0) };
+            if alpha > 0.0 {
+                render::picture(renderer, &picture.buffer, at, (away != 0.0).then_some(small), alpha, out);
+            }
+        }
+    }
+
+    /// The text for an app that wants the icons it got.
+    pub fn given(&self, kind: &str) -> String {
+        if kind == files::URIS {
+            return self.given.iter().map(|p| files::uri(p) + "\r\n").collect();
+        }
+        self.given.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>().join("\n")
     }
 
     /// For tests and scripts.

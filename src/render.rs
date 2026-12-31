@@ -668,7 +668,7 @@ impl Rune {
         self.sweep_map();
 
         let fading = !self.lock.on && self.ready_desk(now);
-        self.moving |= fading;
+        self.moving |= fading | self.gathers(now);
 
         let mut out = Vec::new();
         if with_cursor {
@@ -679,6 +679,10 @@ impl Rune {
             }
         }
         self.pointer_parts = out.len();
+        if !self.lock.on {
+            let (room, pointer) = (self.menu_room(), self.pointer.current_location().to_i32_floor());
+            self.desk.draw_carried(renderer, &self.config, room, pointer, now, &mut self.fonts, &mut out);
+        }
         if self.lock.on {
             // nothing else, whatever happens to the lock; an empty screen is the background colour
             if let Some(lock) = self.lock.surface.as_ref().filter(|s| s.alive()) {

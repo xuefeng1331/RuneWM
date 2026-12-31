@@ -10,9 +10,15 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use smithay::reexports::calloop::channel;
+use smithay::{
+    reexports::{
+        calloop::channel,
+        wayland_server::{Resource, protocol::wl_data_source::{self, WlDataSource}},
+    },
+    utils::{Logical, Point},
+};
 
-use crate::{apps, art, config::Look, state::Rune, text::Grid, tray};
+use crate::{apps, art, clips, config::Look, state::Rune, text::Grid, tray};
 
 /// In the order they are sorted by kind.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -122,6 +128,8 @@ pub enum Job {
     Add(PathBuf),
     /// what a program says is on the clipboard
     Paste(Command),
+    /// what an app says was dropped, into this folder or else onto this point of the desktop
+    Take { list: fs::File, source: WlDataSource, to: Option<PathBuf>, at: Point<i32, Logical> },
 }
 
 pub enum Ask {
@@ -133,6 +141,8 @@ pub enum News {
     Found(Found),
     /// this is new, and waits for a name
     Made(PathBuf),
+    /// files with these names are about to be found, and belong around this point
+    Landed(Vec<String>, Point<i32, Logical>),
     Trouble(String),
 }
 
@@ -161,6 +171,7 @@ fn work(asks: &mpsc::Receiver<Ask>, say: impl Fn(News) -> bool) {
             Ok(Ask::Do(job)) => {
                 look = true;
                 match job.run(wanted.as_ref().and_then(|w| w.folder.as_deref())) {
+                    Ok(Some(early @ News::Landed(..))) => if !say(early) { return },
                     Ok(new) => made = new,
                     Err(why) => if !say(News::Trouble(why)) { return },
                 }
@@ -182,7 +193,7 @@ fn work(asks: &mpsc::Receiver<Ask>, say: impl Fn(News) -> bool) {
                 }
             }
         }
-        if let Some(path) = made && !say(News::Made(path)) {
+        if let Some(news) = made && !say(news) {
             return;
         }
     }
@@ -314,6 +325,17 @@ fn free(folder: &Path, name: &str) -> PathBuf {
     std::iter::once(folder.join(name)).chain((2..).map(|n| folder.join(format!("{stem} {n}{end}")))).find(|p| !taken(p)).unwrap()
 }
 
+/// Copies files into a folder, next to what is there. Returns the names they have now.
+fn copy(paths: Vec<PathBuf>, folder: &Path) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for path in paths {
+        let to = free(folder, &path.file_name().unwrap_or_default().to_string_lossy());
+        run("cp", &["-aT"], &[path, to.clone()])?;
+        names.push(to.file_name().unwrap_or_default().to_string_lossy().into_owned());
+    }
+    Ok(names)
+}
+
 /// Runs a program to its end, with what it has to say if it didn't work.
 fn run(program: &str, args: &[&str], paths: &[PathBuf]) -> Result<(), String> {
     let done = Command::new(program).args(args).arg("--").args(paths).stdin(Stdio::null()).stdout(Stdio::null()).output().map_err(|err| format!("{program}: {err}"))?;
@@ -331,6 +353,9 @@ fn empty(files: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// What a list of files is called.
+pub const URIS: &str = "text/uri-list";
 
 /// The files in a list like `file:///home/me/a%20picture.png`.
 pub fn listed(text: &str) -> Vec<PathBuf> {
@@ -354,7 +379,7 @@ pub fn uri(path: &Path) -> String {
 }
 
 impl Job {
-    fn run(self, folder: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    fn run(self, folder: Option<&Path>) -> Result<Option<News>, String> {
         let tell = |err: std::io::Error| err.to_string();
         let folder = folder.ok_or("there are no icons");
         match self {
@@ -378,12 +403,12 @@ impl Job {
             Self::NewFolder => {
                 let path = free(folder?, "New folder");
                 fs::create_dir_all(&path).map_err(tell)?;
-                return Ok(Some(path));
+                return Ok(Some(News::Made(path)));
             }
             Self::NewText => {
                 let path = free(folder?, "New text.txt");
                 fs::File::create_new(&path).map_err(tell)?;
-                return Ok(Some(path));
+                return Ok(Some(News::Made(path)));
             }
             Self::Allow(path) => {
                 let mode = fs::metadata(&path).map_err(tell)?.permissions().mode();
@@ -401,10 +426,28 @@ impl Job {
                 if paths.is_empty() {
                     return Err("no files were copied".into());
                 }
-                for path in paths {
-                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    run("cp", &["-aT"], &[path, free(folder?, &name)])?;
+                copy(paths, folder?)?;
+            }
+            Self::Take { list, source, to, at } => {
+                let said = clips::drain(list, clips::LONGEST, Duration::from_secs(5)).ok_or("the app didn't say which files".into());
+                let done = said.and_then(|said| {
+                    let paths = listed(&String::from_utf8_lossy(&said));
+                    if paths.is_empty() {
+                        return Err("there is no file in it, only an address".into());
+                    }
+                    let to = to.as_deref().map_or(folder, Ok)?;
+                    // whoever drops a file where it is doesn't want a second one
+                    let there = |p: &PathBuf| p.parent().is_some_and(|a| fs::canonicalize(a).is_ok_and(|a| fs::canonicalize(to).is_ok_and(|b| a == b)));
+                    copy(paths.into_iter().filter(|p| !there(p)).collect(), to)
+                });
+                // the app may throw away what it had unpacked for this
+                match &done {
+                    Err(_) => source.cancelled(),
+                    Ok(_) if source.version() >= wl_data_source::EVT_DND_FINISHED_SINCE => source.dnd_finished(),
+                    Ok(_) => {}
                 }
+                let names = done?;
+                return Ok(to.is_none().then_some(News::Landed(names, at)));
             }
         }
         Ok(None)

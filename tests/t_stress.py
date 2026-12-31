@@ -181,6 +181,7 @@ def monkey(n, seed, looks=False):
     spot = lambda: (rng.randrange(1800), rng.choice([rng.randrange(1080), rng.randrange(60)]))
     kids, end, step = [], time.time() + 35, 0
     config = n.dir / "home/.config/runewm/config"
+    before = config.read_text()
     if looks:
         chords += [("super", "comma")] * 3 + [("right",), ("left",), ("down",), ("super", "d"), ("super", "u")] * 2
     pick = {"theme": "yuki mocha nord tokyo gruvbox rose sakura matrix amber paper", "frame": "round square double retro", "gaps": "0 8 24 40",
@@ -226,8 +227,8 @@ def monkey(n, seed, looks=False):
     if looks:
         config.write_text("start =\n")
     else:
-        # a click in the settings may have moved the bar
-        n.msg("do", "set bar top")
+        # a click in the settings may have changed anything
+        config.write_text(before)
     time.sleep(1)
     if looks:
         n.still()

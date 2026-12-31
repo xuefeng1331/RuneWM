@@ -17,7 +17,7 @@ use smithay::{
         wayland_server::{
             Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
-            protocol::wl_surface::WlSurface,
+            protocol::{wl_data_source::WlDataSource, wl_surface::WlSurface},
         },
     },
     utils::{Clock, Logical, Monotonic, Point, Size},
@@ -143,6 +143,11 @@ pub struct Rune {
     pub cursor: Cursor,
     pub cursor_status: CursorImageStatus,
     pub dnd_icon: Option<(WlSurface, Point<i32, Logical>)>,
+    /// what an app is dragging, if others may have it
+    pub dnd_source: Option<WlDataSource>,
+    /// a part of the bar that something dragged rests on
+    pub spring: Option<crate::bar::BarPart>,
+    pub sprung: Duration,
     /// Keys and buttons whose press the WM took, so their release is taken too.
     pub held_keys: HashSet<Keycode>,
     pub held_buttons: HashSet<u32>,
@@ -360,7 +365,7 @@ impl Rune {
             ghosts: Vec::new(),
             moving: false,
             cursor_status: CursorImageStatus::default_named(),
-            dnd_icon: None,
+            dnd_icon: None, dnd_source: None, spring: None, sprung: Duration::ZERO,
             held_keys: HashSet::new(),
             held_buttons: HashSet::new(),
             drag_button: 0,

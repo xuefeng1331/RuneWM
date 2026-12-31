@@ -26,11 +26,11 @@ use crate::{
 };
 
 /// the longest text that is kept
-const LONGEST: usize = 1 << 20;
+pub const LONGEST: usize = 1 << 20;
 /// all of them together
 const MOST: usize = 8 << 20;
 /// how text is called, the best name first
-const TEXT: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
+pub const TEXT: [&str; 5] = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING"];
 /// password managers say this about what they copy
 const SECRET: &str = "x-kde-passwordManagerHint";
 
@@ -119,7 +119,7 @@ fn sign(text: &str) -> char {
 }
 
 /// Everything out of a pipe, unless it is too much or takes too long.
-fn drain(mut from: File, longest: usize, within: Duration) -> Option<Vec<u8>> {
+pub fn drain(mut from: File, longest: usize, within: Duration) -> Option<Vec<u8>> {
     let (start, mut all, mut part) = (Instant::now(), Vec::new(), [0; 16384]);
     loop {
         let left = within.checked_sub(start.elapsed())?;
