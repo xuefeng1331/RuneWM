@@ -260,7 +260,7 @@ fn made(name: &str, real: i32, folder: &Path) -> Option<Vec<u8>> {
 }
 
 /// A picture as small as it is in the gallery; what is too much at the sides is cut off.
-fn smaller(file: &Path, (wide, high): (i32, i32)) -> Option<Vec<u8>> {
+pub fn smaller(file: &Path, (wide, high): (i32, i32)) -> Option<Vec<u8>> {
     let size = format!("{wide}x{high}");
     // big pictures would take all threads and a lot of memory for something this small
     let first = ["-limit", "thread", "2", "-limit", "memory", "256MiB", "-limit", "map", "512MiB", "-define", &format!("jpeg:size={}x{}", wide * 2, high * 2)];

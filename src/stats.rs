@@ -206,6 +206,8 @@ impl Rune {
             SavePower::Always => true,
             SavePower::Battery => self.ui.stats.battery.is_some_and(|(_, charging)| !charging),
         };
+        // nobody watches a lock screen for long
+        let rest = rest || self.lock.gate.is_some() && self.time().saturating_sub(self.last_touch) >= Duration::from_secs(60);
         if RESTING.swap(rest, std::sync::atomic::Ordering::Relaxed) != rest {
             self.queue_redraw();
         }

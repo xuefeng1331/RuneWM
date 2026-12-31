@@ -1,0 +1,289 @@
+//! Asks PAM, the part of Linux that knows the passwords, whether somebody may come in.
+//!
+//! It all goes through lines of text, so that the asking can live in a program of its own: a broken PAM module takes nobody's desktop down.
+//! PAM says `ask secret Password:`, `ask plain Name:`, `tell ...` or `warn ...`, and every `ask` waits for one line. In the end there is `ok` or `no`.
+
+use std::{
+    ffi::{CStr, CString, c_char, c_int, c_void},
+    io::{BufRead, Write},
+    path::Path,
+    ptr,
+};
+
+#[repr(C)]
+struct Message {
+    style: c_int,
+    text: *const c_char,
+}
+
+#[repr(C)]
+struct Answer {
+    text: *mut c_char,
+    code: c_int,
+}
+
+type Ask = extern "C" fn(c_int, *mut *const Message, *mut *mut Answer, *mut c_void) -> c_int;
+
+#[repr(C)]
+struct Conversation {
+    ask: Ask,
+    with: *mut c_void,
+}
+
+#[link(name = "pam")]
+unsafe extern "C" {
+    fn pam_start(service: *const c_char, user: *const c_char, talk: *const Conversation, out: *mut *mut c_void) -> c_int;
+    fn pam_end(pam: *mut c_void, status: c_int) -> c_int;
+    fn pam_authenticate(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_setcred(pam: *mut c_void, flags: c_int) -> c_int;
+    fn pam_strerror(pam: *mut c_void, status: c_int) -> *const c_char;
+}
+
+const SUCCESS: c_int = 0;
+const BUFFER: c_int = 5;
+const TALK: c_int = 19;
+const REFRESH: c_int = 0x10;
+/// PAM never asks more than this at once
+const MOST: c_int = 32;
+
+/// The other end of the conversation.
+pub struct Talk {
+    pub hears: Box<dyn BufRead>,
+    pub says: Box<dyn Write>,
+}
+
+impl Talk {
+    pub fn say(&mut self, word: &str, text: &str) -> bool {
+        // one line is one message
+        let text: String = text.trim().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        writeln!(self.says, "{word} {text}").and_then(|()| self.says.flush()).is_ok()
+    }
+
+    fn hear(&mut self) -> Option<Vec<u8>> {
+        let mut line = Vec::new();
+        self.hears.read_until(b'\n', &mut line).ok()?;
+        // without its end it was cut off, and half a password is no answer
+        (line.pop()? == b'\n').then_some(line)
+    }
+}
+
+/// Nothing of a password stays in memory.
+pub fn wipe(secret: &mut [u8]) {
+    for byte in secret {
+        // SAFETY: a plain write to a byte we have; volatile, or it would be left out as useless
+        unsafe { ptr::write_volatile(byte, 0) };
+    }
+}
+
+extern "C" fn converse(count: c_int, messages: *mut *const Message, out: *mut *mut Answer, with: *mut c_void) -> c_int {
+    if !(1..=MOST).contains(&count) || messages.is_null() || out.is_null() || with.is_null() {
+        return TALK;
+    }
+    // SAFETY: PAM hands back what was given to pam_start, and that lives as long as the Pam it belongs to
+    let talk = unsafe { &mut *with.cast::<Talk>() };
+    // SAFETY: PAM frees these itself with free()
+    let answers = unsafe { libc::calloc(count as usize, size_of::<Answer>()) }.cast::<Answer>();
+    if answers.is_null() {
+        return BUFFER;
+    }
+    let mut fine = true;
+    for i in 0..count as usize {
+        // SAFETY: there are `count` of both
+        let (message, answer) = unsafe { (&**messages.add(i), &mut *answers.add(i)) };
+        let text = if message.text.is_null() { "".into() } else {
+            // SAFETY: a string that ends, from PAM
+            unsafe { CStr::from_ptr(message.text) }.to_string_lossy()
+        };
+        fine = match message.style {
+            1 | 2 => talk.say(if message.style == 1 { "ask secret" } else { "ask plain" }, &text) && match talk.hear() {
+                Some(mut line) => {
+                    line.push(0);
+                    // SAFETY: it ends with a zero; a copy that PAM may free
+                    answer.text = unsafe { libc::strdup(line.as_ptr().cast()) };
+                    wipe(&mut line);
+                    !answer.text.is_null()
+                }
+                None => false,
+            },
+            3 => talk.say("warn", &text),
+            _ => talk.say("tell", &text),
+        };
+        if !fine {
+            break;
+        }
+    }
+    if fine {
+        // SAFETY: checked above
+        unsafe { *out = answers };
+        return SUCCESS;
+    }
+    for i in 0..count as usize {
+        // SAFETY: from calloc, so what wasn't answered is null, and free() takes that
+        unsafe {
+            let text = (*answers.add(i)).text;
+            if !text.is_null() {
+                wipe(std::slice::from_raw_parts_mut(text.cast(), libc::strlen(text)));
+            }
+            libc::free(text.cast());
+        }
+    }
+    // SAFETY: ours
+    unsafe { libc::free(answers.cast()) };
+    TALK
+}
+
+pub struct Pam {
+    handle: *mut c_void,
+    last: c_int,
+    /// what the C side points at
+    pub talk: Box<Talk>,
+}
+
+impl Pam {
+    pub fn new(service: &str, user: &str, talk: Talk) -> Result<Self, String> {
+        let mut talk = Box::new(talk);
+        let (service, user) = (CString::new(service).map_err(|e| e.to_string())?, CString::new(user).map_err(|e| e.to_string())?);
+        let with = Conversation { ask: converse, with: (&raw mut *talk).cast() };
+        let mut handle = ptr::null_mut();
+        // SAFETY: all of it lives through the call; PAM copies the strings and the struct
+        let last = unsafe { pam_start(service.as_ptr(), user.as_ptr(), &with, &mut handle) };
+        if last != SUCCESS || handle.is_null() {
+            return Err("PAM doesn't start".into());
+        }
+        Ok(Self { handle, last, talk })
+    }
+
+    pub fn result(&mut self, status: c_int) -> Result<(), String> {
+        self.last = status;
+        if status == SUCCESS {
+            return Ok(());
+        }
+        // SAFETY: always a string that ends
+        Err(unsafe { CStr::from_ptr(pam_strerror(self.handle, status)) }.to_string_lossy().into_owned())
+    }
+
+    pub fn authenticate(&mut self) -> Result<(), String> {
+        // SAFETY: a handle that pam_start gave us
+        let status = unsafe { pam_authenticate(self.handle, 0) };
+        self.result(status)
+    }
+}
+
+impl Drop for Pam {
+    fn drop(&mut self) {
+        // SAFETY: only once, and nobody uses it afterwards
+        unsafe { pam_end(self.handle, self.last) };
+    }
+}
+
+/// The rules PAM should follow for the lock screen: our own if they are installed, or else those of other programs that ask for the same thing.
+pub fn rules() -> Option<&'static str> {
+    ["runewm", "hyprlock", "swaylock", "login", "system-auth"].into_iter()
+        .find(|name| ["/etc/pam.d", "/usr/lib/pam.d"].iter().any(|dir| Path::new(dir).join(name).is_file()))
+}
+
+/// Whose session this is.
+pub fn me() -> Option<String> {
+    // SAFETY: the entry is only read before anybody asks for another one
+    unsafe {
+        let entry = libc::getpwuid(libc::getuid());
+        (!entry.is_null()).then(|| CStr::from_ptr((*entry).pw_name).to_string_lossy().into_owned())
+    }
+}
+
+/// `runewm --ask-pam`: what the lock screen starts. It only ever asks about the one who started it.
+pub fn helper() -> i32 {
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: a password mustn't end up in a file when this crashes
+    unsafe { libc::setrlimit(libc::RLIMIT_CORE, &none) };
+    let mut talk = Talk { hears: Box::new(std::io::stdin().lock()), says: Box::new(std::io::stdout()) };
+    let (Some(rules), Some(me)) = (rules(), me()) else {
+        talk.say("no", "PAM isn't set up");
+        return 1;
+    };
+    let mut pam = match Pam::new(rules, &me, talk) {
+        Ok(pam) => pam,
+        Err(err) => {
+            println!("no {err}");
+            return 1;
+        }
+    };
+    match pam.authenticate() {
+        Ok(()) => {
+            // tickets for network drives and the like get a new life
+            // SAFETY: a handle that pam_start gave us
+            unsafe { pam_setcred(pam.handle, REFRESH) };
+            pam.talk.say("ok", "");
+            0
+        }
+        Err(err) => {
+            pam.talk.say("no", &err);
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Default)]
+    struct Paper(Rc<RefCell<Vec<u8>>>);
+
+    impl Write for Paper {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn ask(all: &[(c_int, &str)], typed: &'static str) -> (c_int, Vec<Option<String>>, String) {
+        let paper = Paper::default();
+        let mut talk = Talk { hears: Box::new(typed.as_bytes()), says: Box::new(paper.clone()) };
+        let texts: Vec<CString> = all.iter().map(|(_, t)| CString::new(*t).unwrap()).collect();
+        let messages: Vec<Message> = all.iter().zip(&texts).map(|((style, _), t)| Message { style: *style, text: t.as_ptr() }).collect();
+        let mut all: Vec<*const Message> = messages.iter().map(|m| m as *const _).collect();
+        let mut out = ptr::null_mut();
+        let status = converse(all.len() as c_int, all.as_mut_ptr(), &mut out, (&raw mut talk).cast());
+        let answers = if status != SUCCESS { Vec::new() } else {
+            (0..all.len()).map(|i| unsafe {
+                let text = (*out.add(i)).text;
+                let copy = (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned());
+                libc::free(text.cast());
+                copy
+            }).collect()
+        };
+        if status == SUCCESS {
+            unsafe { libc::free(out.cast()) };
+        }
+        let said = String::from_utf8(paper.0.borrow().clone()).unwrap();
+        (status, answers, said)
+    }
+
+    #[test]
+    fn a_conversation() {
+        let (status, answers, said) = ask(&[(4, "Hello\nyou"), (1, "Password: "), (3, "Careful"), (2, "Code")], "s3cret ß\n42\n");
+        assert_eq!((status, said.as_str()), (SUCCESS, "tell Hello you\nask secret Password:\nwarn Careful\nask plain Code\n"));
+        assert_eq!(answers, [None, Some("s3cret ß".into()), None, Some("42".into())]);
+        // an empty password is an answer, too
+        assert_eq!(ask(&[(1, "Password: ")], "\n").1, [Some(String::new())]);
+    }
+
+    #[test]
+    fn nobody_answers() {
+        assert_eq!(ask(&[(1, "Password: ")], "").0, TALK);
+        assert_eq!(ask(&[(1, "Password: ")], "half a passw").0, TALK, "it was cut off");
+        assert_eq!(ask(&[(1, "Password: "), (1, "Again: ")], "one\n").0, TALK);
+        assert_eq!(converse(0, ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), TALK);
+    }
+
+    #[test]
+    fn there_are_rules() {
+        assert!(rules().is_some());
+        assert_eq!(me(), std::env::var("USER").ok().or_else(me));
+    }
+}

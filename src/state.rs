@@ -188,6 +188,7 @@ pub struct Rune {
     pub opened: Opened,
 
     pub lock: Lock,
+    pub logind: Option<crate::logind::Logind>,
     pub x11: X11,
     /// windows that keep the screen on, such as a film
     pub awake: Vec<WlSurface>,
@@ -398,6 +399,7 @@ impl Rune {
             past: VecDeque::new(),
             opened: Opened::default(),
             lock: Lock::default(),
+            logind: None,
             x11: X11::default(),
             awake: Vec::new(),
             copies: Vec::new(),
@@ -450,6 +452,9 @@ impl Rune {
         let monitor = |c: &Config| (c.screen.resolution, c.screen.refresh, c.screen.scale, c.screen.rotate);
         let old = std::mem::replace(&mut self.config, config);
         self.clips.at_most(self.config.look.lists.clips as usize);
+        if self.config.look.gate.sleep != old.look.gate.sleep {
+            self.hold_sleep();
+        }
         let new = &mut self.config;
         if new.look != old.look {
             new.look.stamp += 1;

@@ -3,6 +3,12 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.1.0 (not out yet)
+
+- A lock screen of our own. `Super+L`, a big clock, and a password made of random runes. It comes and goes with the same magic as your windows, and it has a page of its own in the settings.
+- It can lock before the PC sleeps, and turn the screen off sooner while it's locked.
+- Fixed: a film behind the lock screen kept the screen on all night.
+
 ## 1.0.0 (2026-12-31)
 
 The first one with a number that means something.

@@ -58,7 +58,7 @@ Screenshots and recordings don't get the warm colors. Only your eyes do.
 
 `0` means never, and never is the usual. While a video plays, nothing of this happens, as long as the player tells the desktop about it. All common ones do.
 
-> **Going to sleep doesn't lock by itself.** If you want a locked screen after waking up, make `lock_after` shorter than `suspend_after`.
+> **Going to sleep doesn't lock by itself**, unless you turn on `lock_sleep`. It's on the page **Lock screen**, and then the PC waits with sleeping until the lock is really there.
 
 ## Save power
 
@@ -67,15 +67,7 @@ Screenshots and recordings don't get the warm colors. Only your eyes do.
 
 ## Locking
 
-`Super+L` starts your lock program. The usual one is `hyprlock`, and any other that speaks `ext-session-lock-v1` works, such as `swaylock`:
-
-```
-lock = swaylock -f -c 0b0e14
-```
-
-While it's locked, nothing but the lock is drawn and nothing else gets your keys. If the lock program crashes, the screen **stays** locked and empty. That's on purpose:
-a crash must not let anybody in. To get out of that, press `Ctrl+Alt+F3`, log in and start the
-locker again on RuneWM's screen: `ls $XDG_RUNTIME_DIR/runewm-*.sock` shows its name, and then it's `WAYLAND_DISPLAY=wayland-1 hyprlock`.
+`Super+L`. RuneWM has a lock screen of its own, and it has [its own page](Lock-Screen.md).
 
 ## Laptops
 

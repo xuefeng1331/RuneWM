@@ -647,6 +647,8 @@ pub struct Look {
     pub screen_shader: String,
     pub effect_code: String,
     pub screen_code: String,
+    /// the lock screen
+    pub gate: crate::gate::GateLook,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1023,7 +1025,7 @@ pub struct Config {
 
 impl Look {
     /// What is left of an effect for people who don't want things to move.
-    fn calmed(&self, effect: Effect) -> Effect {
+    pub fn calmed(&self, effect: Effect) -> Effect {
         match effect {
             _ if !self.animations => Effect::Off,
             Effect::Off => Effect::Off,
@@ -1218,6 +1220,7 @@ impl Default for Look {
             screen_shader: String::new(),
             effect_code: String::new(),
             screen_code: String::new(),
+            gate: Default::default(),
         }
     }
 }
@@ -1234,7 +1237,7 @@ const AGENTS: &[&str] = &[
 pub const TERMINALS: &[&str] = &["kitty", "foot", "alacritty", "ghostty", "wezterm", "konsole", "gnome-terminal", "xterm"];
 pub const FILES: &[&str] = &["dolphin", "nautilus", "thunar", "nemo", "pcmanfm-qt", "pcmanfm"];
 pub const BROWSERS: &[&str] = &["chromium", "firefox", "brave", "google-chrome-stable", "zen-browser", "librewolf", "vivaldi"];
-pub const LOCKS: &[&str] = &["hyprlock", "swaylock", "gtklock", "waylock"];
+pub const LOCKS: &[&str] = &["own", "hyprlock", "swaylock", "gtklock", "waylock"];
 
 /// Whether there is such a program. Each is only looked for once.
 pub fn installed(program: &str) -> bool {
@@ -1260,7 +1263,7 @@ impl Default for Config {
             terminal: usual(TERMINALS),
             files: usual(FILES),
             browser: usual(BROWSERS),
-            lock: usual(LOCKS),
+            lock: LOCKS[0].into(),
             keyboard: "us".into(),
             keyboard_options: String::new(),
             numlock: false,
@@ -1517,6 +1520,11 @@ fields! {
     "wallpaper_colors" => look.wallpaper_colors, "wallpaper_dim" => look.wallpaper_dim, "wallpaper_moves" => look.wallpaper_moves,
     "wallpaper_speed" => look.wallpaper_speed, "wallpaper_change" => look.wallpaper_change, "wallpaper_from" => look.wallpaper_from,
     "wallpaper_time" => look.wallpaper_time,
+    "lock_open" => look.gate.open, "lock_close" => look.gate.close, "lock_from" => look.gate.from, "lock_time" => look.gate.time,
+    "lock_wallpaper" => look.gate.wallpaper, "lock_dim" => look.gate.dim, "lock_place" => look.gate.place, "lock_clock_place" => look.gate.clock_place,
+    "lock_clock" => look.gate.clock, "lock_clock_size" => look.gate.clock_size, "lock_clock_text" => look.gate.clock_text, "lock_clock_date" => look.gate.clock_date,
+    "lock_mask" => look.gate.mask, "lock_face" => look.gate.face, "lock_text" => look.gate.text, "lock_title" => look.gate.title,
+    "lock_power" => look.gate.power, "lock_grace" => look.gate.grace, "lock_sleep" => look.gate.sleep, "lock_off" => look.gate.off,
     "signature_place" => look.signature_place, "signature_size" => look.signature_size, "signature_colors" => look.signature_colors,
     "snow_size" => look.snow_size, "snow_wind" => look.snow_wind, "snow_way" => look.snow_way, "snow_colors" => look.snow_colors, "snow_over" => look.snow_over, "snow_depth" => look.snow_depth,
     "cursor_shake" => pointer.shake, "cursor_trail" => pointer.trail, "cursor_trail_time" => pointer.trail_time, "cursor_trail_colors" => pointer.trail_colors, "cursor_trail_size" => pointer.trail_size, "cursor_trail_way" => pointer.trail_way,

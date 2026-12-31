@@ -14,6 +14,8 @@ use crate::{
 };
 
 pub const OWN: [&str; 7] = ["mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"];
+/// what can be behind the lock screen
+pub const LOCKED: &[&str] = &["same", "mountains", "aurora", "ocean", "yggdrasil", "stars", "runes", "plain"];
 
 /// Whether a wallpaper is one of ours, not a picture file.
 pub fn ours(name: &str) -> bool {

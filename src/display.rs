@@ -326,6 +326,7 @@ impl Rune {
         self.last_touch = self.time();
         self.left_alone = false;
         self.slept = false;
+        self.save_power();
         if std::mem::take(&mut self.dark) {
             info!("the screen is on again");
             self.backend.wake();
@@ -344,6 +345,10 @@ impl Rune {
     /// The mouse was moved or clicked, so its cursor is there again.
     pub fn moved(&mut self) {
         self.touched();
+        // nobody was away for long
+        if self.lock.gate.as_ref().is_some_and(|g| self.time() < g.free && g.came.over(self.time())) {
+            self.unlock_own();
+        }
         self.last_move = self.time();
         if std::mem::take(&mut self.cursor_away) {
             self.queue_redraw();
@@ -360,24 +365,31 @@ impl Rune {
             self.next_wallpaper("");
         }
         let hide = self.config.cursor_hide;
-        let away = hide > 0.0 && self.drag.is_none() && self.time().saturating_sub(self.last_move).as_secs_f32() >= hide;
+        let away = hide > 0.0 && self.drag.is_none() && self.time().saturating_sub(self.last_move).as_secs_f32() >= hide
+            // the lock put it away, until somebody moves it
+            || self.lock.gate.is_some() && self.cursor_away;
         if away != std::mem::replace(&mut self.cursor_away, away) {
             self.queue_redraw();
         }
-        // a film is running
-        if !self.awake.is_empty() {
+        self.save_power();
+        // a film is running, and can be seen
+        if !self.awake.is_empty() && !self.lock.on {
             self.last_touch = self.time();
             return;
         }
         let idle = self.time().saturating_sub(self.last_touch).as_secs_f32() / 60.0;
         let screen = &self.config.screen;
-        let (off, lock, sleep) = (screen.screen_off, screen.lock_after, screen.suspend_after);
+        let (mut off, lock, sleep) = (screen.screen_off, screen.lock_after, screen.suspend_after);
+        let locked_off = self.config.look.gate.off;
+        if self.lock.on && locked_off > 0.0 && (off <= 0.0 || locked_off < off) {
+            off = locked_off;
+        }
         if sleep > 0.0 && idle >= sleep && !std::mem::replace(&mut self.slept, true) {
             info!("nobody is there, good night");
             self.spawn("systemctl suspend");
         }
         if lock > 0.0 && idle >= lock && !self.lock.on && !std::mem::replace(&mut self.left_alone, true) {
-            self.run(Action::Lock);
+            if self.config.lock == crate::config::LOCKS[0] { self.lock_up(true) } else { self.run(Action::Lock) }
         }
         if off > 0.0 && idle >= off {
             self.blank();

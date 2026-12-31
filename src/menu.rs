@@ -46,7 +46,7 @@ pub enum Kind {
     Drop(BarPart),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Power {
     Lock,
     Screen,
@@ -73,7 +73,7 @@ impl Power {
         })
     }
 
-    fn says(self) -> (&'static str, char) {
+    pub fn says(self) -> (&'static str, char) {
         match self {
             Self::Lock => ("Lock", '\u{f033e}'),
             Self::Screen => ("Screen off", '\u{f0d90}'),

@@ -687,11 +687,14 @@ impl Rune {
             let (room, pointer) = (self.menu_room(), self.pointer.current_location().to_i32_floor());
             self.desk.draw_carried(renderer, &self.config, room, pointer, now, &mut self.fonts, &mut out);
         }
-        if self.lock.on {
+        if self.lock.on && self.lock.gate.is_none() {
             // nothing else, whatever happens to the lock; an empty screen is the background colour
             if let Some(lock) = self.lock.surface.as_ref().filter(|s| s.alive()) {
                 out.extend(tree(renderer, lock.wl_surface(), (0, 0).into(), Kind::Unspecified));
             }
+            return out;
+        }
+        if self.gate_elements(renderer, now, &mut out) {
             return out;
         }
         let layers = |renderer: &mut GlesRenderer, layer: Layer, out: &mut Vec<Elem>| {
@@ -951,8 +954,26 @@ impl Rune {
         desk.draw(pen.renderer, config, crate::bar::free_of_bar(look, size), pointer, now, &mut out);
         layers(pen.renderer, Layer::Background, &mut out);
 
-        // ---- the wallpaper
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();
+        let turning = pen.turning;
+        self.paper_elements(renderer, now, hidden, snow_at, &mut out);
+        if let Some(files) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
+            self.fetch_papers(files);
+        }
+        if turning && !self.moving {
+            self.wake_in(2, Duration::from_millis(33));
+        }
+        out
+    }
+
+    /// The wallpaper, the name on it, and what falls down in front of it. `hidden`: nobody sees it anyway.
+    pub fn paper_elements(&mut self, renderer: &mut GlesRenderer, now: Duration, hidden: bool, snow_at: usize, out: &mut Vec<Elem>) {
+        let (screen, pixels, zoom, pointer) = (self.output_size(), self.pixels(), self.zoom(), self.pointer.current_location().to_i32_floor());
+        let size = (screen.w, screen.h);
+        let Self { ui, fonts, fx, config, moving, .. } = self;
+        let look = &config.look;
+        let Some(fx) = fx.as_ref() else { return };
+        let pen = Pen { renderer, fonts, fx, look, now, screen, turning: false, carried: None, pointer };
         let raining = art::moves(look);
         let snowing = look.snow && look.endless() && !look.calm;
         let falling = snowing && (!hidden || look.snow_over) || raining && !hidden;
@@ -967,7 +988,7 @@ impl Rune {
         if !look.signature.is_empty() {
             let room = crate::bar::free_of_bar(look, size);
             let at = ui.sigil(look, room, pen.fonts);
-            picture(pen.renderer, &ui.sigil.buffer, at, None, 1.0, &mut out);
+            picture(pen.renderer, &ui.sigil.buffer, at, None, 1.0, out);
         }
         let cells = paper_cells(look, pixels);
         let letter = letter_size(look) as f64;
@@ -1035,18 +1056,9 @@ impl Rune {
             }
             None => out.extend(paper),
         }
-        let turning = pen.turning;
-        let still_falling = falling && !*moving;
-        if let Some(files) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
-            self.fetch_papers(files);
-        }
-        if still_falling {
+        if falling && !*moving {
             self.wake_in(1, Duration::from_millis(33));
         }
-        if turning && !self.moving {
-            self.wake_in(2, Duration::from_millis(33));
-        }
-        out
     }
 
     /// Leaves a picture of a window behind, which goes away by itself.

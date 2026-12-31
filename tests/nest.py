@@ -27,6 +27,25 @@ KEYS |= dict(super=125, up=103, left=105, right=106, down=108, pageup=104, paged
 LEFT, RIGHT, MIDDLE = 272, 273, 274
 
 
+# stands in for the program that checks the password, which is "runes"
+PAM = """#!/bin/sh
+echo start >> ASKED
+[ -e ASKED.closed ] && { echo "tell The account is locked"; echo "no Authentication failure"; exit; }
+echo "ask secret Password: "
+IFS= read -r word || exit
+printf '%s\\n' "$word" >> ASKED
+case "$word" in
+    runes) echo "ok" ;;
+    slow) sleep .6; echo "no Authentication failure" ;;
+    late) sleep 1; echo ok ;;
+    locked) echo "tell The account is locked due to 3 failed logins."; echo "tell (9 minutes left to unlock)"; echo "no Authentication failure" ;;
+    code) echo "ask plain Code from your phone: "; IFS= read -r word; [ "$word" = 42 ] && echo ok || echo "no Authentication failure" ;;
+    gone) exit ;;
+    *) echo "no Authentication failure" ;;
+esac
+"""
+
+
 class Window:
     def __init__(self, line):
         head, self.title = line.split(" title=", 1)
@@ -77,7 +96,12 @@ class Nest:
             f'<busconfig><type>session</type><listen>unix:path={self.dir}/run/bus</listen>'
             '<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow receive_sender="*" eavesdrop="true"/>'
             '<allow own="*"/></policy></busconfig>')
+        # never the real one: three wrong passwords would lock the account of whoever runs the tests
+        pam = self.dir / "pam"
+        pam.write_text(PAM.replace("ASKED", f"{self.dir}/asked"))
+        pam.chmod(0o755)
         self.env = {
+            "RUNEWM_PAM": str(pam),
             "PATH": f"{self.dir}/bin:/usr/bin:/bin", "HOME": f"{self.dir}/home", "XDG_RUNTIME_DIR": f"{self.dir}/run",
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={self.dir}/run/bus", "LANG": "C.UTF-8", "USER": "test", "SHELL": "/bin/sh",
             "XDG_DATA_DIRS": f"{self.dir}/share",

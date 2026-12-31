@@ -1,4 +1,4 @@
-//! Locking the screen, for hyprlock and the like. While locked, nothing but the lock's own surface is drawn or reached.
+//! Locking the screen: our own gate, or a program such as hyprlock. While locked, nothing but that is drawn or reached.
 
 use smithay::{
     delegate_session_lock,
@@ -10,7 +10,7 @@ use smithay::{
 };
 use tracing::info;
 
-use crate::state::Rune;
+use crate::{gate::Gate, motion::Run, state::Rune};
 
 #[derive(Default)]
 pub struct Lock {
@@ -19,6 +19,10 @@ pub struct Lock {
     /// told once the first locked picture is out
     waiting: Option<SessionLocker>,
     owner: Option<ExtSessionLockV1>,
+    /// our own
+    pub gate: Option<Gate>,
+    /// and on its way out
+    pub gone: Option<(Gate, Run)>,
 }
 
 impl SessionLockHandler for Rune {
@@ -28,19 +32,14 @@ impl SessionLockHandler for Rune {
 
     fn lock(&mut self, confirmation: SessionLocker) {
         // a second one is refused, unless the first has died and left the screen locked
-        if self.lock.on && self.lock.owner.as_ref().is_some_and(|o| o.is_alive()) {
+        if self.lock.gate.is_some() || self.lock.on && self.lock.owner.as_ref().is_some_and(|o| o.is_alive()) {
             return;
         }
         info!("locking");
-        self.lock.on = true;
-        self.leave_bar();
-        self.put_back();
-        self.desk.takes = None;
+        self.shut();
         self.lock.surface = None;
         self.lock.owner = Some(confirmation.ext_session_lock().clone());
         self.lock.waiting = Some(confirmation);
-        (self.ui.menu, self.ui.menu_gone, self.ui.map) = (None, None, None);
-        self.end_drag();
         if self.output.is_none() {
             self.confirm_lock();
         }
@@ -50,6 +49,7 @@ impl SessionLockHandler for Rune {
 
     fn unlock(&mut self) {
         info!("unlocked");
+        self.tell_locked(false);
         self.lock = Lock::default();
         self.refocus();
         self.pointer_moved();
@@ -66,6 +66,17 @@ impl SessionLockHandler for Rune {
 delegate_session_lock!(Rune);
 
 impl Rune {
+    /// From now on nothing of the desktop can be reached.
+    pub fn shut(&mut self) {
+        self.lock.on = true;
+        self.tell_locked(true);
+        self.leave_bar();
+        self.put_back();
+        self.desk.takes = None;
+        (self.ui.menu, self.ui.menu_gone, self.ui.map) = (None, None, None);
+        self.end_drag();
+    }
+
     /// A picture without any windows has gone out, so the lock can say it is safe.
     pub fn confirm_lock(&mut self) {
         if let Some(locker) = self.lock.waiting.take() {

@@ -30,7 +30,7 @@ pub fn find(list: List) -> Choices {
         List::Terminals => programs(TERMINALS),
         List::Files => programs(FILES),
         List::Browsers => programs(BROWSERS),
-        List::Locks => programs(LOCKS),
+        List::Locks => std::iter::once(("own".into(), "RuneWM's own".into())).chain(programs(&LOCKS[1..])).collect(),
         List::KeyOptions => OPTIONS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
         List::Layouts => layouts(&std::fs::read_to_string("/usr/share/X11/xkb/rules/evdev.lst").unwrap_or_default()),
         List::Cursors => {

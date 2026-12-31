@@ -101,16 +101,7 @@ impl Facts<'_> {
             Which::Clock => {
                 // the time is title enough
                 sheet.title.clear();
-                sheet.lines = time(&said(&set.clock_text), set, &self.config.look);
-                let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0);
-                let date = said(&set.clock_date);
-                if !date.trim().is_empty() {
-                    if set.clock_style != ClockStyle::Plain {
-                        sheet.lines.push(Line::new());
-                    }
-                    sheet.lines.push(vec![bit(date, t.text)]);
-                    centred(&mut sheet.lines, wide);
-                }
+                sheet.lines = big_clock(&said(&set.clock_text), &said(&set.clock_date), set, &self.config.look);
             }
             Which::Calendar => {
                 let (name, weeks) = month(0, self.config.sunday);
@@ -477,6 +468,19 @@ fn strokes(c: char) -> Option<[&'static str; 3]> {
     })
 }
 
+/// The time in big letters, and the date below it.
+pub fn big_clock(now: &str, date: &str, set: &Widgets, look: &Look) -> Vec<Line> {
+    let mut lines = time(now, set, look);
+    if !date.trim().is_empty() {
+        if set.clock_style != ClockStyle::Plain {
+            lines.push(Line::new());
+        }
+        lines.push(vec![bit(date, look.theme.text)]);
+        centred(&mut lines, 0);
+    }
+    lines
+}
+
 /// The time in big letters.
 fn time(text: &str, set: &Widgets, look: &Look) -> Vec<Line> {
     match set.clock_style {
@@ -634,7 +638,10 @@ pub fn rim(config: &Config) -> (i32, i32) {
 
 /// `size` is how much bigger than normal text it is.
 pub fn paint(sheet: &Sheet, config: &Config, size: f32, fonts: &mut Fonts) -> Canvas {
-    let (look, set) = (&config.look, &config.widgets);
+    paint_as(sheet, &config.look, &config.widgets, size, fonts)
+}
+
+pub fn paint_as(sheet: &Sheet, look: &Look, set: &Widgets, size: f32, fonts: &mut Fonts) -> Canvas {
     let wide = sheet.lines.iter().map(|l| cols(l)).max().unwrap_or(0).max(if set.frame == WidgetFrame::Frame { text_cols(&sheet.title) + 6 } else { 1 });
     let (w, h) = ((wide + 2) * CW, (sheet.lines.len().max(1) as i32 + 1) * CH);
     let bare = set.frame == WidgetFrame::None;

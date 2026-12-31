@@ -4,6 +4,7 @@ use crate::{
     config::{Align, Bar, BarStyle, BarWheel, Countdown, CpuShows, Empty, NotePicture, NoteStyle, GraphStyle, Marker, RamShows, Shows, TitleShows, Behind, Buttons, ButtonsWhen, NoteClick, TitleBold, ShadowOf, PanelFrame, Clicks, ClockStyle, Corner, IconLook, IconOrder, WidgetFrame, Effect, Frame, NewTiles, PLACES, WindowMode, Paper, Side, Switch, Title, Fit, Keep, Inks, Change, PaperOrder, Fall, SavePower, NameAt, Plate, Mark, Arrive, GraphOf, Alone, Beyond, AppIcons, AppOrder, AppsView, HoldScroll, MenuAt, MenuMark, OverviewShows, PowerLook, PowerView, WindowsOf, WindowsView, Pad, PadClick, PadScroll, QuickAt, QuickShow, QuickStyle, FloatPlace, TitleDoes, TitleWheel, ColorAs, TrailWay},
     layout::{MainSide, NewPlace, Tiling},
     signs::Signs,
+    gate::Face,
     ways::{Pattern, Travel, Way},
 };
 
@@ -159,6 +160,10 @@ const fn n(from: f32, to: f32, step: f32, unit: &'static str) -> What {
 use What::{Colour, Ideas, Lines, Names, Pick, Refresh, Resolution, Text, Theme};
 const ON: What = What::Switch;
 const ZONES: What = Ideas(&["0 0 50 100", "50 0 50 100", "0 0 100 50", "0 50 100 50", "0 0 50 50", "50 0 50 50", "0 50 50 50", "50 50 50 50", "0 0 33 100", "25 10 50 80", "maximize", "off"]);
+/// the lock screen is RuneWM's own
+const OWN_LOCK: &str = "lock=own";
+const SPOTS: &[&str] = &["off", "topleft", "top", "topright", "left", "middle", "right", "bottomleft", "bottom", "bottomright"];
+const WHERE: &str = "a corner or a side, or percent from the left and the top such as 50,62";
 const MOVES: &str = "animations=on&calm=off";
 const OWN_CURVES: What = Ideas(&["", "soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
 const CURVES: What = Ideas(&["soft", "0 0 1 1", "0.3 0 0.2 1", "0.34 1.56 0.64 1", "0.68 -0.4 0.3 1.4"]);
@@ -709,6 +714,40 @@ pub const PAGES: &[Page] = &[
             s("clips_at", "Place of the list", Names(&["middle", "top", "bottom", "left", "right"]), "Where on the screen it opens").when("clips!=0"),
         ]),
     ]},
+    Page { name: "Lock screen", icon: '\u{f033e}', groups: &[
+        g("Lock screen", &[
+            s("lock", "Lock screen", Pick(List::Locks), "Super+L starts it. RuneWM has one of its own"),
+            s("lock_after", "Lock after", n(0.0, 1440.0, 1.0, "min|never"), "Minutes without a key or the mouse. Films don't count"),
+            s("lock_grace", "No password for the first", n(0.0, 120.0, 5.0, "s|not at all"), "When it locked by itself and you come right back").when("lock=own&lock_after!=0"),
+            s("lock_off", "Screen off when locked, after", n(0.0, 60.0, 1.0, "min|as usual"), "Sooner than usual, as nobody is there anyway"),
+            s("lock_sleep", "Lock before sleep", ON, "So it is locked when you open the lid again"),
+        ]),
+        g("How it looks", &[
+            s("lock_wallpaper", "Wallpaper", Ideas(crate::art::LOCKED), "The one you have, or a drawing just for this").when(OWN_LOCK),
+            s("lock_dim", "Darker by", n(0.0, 100.0, 5.0, "%"), "So the letters in front stand out").when(OWN_LOCK),
+            s("lock_place", "Place of the password", Ideas(SPOTS.split_at(1).1), "Where on the screen it is").when(OWN_LOCK).note(WHERE),
+            s("lock_face", "What stands for you", Names(Face::NAMES), "Your picture from the accounts, or the rune of your name").when(OWN_LOCK),
+            s("lock_text", "Words below your name", Ideas(&["", "Welcome back", "On for {up}", "{host}", "ᚹᛖᛚᚲᛟᛗᛖ"]), "Knows {user}, {host}, {up} and the codes of a clock").when(OWN_LOCK).empty("nothing"),
+            s("lock_title", "Words on the frame", Ideas(&["", "{host}", "ᚱᚢᚾᛖ", "Speak, friend, and enter"]), "Like the title of a window").when(OWN_LOCK).empty("nothing").expert(),
+            s("lock_power", "Sleep, restart, shut down", ON, "Small buttons below the password").when(OWN_LOCK),
+        ]),
+        g("Password", &[
+            s("lock_mask", "Each letter becomes", Ideas(&["runes", "•", "*", "█", "ᚠᚢᚦᚨᚱᚲ", "nothing"]), "Random runes, or letters you like. Nothing hides its length, too").when(OWN_LOCK),
+        ]),
+        g("Clock on the lock screen", &[
+            s("lock_clock_place", "Place", Ideas(SPOTS), "Where it stands, or off").when(OWN_LOCK).note(WHERE),
+            s("lock_clock", "Digits", Names(ClockStyle::NAMES), "What the time is made of").when("lock=own&lock_clock_place!=off"),
+            s("lock_clock_size", "Size", n(1.0, 4.0, 1.0, "x"), "It gets smaller by itself where there is no room").when("lock=own&lock_clock_place!=off&lock_clock=blocks|digits|runes"),
+            s("lock_clock_text", "Time", Ideas(&["%H:%M", "%H:%M:%S", "%I:%M"]), "The codes of a clock").when("lock=own&lock_clock_place!=off").expert(),
+            s("lock_clock_date", "Date", Ideas(&["", "%A, %d %B", "%A", "%d.%m.%Y", "Week %V"]), "Stands below the time").when("lock=own&lock_clock_place!=off").empty("none"),
+        ]),
+        g("Coming and going", &[
+            s("lock_open", "The lock comes", Names(Effect::OR_SAME), "How it covers the desktop").when("lock=own&animations=on&calm=off"),
+            s("lock_close", "The lock goes", Names(Effect::OR_SAME), "What the right password does").when("lock=own&animations=on&calm=off"),
+            s("lock_from", "Where it begins", Names(Way::NAMES), "Which part of the screen is first").when("lock=own&animations=on&calm=off"),
+            s("lock_time", "Time it takes", n(0.0, 3000.0, 20.0, "ms"), "1000 ms are one second").when("lock=own&animations=on&calm=off").expert(),
+        ]),
+    ]},
     Page { name: "Screen", icon: '\u{f0379}', groups: &[
         g("Screen", &[
             s("resolution", "Resolution", Resolution, "How many pixels the screen shows").note("best, or a size such as 1920x1080"),
@@ -723,7 +762,6 @@ pub const PAGES: &[Page] = &[
             s("warmth", "Warmth", n(1000.0, 6500.0, 100.0, "K"), "Lower is warmer; a light bulb has about 2700 K").when("night!=off"),
         ]),
         g("When you are away", &[
-            s("lock_after", "Lock after", n(0.0, 1440.0, 1.0, "min|never"), "Minutes without a key or the mouse"),
             s("screen_off", "Screen off after", n(0.0, 1440.0, 1.0, "min|never"), "Films and games keep it on"),
             s("suspend_after", "Sleep after", n(0.0, 1440.0, 5.0, "min|never"), "The computer sleeps until you wake it"),
         ]),
@@ -874,7 +912,6 @@ pub const PAGES: &[Page] = &[
             s("terminal", "Terminal", Pick(List::Terminals), "Super+Enter opens it"),
             s("browser", "Browser", Pick(List::Browsers), "Super+W opens it"),
             s("files", "File manager", Pick(List::Files), "Super+E opens it"),
-            s("lock", "Lock screen", Pick(List::Locks), "Super+L starts it"),
         ]),
         g("Started with the desktop", &[
             s("start", "Started with the desktop", Lines, "They start together with RuneWM").note("as many as you like"),
@@ -926,16 +963,16 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("frame", "own") => "Runeframe",
         ("open" | "close", "runes") => "Runecast",
         ("open" | "close", "own") => "own shader",
-        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close", "runes") => "Runecast",
-        ("menu_open" | "menu_close" | "notes_open" | "notes_close", "same") => "same as windows",
-        ("menu_open" | "menu_close" | "notes_open" | "notes_close", "own") => "own shader",
+        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close", "runes") => "Runecast",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close", "same") => "same as windows",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close", "own") => "own shader",
         ("open_from", "auto") => "where the window is",
         ("close_to", "auto") => "where the window is",
         ("menu_from", "auto") => "the side of its button",
         ("notes_from", "auto") => "the side they are at",
         ("menu_from", "pointer") => "the button itself",
-        ("wallpaper_from", "auto") => "auto, the middle",
-        ("open_from" | "close_to" | "menu_from" | "notes_from" | "wallpaper_from", way) => match way {
+        ("wallpaper_from" | "lock_from", "auto") => "auto, the middle",
+        ("open_from" | "close_to" | "menu_from" | "notes_from" | "wallpaper_from" | "lock_from", way) => match way {
             "center" => "the middle",
             "edges" => "all the edges",
             "left" => "the left",

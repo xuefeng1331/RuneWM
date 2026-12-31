@@ -307,6 +307,40 @@ def test_mouse_settings(v):
         until("the menu to close", lambda: not menu())
 
 
+def people(v):
+    """people of its own for this PC, whose password is "runes": nobody can read the real ones, and nobody should"""
+    v.run("H=$(openssl passwd -6 runes); (grep -E '^(root|nobody|dbus|systemd-[a-z]*|polkitd):' /etc/passwd; echo 'tester:x:1000:1000:Tess Ter:/run/tester:/bin/bash') > /run/passwd")
+    v.run("(echo \"root:$H:19000::::::\"; echo \"tester:$H:19000::::::\") > /run/shadow; chmod 600 /run/shadow; mkdir -p /run/tester; chown 1000:1000 /run/tester")
+    v.run("mount --bind /run/passwd /etc/passwd; mount --bind /run/shadow /etc/shadow; mkdir -p /run/faillock; install -o 1000 -g 1000 -m 600 /dev/null /run/faillock/tester")
+
+
+def test_lock_for_real(v):
+    """with the real PAM, and the real keyboard"""
+    people(v)
+    up(v)
+    gate = lambda: next((l.split(" ", 3)[1:] for l in v.msg("state").splitlines() if l.startswith("gate ")), None)
+    until("a picture", lambda: ours(v))
+    v.key("meta_l", "l")
+    until("the lock", gate)
+    v.type("wrong\n")
+    until("no", lambda: gate()[0] == "wrong", 15)
+    assert not v.run("cat /run/user/0/runewm-*.sock 2>/dev/null; pgrep -af ask-pam | grep -c wrong").strip("0 \n"), "the password can be seen from outside"
+    # another console and back: still locked
+    v.run("chvt 2"), time.sleep(.5), v.run("chvt 3"), time.sleep(.5)
+    assert gate(), "it isn't locked anymore"
+    v.type("runes\n")
+    until("the desktop", lambda: not gate(), 15)
+    until("a picture", lambda: ours(v))
+    # and somebody who isn't root, with the helper alone
+    ask = lambda words: v.run(f"printf '{words}\\n' | setpriv --reuid 1000 --regid 1000 --clear-groups env -i PATH=/usr/bin {BIN} --ask-pam")
+    assert ask("runes").splitlines()[-1].strip() == "ok", ask("runes")
+    for _ in range(4):
+        said = ask("wrong")
+        assert said.splitlines()[-1].startswith("no "), said
+    said = ask("runes")
+    assert "locked" in said and said.splitlines()[-1].startswith("no "), said
+
+
 def one(test):
     t, text = time.time(), ""
     with VM() as v:

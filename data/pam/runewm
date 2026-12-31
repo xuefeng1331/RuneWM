@@ -1,0 +1,3 @@
+#%PAM-1.0
+# Who may open the lock screen of RuneWM: whoever could log in on a text console.
+auth include login

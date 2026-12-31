@@ -678,6 +678,56 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `clips_width` 🔨 | **Width of the texts.** More room shows more of each text. Only counts while `clips` is not `0`. | 300 to 3000 pixels | `640` |
 | `clips_at` | **Place of the list.** Where on the screen it opens. Only counts while `clips` is not `0`. | `middle`, `top`, `bottom`, `left`, `right` | `middle` |
 
+## Lock screen
+
+
+### Lock screen
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `lock` | **Lock screen.** Super+L starts it. RuneWM has one of its own. | `own`, or a command | `own` |
+| `lock_after` | **Lock after.** Minutes without a key or the mouse. Films don't count. | 0 to 1440 minutes; 0 means never | `0` |
+| `lock_grace` | **No password for the first.** When it locked by itself and you come right back. Only counts while `lock` is `own` and `lock_after` is not `0`. | 0 to 120 seconds; 0 means not at all | `0` |
+| `lock_off` | **Screen off when locked, after.** Sooner than usual, as nobody is there anyway. | 0 to 60 minutes; 0 means as usual | `0` |
+| `lock_sleep` | **Lock before sleep.** So it is locked when you open the lid again. | `on` or `off` | `off` |
+
+### How it looks
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `lock_wallpaper` | **Wallpaper.** The one you have, or a drawing just for this. Ideas: `same`, `mountains`, `aurora`, `ocean`, `yggdrasil`, `stars`. Only counts while `lock` is `own`. | anything you type | `same` |
+| `lock_dim` | **Darker by.** So the letters in front stand out. Only counts while `lock` is `own`. | 0 to 100 percent | `35` |
+| `lock_place` | **Place of the password.** Where on the screen it is. A corner or a side, or percent from the left and the top such as 50,62. Ideas: `topleft`, `top`, `topright`, `left`, `middle`, `right`. Only counts while `lock` is `own`. | anything you type | `50,66` |
+| `lock_face` | **What stands for you.** Your picture from the accounts, or the rune of your name. Only counts while `lock` is `own`. | `picture`, `rune`, `off` | `picture` |
+| `lock_text` | **Words below your name.** Knows {user}, {host}, {up} and the codes of a clock. Ideas: `Welcome back`, `On for {up}`, `{host}`, `ᚹᛖᛚᚲᛟᛗᛖ`. Only counts while `lock` is `own`. | anything you type | *nothing* |
+| `lock_title` 🔨 | **Words on the frame.** Like the title of a window. Ideas: `{host}`, `ᚱᚢᚾᛖ`, `Speak, friend, and enter`. Only counts while `lock` is `own`. | anything you type | *nothing* |
+| `lock_power` | **Sleep, restart, shut down.** Small buttons below the password. Only counts while `lock` is `own`. | `on` or `off` | `on` |
+
+### Password
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `lock_mask` | **Each letter becomes.** Random runes, or letters you like. Nothing hides its length, too. Ideas: `runes`, `•`, `*`, `█`, `ᚠᚢᚦᚨᚱᚲ`, `nothing`. Only counts while `lock` is `own`. | anything you type | `runes` |
+
+### Clock on the lock screen
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `lock_clock_place` | **Place.** Where it stands, or off. A corner or a side, or percent from the left and the top such as 50,62. Ideas: `off`, `topleft`, `top`, `topright`, `left`, `middle`. Only counts while `lock` is `own`. | anything you type | `50,14` |
+| `lock_clock` | **Digits.** What the time is made of. Only counts while `lock` is `own` and `lock_clock_place` is not `off`. | `blocks`, `runes`, `digits`, `lines`, `hands`, `binary`, `plain` | `blocks` |
+| `lock_clock_size` | **Size.** It gets smaller by itself where there is no room. Only counts while `lock` is `own` and `lock_clock_place` is not `off` and `lock_clock` is `blocks` or `digits` or `runes`. | 1 to 4 times | `2` |
+| `lock_clock_text` 🔨 | **Time.** The codes of a clock. Ideas: `%H:%M`, `%H:%M:%S`, `%I:%M`. Only counts while `lock` is `own` and `lock_clock_place` is not `off`. | anything you type | `%H:%M` |
+| `lock_clock_date` | **Date.** Stands below the time. Ideas: `%A, %d %B`, `%A`, `%d.%m.%Y`, `Week %V`. Only counts while `lock` is `own` and `lock_clock_place` is not `off`. | anything you type | `%A, %d %B` |
+
+### Coming and going
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `lock_open` | **The lock comes.** How it covers the desktop. Only counts while `lock` is `own` and `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `lock_close` | **The lock goes.** What the right password does. Only counts while `lock` is `own` and `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `lock_from` | **Where it begins.** Which part of the screen is first. Only counts while `lock` is `own` and `animations` is `on` and `calm` is `off`. | `auto`, `center`, `edges`, `left`, `right`, `top`, `bottom`, `topleft`, `topright`, `bottomleft`, `bottomright`, `doors`, `curtain`, `pointer`, `random` | `auto` |
+| `lock_time` 🔨 | **Time it takes.** 1000 ms are one second. Only counts while `lock` is `own` and `animations` is `on` and `calm` is `off`. | 0 to 3000 milliseconds | `520` |
+
 ## Screen
 
 
@@ -702,7 +752,6 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `lock_after` | **Lock after.** Minutes without a key or the mouse. | 0 to 1440 minutes; 0 means never | `0` |
 | `screen_off` | **Screen off after.** Films and games keep it on. | 0 to 1440 minutes; 0 means never | `0` |
 | `suspend_after` | **Sleep after.** The computer sleeps until you wake it. | 0 to 1440 minutes; 0 means never | `0` |
 
@@ -910,7 +959,6 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `terminal` | **Terminal.** Super+Enter opens it. | a command | the first one you have of kitty, foot, alacritty, ghostty, wezterm, konsole, gnome-terminal, xterm |
 | `browser` | **Browser.** Super+W opens it. | a command | the first one you have of chromium, firefox, brave, google-chrome-stable, zen-browser, librewolf, vivaldi |
 | `files` | **File manager.** Super+E opens it. | a command | the first one you have of dolphin, nautilus, thunar, nemo, pcmanfm-qt, pcmanfm |
-| `lock` | **Lock screen.** Super+L starts it. | a command | the first one you have of hyprlock, swaylock, gtklock, waylock |
 
 ### Started with the desktop
 

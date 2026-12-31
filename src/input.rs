@@ -199,6 +199,8 @@ enum Held {
     Bar(Keysym),
     /// those in the hand go back
     Icons,
+    /// for the lock screen
+    Gate(Key),
 }
 
 /// Adds up the parts of a notch that fine wheels report. Returns how many notches are full now.
@@ -267,6 +269,8 @@ pub enum Hit {
     Bar(Option<BarPart>),
     /// the overview
     Map,
+    /// the lock screen, or what can be clicked on it
+    Gate(Option<crate::gate::Spot>),
     /// Over an open menu, or anywhere else while one is open (no line).
     Menu(Option<usize>),
     Note(u32, NotePart),
@@ -326,6 +330,7 @@ impl Rune {
             (Action::Pocket(name, command), _) => self.pocket(&name, &command),
             (Action::Show(id), _) => if self.wm.get(id).is_some() { self.show(id) },
             (Action::Screenshot(area), _) => self.take_picture(area),
+            (Action::Lock, _) if self.config.lock == crate::config::LOCKS[0] => self.lock_up(false),
             (Action::Lock, _) => self.spawn(&self.config.lock),
             (Action::Volume(by), _) => {
                 let most = self.config.volume_most;
@@ -682,6 +687,7 @@ impl Rune {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
                 Held::Bar(sym) => state.walk_key(sym),
+                Held::Gate(key) => state.gate_key(key),
                 Held::Heard(..) | Held::Again(_) | Held::Release(_) | Held::Desk(_) | Held::Map(_) | Held::Icons => {}
             }
             TimeoutAction::ToDuration(Duration::from_millis(1000 / state.config.repeat_rate.max(1) as u64))
@@ -786,7 +792,13 @@ impl Rune {
     }
 
     pub fn on_key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        let early = self.lock.gate.as_ref().is_some_and(|g| self.time() < g.free);
         self.touched();
+        if early && state == KeyState::Pressed {
+            // it only says that somebody is back
+            self.held_keys.insert(code);
+            return self.unlock_own();
+        }
         let keyboard = self.keyboard.clone();
         let serial = SERIAL_COUNTER.next_serial();
         if self.repeat.as_ref().is_some_and(|(held, _)| *held == code || state == KeyState::Pressed) {
@@ -841,6 +853,10 @@ impl Rune {
                 this.tap = Some(code);
             }
             if this.lock.on && !locked && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
+                if this.lock.gate.is_some() {
+                    this.held_keys.insert(code);
+                    return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Gate));
+                }
                 // the way out if the lock itself has died
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
                     return FilterResult::Forward;
@@ -909,6 +925,12 @@ impl Rune {
                     self.start_repeat(code, Held::Menu(key));
                 }
                 self.menu_key(key);
+            }
+            Some(Held::Gate(key)) => {
+                if state == KeyState::Pressed && key.repeats() {
+                    self.start_repeat(code, Held::Gate(key));
+                }
+                self.gate_key(key);
             }
             Some(Held::Heard(mods, sym)) => {
                 if let Some(keys) = crate::keys::pressed(mods, sym)
@@ -1042,6 +1064,9 @@ impl Rune {
         let Some(output) = &self.output else { return Hit::Nothing };
         let screen = self.output_size();
         let (x, y) = (at.x.floor() as i32, at.y.floor() as i32);
+        if let Some(gate) = &self.lock.gate {
+            return Hit::Gate(gate.spot_at(x, y));
+        }
         if self.lock.on {
             let under = self.lock.surface.as_ref().and_then(|s| {
                 under_from_surface_tree(s.wl_surface(), at, (0, 0), WindowSurfaceType::ALL)
@@ -1209,6 +1234,9 @@ impl Rune {
         if hit != self.hover && let Some(menu) = &mut self.ui.menu {
             menu.point_at(if let Hit::Menu(line) = &hit { *line } else { None });
         }
+        if self.lock.gate.is_some() {
+            self.gate_points(if let Hit::Gate(spot) = &hit { *spot } else { None });
+        }
         self.hover = hit;
         pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
         pointer.frame(self);
@@ -1248,7 +1276,7 @@ impl Rune {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize | Part::Tab(_)))) => return CursorIcon::Pointer,
-            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_))) => return CursorIcon::Pointer,
+            (None, Hit::Bar(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_)) | Hit::Gate(Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
         match (edges.left || edges.right, edges.top || edges.bottom) {
@@ -1335,6 +1363,8 @@ impl Rune {
         };
         match (hit, window) {
             (Hit::App(..), _) => return false,
+            (Hit::Gate(Some(spot)), _) if button == LEFT => self.gate_click(*spot),
+            (Hit::Gate(_), _) => self.gate_aside(),
             (Hit::Map, _) => self.press_map(button, self.pointer.current_location().to_i32_floor()),
             // nothing is there, so it is about the bar itself
             (Hit::Bar(None), _) if button == RIGHT && !self.lock.on => self.act(Act::Page("Bar")),

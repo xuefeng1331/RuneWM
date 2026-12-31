@@ -37,7 +37,8 @@ It stands on libraries, like every Wayland desktop:
 | `settings.rs`, `config.rs`, `source.rs` | the table of all settings, what they mean, and the files |
 | `rules.rs`, `news.rs`, `ipc.rs`, `modules.rs` | rules, events, `runewm msg`, your parts of the bar |
 | `share.rs`, `cast.rs`, `screencopy.rs` | screen sharing and screenshots |
-| `session.rs`, `bridge.rs`, `display.rs`, `lock.rs` | the message bus, the shared password store, the monitor, the lock screen |
+| `session.rs`, `bridge.rs`, `display.rs` | the message bus, the shared password store, the monitor |
+| `gate.rs`, `pam.rs`, `lock.rs`, `logind.rs` | our lock screen, who checks the password, lock screens of others, locking before sleep |
 
 **A new setting** is one line in `settings.rs`, a field in `config.rs`, and the place where it does something. The settings window, the file, `runewm msg` and the [reference](Settings-Reference.md) come from that one line.
 

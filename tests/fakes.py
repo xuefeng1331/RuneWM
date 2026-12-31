@@ -337,6 +337,49 @@ class Menu(dbus.service.Object):
         pass
 
 
+if "logind" in WHICH:
+    LOGIND, SEAT = "org.freedesktop.login1", "/org/freedesktop/login1/session/_31"
+
+    class Logind(dbus.service.Object):
+        @dbus.service.method(LOGIND + ".Manager", in_signature="u", out_signature="o")
+        def GetSessionByPID(self, pid):
+            return O(SEAT)
+
+        @dbus.service.method(LOGIND + ".Manager", in_signature="ssss", out_signature="h")
+        def Inhibit(self, what, who, why, mode):
+            import os
+            ours, theirs = os.pipe()
+            log("hold", what, mode)
+            # it hears when the other end is let go
+            GLib.io_add_watch(ours, GLib.IO_HUP, lambda *_: (log("let go"), False)[1])
+            out = dbus.types.UnixFd(theirs)
+            os.close(theirs)
+            return out
+
+        @dbus.service.signal(LOGIND + ".Manager", signature="b")
+        def PrepareForSleep(self, before):
+            pass
+
+        @dbus.service.method("test.Say", in_signature="s")
+        def Say(self, what):
+            {"sleep": lambda: self.PrepareForSleep(True), "awake": lambda: self.PrepareForSleep(False), "lock": seat.Lock, "unlock": seat.Unlock}[str(what)]()
+
+    class Seat(dbus.service.Object):
+        @dbus.service.method(LOGIND + ".Session", in_signature="b")
+        def SetLockedHint(self, on):
+            log("locked", bool(on))
+
+        @dbus.service.signal(LOGIND + ".Session", signature="")
+        def Lock(self):
+            pass
+
+        @dbus.service.signal(LOGIND + ".Session", signature="")
+        def Unlock(self):
+            pass
+
+    logind_name = dbus.service.BusName(LOGIND, BUS)
+    logind, seat = Logind(BUS, "/org/freedesktop/login1"), Seat(BUS, SEAT)
+
 if "tray" in WHICH:
     size = 32
     # red on the left, green on the right

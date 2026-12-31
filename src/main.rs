@@ -15,6 +15,7 @@ mod display;
 mod drops;
 mod files;
 mod frame;
+mod gate;
 mod handlers;
 mod ime;
 mod input;
@@ -26,6 +27,7 @@ mod layout;
 mod lists;
 mod looks;
 mod lock;
+mod logind;
 mod menu;
 mod modules;
 mod motion;
@@ -33,6 +35,7 @@ mod net;
 mod news;
 mod notes;
 mod overview;
+mod pam;
 mod panel;
 mod players;
 mod places;
@@ -108,6 +111,8 @@ fn main() -> ExitCode {
         }
         [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window, false),
         [] => run(Place::Screen, false),
+        // the lock screen asks this one about the password
+        ["--ask-pam"] => std::process::exit(pam::helper()),
         ["--headless"] => run(Place::Nowhere, false),
         // the tests, as if another desktop was running
         ["--headless", "--beside"] => run(Place::Nowhere, true),
@@ -229,6 +234,7 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     state.start_widgets();
     state.start_desk();
     state.start_lines();
+    state.start_logind();
     // in a window, the desktop around it already does these
     if session != Session::Guest {
         state.size_notes();
@@ -242,7 +248,10 @@ fn run(place: Place, beside: bool) -> Result<(), Box<dyn Error>> {
     handle.insert_source(Timer::from_duration(to_next()), move |_, _, state| {
         // the minute is for the night light, which changes slowly
         let format = std::ffi::CString::new(state.config.look.clock.as_str()).unwrap_or_default();
-        let now = (since().as_secs() / 60, stats::clock(&format));
+        let mut now = (since().as_secs() / 60, stats::clock(&format));
+        if state.lock.gate.is_some() {
+            now.1 += &stats::filled(&state.config.look.gate.clock_text);
+        }
         if now != shown {
             shown = now;
             if state.config.is_late() {
