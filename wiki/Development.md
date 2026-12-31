@@ -65,8 +65,8 @@ A hidden session is a whole RuneWM without a screen. The tests move its mouse, p
 
 Most of them need `gtk4` with `python-gobject`, and the X11 ones `python-xlib`.
 
-**About memory:** some tests behave as badly as they can, with windows as big as a football field. The hidden sessions lock themselves into 6 GB with `systemd-run`, and the worst test only runs in the virtual PC. That's because it once
-took down a whole desktop. If you write a test like that, keep it in there.
+**About memory:** all hidden tests together use less than 3 GB, and `systemd-run` stops them at 4. The last line of a run says how much it was. Tests that misbehave on purpose, like windows
+as big as a football field, only run in the virtual PC. Whatever a test started ends together with it. If you write a nasty one, put it in there, too.
 
 ## Reporting a bug
 

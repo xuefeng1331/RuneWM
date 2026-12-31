@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-CAGE = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0"]
+CAGE = ["systemd-run", "--user", "--scope", "-q", "-p", "MemoryMax=4G", "-p", "MemorySwapMax=0"]
 
 # in front of a program: the kernel ends it when the test that started it is gone, however that happened
 LEASH = ["setpriv", "--pdeathsig", "KILL", "--"]

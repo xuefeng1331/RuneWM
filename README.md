@@ -243,8 +243,8 @@ RUNEWM_SOFTWARE=1 tests/run.py t_look    # the same on Mesa, without a graphics 
 tests/vm/run.py     # a virtual PC with its own monitor, needs QEMU
 ```
 
-The hidden sessions have their own home, their own message bus and a few harmless apps, so they can't touch your desktop.
-They also lock themselves into 6 GB of memory (with `systemd-run`), because some of them try hard to eat all of it.
+A hidden session is a small world of its own: its own home, its own message bus and a few harmless apps. It can't see your
+desktop, so it can't break it. All of the tests together use less than 3 GB of memory, and they aren't allowed more than 4.
 
 `vendor/smithay` is Smithay 0.7.1 with a few fixes, each marked with `runewm:`.
 

@@ -1,0 +1,139 @@
+# What changed
+
+The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
+The commits and the dates are the real ones. Yes, most of this happened in very few nights.
+
+## 1.0.0 (2026-12-31)
+
+The first one with a number that means something.
+
+- The wiki is part of the project now, in the folder `wiki`. 34 pages, and you can read them without leaving GitHub.
+- The look **neon rain** is gone, and the wallpaper with the city at night went with it. If you had `wallpaper = city`, pick another one.
+- The readme says who this is for: people who like to change things until it's theirs.
+- Fixed: files you dragged out of an app very quickly often didn't arrive.
+- `runewm --version` says which one you have.
+- The tests need half the memory they were allowed before, and they clean up after themselves.
+- The numbers for memory, processor and graphics card were measured again, and this time the graphics driver's part is in there too.
+
+## 0.9.0 (2026-12-31)
+
+Your settings are yours.
+
+- Another look or theme leaves alone what you have set yourself, like the size of your icons or your sigil.
+- One reset button, for a setting, a page or everything. It can be undone.
+- The icons of the power menu are typed with letters. Five kinds, or your own.
+- About fifty small new settings. Turn all the colors of a theme, name your workspaces, dress a single widget.
+- The settings file starts with the simple ones and says which are for runesmiths.
+- Fixed: going from look to look could mix up two of them.
+- Fixed: undoing a reset could lose your own words, other files and comments.
+
+## 0.8.0 (2026-12-31)
+
+- Drag files from the desktop into apps and back. It's always a copy, so nothing gets lost.
+- The search in the settings says where each hit belongs.
+- Fixed: lists of networks and Bluetooth devices changed their order while open, so a click could hit the wrong line.
+- Fixed: a screen that failed once stayed black until the next start.
+- Fixed: a drawing or theme that isn't a real file could eat all the memory.
+
+## 0.7.0 (2026-12-28)
+
+- A menu on every window title, and windows that remember their place.
+- A magnifier, a color picker, a trail behind the mouse, and a mouse pointer you can find by shaking it.
+- Walk along the bar with only the keyboard.
+- Programs that have no menu entry can be started, too.
+- Saves power on battery if you want it to.
+- Fixed: films stuttered under the magnifier, long pasted texts were cut off, fine mouse wheels went too far.
+
+## 0.6.0 (2026-12-28)
+
+- Whole looks: put one on, save your own, give it to a friend. And a theme for the night.
+- Pick a wallpaper by its picture.
+- Super+V shows what you copied before.
+- A small display when you change the volume or the brightness.
+
+## 0.5.0 (2026-12-28)
+
+- All workspaces at once with Super+O.
+- Swipes on a touchpad, and more settings for mice.
+- Menus as a grid or as tiles. The app menu can do sums.
+
+## 0.4.0 (2026-12-28)
+
+- Change each part of the bar on its own. Small tips say what a part does.
+- Notifications with pictures, a countdown and quiet hours.
+- Six layouts for tiles, one of them with tabs.
+
+## 0.3.0 (2026-12-28)
+
+- Animations can come from any side, the middle, the corners or your mouse.
+- More wallpapers, snow that stays on your windows, and your sigil anywhere on the screen.
+- More looks for desktop icons, new widgets, and other faces for the clock.
+
+## 0.2.0 (2026-12-28)
+
+- The bar goes on any side. It has tray icons, sound, network, Bluetooth, music, notifications and a calendar.
+- Files, folders and widgets on the wallpaper.
+- The corners of the screen can do something, and wallpapers can take turns.
+
+## 0.1.0 (2026-12-28)
+
+The first one that isn't a beta.
+
+- Logins stay when you switch between desktops. No more typing codes from your phone again and again.
+- Tiles like in Hyprland, or free windows like in Windows. You choose.
+- A menu says who can see your screen. Before, one wrong click stopped the recording.
+- Drop a window on a workspace in the bar, and it flies there.
+- No more glass. This is a desktop made of text.
+
+## 0.9 beta (2026-12-27)
+
+- Pictures in the readme.
+- Fixed: something left over from RuneWM could keep the graphics card from the next desktop.
+- A fixed mistake in the settings file takes its message away.
+
+## 0.8 beta (2026-12-27)
+
+- Every setting has a line that says what it does. The deep end hides behind a switch called Runesmith.
+- Works with more hardware and needs less memory.
+- Broken apps can't freeze, crash or outgrow the desktop anymore.
+
+## 0.7 beta (2026-12-27)
+
+- The logo, the license and a readme for everybody.
+- Shadows, your own shaders, a look for a single window, key modes and pockets.
+- The settings file can include other files and use words of your own.
+- Fixed: quitting could disturb the desktop that took over.
+
+## 0.6 beta (2026-12-27)
+
+- Resolution, scale, rotation and night light. If you can't see the new picture, it goes back by itself.
+- Windows snap to edges and corners while you drag them.
+- A real settings window with pages, your own frames, themes, parts of the bar and rules for windows.
+- Fixed: some X11 windows could open and close forever.
+
+## 0.5 beta (2026-12-27)
+
+- Screen sharing for OBS and calls.
+- Dialogs and warnings stay above their window.
+
+## 0.4 beta (2026-12-27)
+
+- It's called RuneWM now. Before this it was glyphwm.
+- A new look, animations and themes. Settings show at once.
+- Fixed: the word list for Chinese and Japanese covered what you were typing.
+
+## 0.3 beta (2026-12-27)
+
+- Runs on the real screen, not only in a window.
+- Fixed: an app that hangs was thrown out.
+
+## 0.2 beta (2026-12-27)
+
+- Notifications, screenshots, typing in other languages, and Super+L locks the screen with hyprlock or something like it.
+- X11 apps, games that hold the mouse, and it knows when you're away.
+- Fixed: Wine games didn't get the keyboard until you clicked them.
+
+## 0.1 beta (2026-12-27)
+
+- The first one that opens a window. Tiles, frames made of text, the keyboard and the mouse.
+- A bar, an app menu, a window switcher, a power menu, and a wallpaper made of letters.

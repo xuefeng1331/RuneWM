@@ -102,12 +102,16 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["msg", _, ..] => ipc::send(&args[1..]),
+        ["--version" | "-V"] => {
+            println!("RuneWM {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         [] if set("WAYLAND_DISPLAY") || set("DISPLAY") => run(Place::Window, false),
         [] => run(Place::Screen, false),
         ["--headless"] => run(Place::Nowhere, false),
         // the tests, as if another desktop was running
         ["--headless", "--beside"] => run(Place::Nowhere, true),
-        _ => Err("usage: runewm [--headless | msg <command>]".into()),
+        _ => Err("usage: runewm [--version | --headless | msg <command>]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

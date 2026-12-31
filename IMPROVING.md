@@ -2,6 +2,11 @@
 
 These are the rules for every round of improvements. They are short on purpose. If a rule and a clever idea disagree, the rule wins.
 
+## The two rules on top
+
+1. **Test first, write it down, then go on.** Note everything a new thing does. For each note: is that a bug or not? Fix all of the bugs and flaws before starting the next thing.
+2. **Question everything, even what works.** Is this the fastest way there is? Does it use too much? Is it too slow? Should it behave like this? Does it do the right thing?
+
 ## The loop
 
 1. **Pick.** Choose one feature. Write down what a person can do with it today, and what they can't.

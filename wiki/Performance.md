@@ -4,6 +4,19 @@
 
 Numbers first. They're from one PC (Intel i3-12100F, NVIDIA RTX 3050, 1920x1080), so yours will be a bit different.
 
+## A normal day
+
+Nothing else is open, only the desktop.
+
+| | Processor, in parts of one core | Graphics card | Memory |
+| --- | --- | --- | --- |
+| how it starts, with snow | 3.8 % | 8 % | 55 MB of its own, 129 MB with shared files |
+| without snow | 0.2 % | 0 % | 53 MB of its own, 127 MB with shared files |
+| two windows open, nobody touches anything | 0.2 % | 0 % | 58 MB of its own, 132 MB with shared files |
+
+The graphics card was half asleep for this, at a third of its full speed. It also gives RuneWM 35 to 41 MB of its own memory.
+X11 apps need Xwayland, and that's another 78 MB.
+
 ## What an effect costs
 
 | With | Processor, in parts of one core |
@@ -23,12 +36,12 @@ A frame of an animation takes 1 to 4 ms. At 100 Hz there are 10 ms for each.
 
 ## Memory
 
-About **40 to 55 MB** of its own. The very first start takes about 100 MB, because the graphics driver translates the shaders. It keeps the result, so from the second start on you
+About **55 MB** of its own. The very first start takes about 105 MB, because the graphics driver translates the shaders. It keeps the result, so from the second start on you
 get the small number.
 
 Windows cost what the app behind them costs. RuneWM only keeps pictures of what you can see.
 
-Want to check? `RSS` in `htop` also counts what is shared with everybody else, so it's far too high. This is the honest number:
+Want to check? `RES` in `htop` shows about 130 MB. It also counts files that other programs share, mostly the graphics driver. This is what RuneWM really adds:
 
 ```sh
 grep -E 'Private_(Clean|Dirty)' /proc/$(pgrep -x runewm)/smaps_rollup
