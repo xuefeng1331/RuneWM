@@ -1888,11 +1888,9 @@ impl Config {
         if let Some(part) = part_of(key) {
             let place = PLACES.iter().position(|p| *p == value);
             // where on that side is what `bar_left` and the others say
-            if place.and_then(|side| self.look.modules.get(side)).is_some_and(|side| side.contains(&part)) {
-                return Ok(());
-            }
-            self.look.modules.iter_mut().for_each(|side| side.retain(|m| *m != part));
-            match place {
+            let stays = place.filter(|side| self.look.modules.get(*side).is_some_and(|side| side.contains(&part)));
+            self.look.modules.iter_mut().enumerate().filter(|(side, _)| Some(*side) != stays).for_each(|(_, side)| side.retain(|m| *m != part));
+            match place.filter(|_| stays.is_none()) {
                 // there it stands with the others of its kind, before the settings and the power button
                 Some(2) => self.look.modules[2].insert(0, part),
                 Some(side @ 0..2) => self.look.modules[side].push(part),
@@ -2311,6 +2309,11 @@ impl Config {
         }
         let mut then = self.clone();
         then.set(key, value, true).map_err(std::io::Error::other)?;
+        // what is typed into one side moves there, it isn't shown twice
+        if let Some(at) = SIDES.iter().position(|s| *s == key) {
+            let here = then.look.modules[at].clone();
+            then.look.modules.iter_mut().enumerate().filter(|(side, _)| *side != at).for_each(|(_, side)| side.retain(|m| *m == Module::Line || !here.contains(m)));
+        }
         Self::rewrite(|text| {
             let text = MODULES.iter().fold(text.to_string(), |text, (name, _)| with_all(&text, &format!("part_{name}"), &[]));
             SIDES.iter().fold(text, |text, side| {
@@ -2574,6 +2577,15 @@ mod tests {
         assert_eq!(read("wallpaper_letters = \" .#\"").look.wallpaper_letters, " .#");
         assert_eq!(read("letters = 雪 風").look.magic(), ['雪', '風']);
         assert!(read("").look.magic().len() > 10);
+    }
+
+    #[test]
+    fn a_part_has_one_place() {
+        let places = |text: &str| Config::parse(text).0.look.modules.map(|side| side.iter().filter(|m| **m == Module::Power).count());
+        assert_eq!(places("bar_left = power apps"), [1, 0, 1], "the file shows what it says");
+        assert_eq!(places("bar_left = power apps\npart_power = left"), [1, 0, 0]);
+        assert_eq!(places("bar_left = power apps\npart_power = middle"), [0, 1, 0]);
+        assert_eq!(places("bar_left = power apps\npart_power = off"), [0, 0, 0]);
     }
 
     #[test]

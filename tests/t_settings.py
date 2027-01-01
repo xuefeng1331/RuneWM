@@ -692,6 +692,8 @@ def test_writing_by_hand(n):
     n.keys("enter")
     assert "bar_left = workspaces apps power title" in saved(n), saved(n)
     n.until(lambda: (n.state(), int(n.raw["bar-workspace0"][0]) < int(n.raw["bar-apps"][0]) < int(n.raw["bar-power"][0]))[1], "the bar in this order")
+    # it was on the right before, and there is only one
+    assert sum(l.startswith("module-power ") for l in n.msg("state").splitlines()) == 1, n.msg("state")
     # pulled over with the mouse, and with the keys
     n.click(*at(0))
     n.drag(at(0), at(11))
