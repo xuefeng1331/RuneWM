@@ -2113,7 +2113,7 @@ impl Panel {
         // a frame of letters says it already
         let titled = frame::rim(pen.look).1 > 0;
         if self.side() > 100 && !titled {
-            pen.c.text(pen.fonts, PAD + 10, y, "Settings", t.text, true);
+            pen.c.text(pen.fonts, PAD + 10, y, self.browse.as_ref().map_or("Settings", |b| crate::browse::Browse::title(b.key)), t.text, true);
         }
         let tops = self.tops();
         for (s, r) in &tops {

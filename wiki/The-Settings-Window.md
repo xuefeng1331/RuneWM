@@ -70,6 +70,8 @@ Your profile picture, the picture of the letterscape and the ones for your wallp
 
 RuneWM only looks into the folder that is open in front of you. It never goes through your files to find pictures by itself.
 
+![Two pictures are chosen, the button at the top adds them](images/choose.webp)
+
 ## The words
 
 The same thing has the same name on every page. Here are the ones you'll meet all the time:
