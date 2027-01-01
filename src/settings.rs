@@ -684,11 +684,11 @@ pub const PAGES: &[Page] = &[
             part("part_power", "Power", "Lock, log out, restart and shut down"),
         ]),
         g("Order of the parts", &[
-            s("bar_left", "Left side", Text, "The parts, one after the other").expert()
+            s("bar_left", "Left side", Text, "The parts, one after the other")
                 .note("apps, workspaces, title, windows, clock, media, cpu, ram, temp, disk, traffic, tray, ime, language, volume, mic, network,\n\
                 # bluetooth, brightness, battery, notifications, window_mode, control, settings, power, sharing, mode, line, and your own from below"),
-            s("bar_center", "Middle", Text, "These stay in the middle of the screen").expert(),
-            s("bar_right", "Right side", Text, "These end at the right edge").expert(),
+            s("bar_center", "Middle", Text, "These stay in the middle of the screen"),
+            s("bar_right", "Right side", Text, "These end at the right edge"),
         ]),
         g("Single parts", &[
             s("part_icon", "Other icons", Lines, "The name of a part, and one or more letters").expert().note("part_icon = volume ᛒ, or none to have no icon"),
@@ -714,6 +714,8 @@ pub const PAGES: &[Page] = &[
             s("dock_at", "Side of the screen", Names(DockAt::NAMES), "The bar can be on the same side"),
             s("dock_align", "Place on that side", Names(Align::NAMES), "At one of its ends, or in the middle"),
             s("dock_hide", "Hide it", Names(DockHide::NAMES), "It comes back when the mouse touches that side"),
+            s("dock_open", "It appears", Names(Effect::OR_SAME), "When you turn it on, and when it comes back").when(MOVES),
+            s("dock_close", "It disappears", Names(Effect::OR_SAME), "Slide takes it behind the edge of the screen").when(MOVES),
             s("dock_hide_after", "Hide it after", n(0.0, 3000.0, 100.0, "ms|at once"), "How long the mouse may be away").when("dock_hide!=never").expert(),
         ]),
         g("Look of the dock", &[
@@ -1130,12 +1132,12 @@ pub fn word(key: &str, value: &str) -> Option<&'static str> {
         ("frame", "own") => "Runeframe",
         ("open" | "close", "runes") => "Runecast",
         ("open" | "close", "own") => "own shader",
-        ("switch" | "menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "welcome" | "farewell", "runes") => "Runecast",
-        ("ask_open" | "ask_close", "same") => "same as menus",
+        ("switch" | "menu_open" | "menu_close" | "dock_open" | "dock_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "welcome" | "farewell", "runes") => "Runecast",
+        ("ask_open" | "ask_close" | "dock_open" | "dock_close", "same") => "same as menus",
         ("ask", "own") => "RuneWM",
         ("ask", "other") => "another program",
         ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "welcome" | "farewell", "same") => "same as windows",
-        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "welcome" | "farewell", "own") => "own shader",
+        ("menu_open" | "menu_close" | "notes_open" | "notes_close" | "lock_open" | "lock_close" | "ask_open" | "ask_close" | "dock_open" | "dock_close" | "welcome" | "farewell", "own") => "own shader",
         ("login_look", "usual") => "the usual one",
         ("login_look", "mine") => "yours",
         ("login_look", "older") => "an older one of yours",

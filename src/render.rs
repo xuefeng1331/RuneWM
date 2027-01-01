@@ -20,7 +20,7 @@ use smithay::{
         },
     },
     desktop::{
-        PopupKind, PopupManager, layer_map_for_output,
+        LayerSurface, PopupKind, PopupManager, layer_map_for_output,
         utils::{
             OutputPresentationFeedback, bbox_from_surface_tree, send_frames_surface_tree, surface_presentation_feedback_flags_from_states,
             surface_primary_scanout_output, take_presentation_feedback_surface_tree,
@@ -49,7 +49,7 @@ use crate::{
     menu::Kind as MenuKind,
     motion::{Fx, Ghost, Moves, Run, Shot, Shown, ease, lerp, pose},
     shapes::{self, Blend, Clip, Paint, Rounded, Shape, Trim, inset},
-    shell::{Win, Wm},
+    shell::{Win, Wm, picks},
     ways::{Course, Place, Way},
     snap::{self, Preview},
     state::Rune,
@@ -199,6 +199,16 @@ impl Pen<'_> {
         }
         let (at, alpha) = pose(effect, course, area, self.look.curve.at(t), self.look);
         picture(self.renderer, buffer, at.loc, Some(at.size), alpha.min(ease(t)), out);
+    }
+
+    /// The same for something that is more than one picture, put together in a shot.
+    pub fn appear_shot(&mut self, effect: Effect, course: Course, shot: &Shot, area: Px, t: f32, out: &mut Vec<Elem>) {
+        out.push(if effect.magic() {
+            self.fx.magic(effect, course, false, shot, area, t, 1.0, self.look, self.now)
+        } else {
+            let (at, alpha) = pose(effect, course, area, self.look.curve.at(t), self.look);
+            self.fx.plain(shot, at, alpha.min(ease(t)), None)
+        });
     }
 
     /// What is painted on a frame and the line around it, squeezed from the area they were made for into another.
@@ -707,9 +717,9 @@ impl Rune {
             return out;
         }
         self.ask_elements(renderer, now, &mut out);
-        let layers = |renderer: &mut GlesRenderer, layer: Layer, out: &mut Vec<Elem>| {
+        let some_layers = |renderer: &mut GlesRenderer, layer: Layer, which: &dyn Fn(&LayerSurface) -> bool, out: &mut Vec<Elem>| {
             let map = layer_map_for_output(&output);
-            for surface in map.layers_on(layer).rev() {
+            for surface in map.layers_on(layer).rev().filter(|l| which(l)) {
                 let Some(geo) = map.layer_geometry(surface) else { continue };
                 for (popup, at) in PopupManager::popups_for_surface(surface.wl_surface()) {
                     let at = geo.loc + at - popup.geometry().loc;
@@ -718,6 +728,8 @@ impl Rune {
                 out.extend(tree(renderer, surface.wl_surface(), geo.loc.to_physical(1), Kind::Unspecified));
             }
         };
+        let layers = |renderer: &mut GlesRenderer, layer: Layer, out: &mut Vec<Elem>| some_layers(renderer, layer, &|l| !picks(l), out);
+        some_layers(renderer, Layer::Overlay, &picks, &mut out);
         let hot = self.hot_part();
         let hot_bar = match (self.walking(), &self.hover) {
             (Some((_, part)), _) => Some((part, self.bar_point().into())),
@@ -884,7 +896,8 @@ impl Rune {
         // a fullscreen window hides the rest, but not before it is there
         let covered = !changing && ghosts.is_empty() && wm.has_fullscreen()
             && wm.visible().iter().any(|w| w.fullscreen && !on_the_way(w));
-        let mut windows = Vec::new();
+        let desk_room = crate::dock::beside(config, crate::bar::free_of_bar(look, size), true);
+        let (mut windows, mut behind) = (Vec::new(), Vec::new());
         let mut open_desktop = true;
         // the new one is written from the side it lies on
         let travel = match (wm.ws > wm.before, look.downwards()) {
@@ -928,7 +941,15 @@ impl Rune {
             here.append(&mut below);
             if *amount >= 1.0 {
                 windows.extend(here);
-            } else if let Some(shot) = pen.fx.shoot(pen.renderer, screen, here, None, None) {
+                continue;
+            }
+            let mut icons = Vec::new();
+            if desk.with == Some(*ws) {
+                desk.draw(pen.renderer, config, desk_room, pointer, now, &mut icons);
+            }
+            // the icons change the same way, but behind both workspaces
+            for (all, to) in [(here, &mut windows), (icons, &mut behind)] {
+                let Some(shot) = (!all.is_empty()).then(|| pen.fx.shoot(pen.renderer, screen, all, None, None)).flatten() else { continue };
                 let whole = Rectangle::from_size(screen);
                 let effect = match look.switches() {
                     Switch::Unroll => Some(Effect::Unroll),
@@ -938,12 +959,13 @@ impl Rune {
                 };
                 // the old one makes room where the new one is
                 let course = if *ws == wm.ws { travel } else { travel.back() };
-                windows.push(match effect {
+                to.push(match effect {
                     Some(effect) => pen.fx.magic(effect, course, *ws != wm.ws, &shot, whole, *amount, 1.0, look, now),
                     _ => pen.fx.plain(&shot, whole, look.switch_curve.map_or(*amount, |curve| curve.at(*amount)), None),
                 });
             }
         }
+        windows.append(&mut behind);
         if covered {
             out.extend(windows);
             return out;
@@ -958,12 +980,14 @@ impl Rune {
             let aside = crate::bar::aside(look, bar, out_by);
             picture(pen.renderer, &ui.bar.buffer, bar.loc + smithay::utils::Point::from(aside), None, 1.0, &mut chrome);
         }
-        dock.draw(pen.renderer, &mut chrome);
+        dock.draw(&mut pen, &config.dock, &mut chrome);
         let (first, second) = if under { (windows, chrome) } else { (chrome, windows) };
         out.extend(first);
         out.extend(second);
         layers(pen.renderer, Layer::Bottom, &mut out);
-        desk.draw(pen.renderer, config, crate::dock::beside(config, crate::bar::free_of_bar(look, size), true), pointer, now, &mut out);
+        if desk.with.is_none() {
+            desk.draw(pen.renderer, config, desk_room, pointer, now, &mut out);
+        }
         layers(pen.renderer, Layer::Background, &mut out);
 
         let hidden = !open_desktop || layer_map_for_output(&output).layers_on(Layer::Background).next().is_some();

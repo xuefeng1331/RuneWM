@@ -329,6 +329,11 @@ impl Wm {
         self.lift.map_or(to, |(from, run)| lerp(from as f64, to, run.eased(now).clamp(0.0, 1.0))) as f32
     }
 
+    /// The workspace that turns into this one where it is, without moving away.
+    pub fn turns(&self, now: Duration) -> Option<usize> {
+        self.leaving.filter(|(old, run)| !run.over(now) && *old != self.ws && self.camera_at(now) == self.ws as f32).map(|(old, _)| old)
+    }
+
     /// Whether workspaces are on the move.
     pub fn changing(&self, now: Duration) -> bool {
         [self.camera.map(|c| c.1), self.leaving.map(|l| l.1), self.lift.map(|l| l.1)].into_iter().flatten().any(|run| !run.over(now))
@@ -349,7 +354,7 @@ impl Wm {
                     (ws, if down { (0, y + far(screen.h)) } else { (far(screen.w), y) }, 1.0)
                 }).collect();
         }
-        match self.leaving.filter(|(old, run)| !run.over(now) && *old != self.ws) {
+        match self.leaving.filter(|_| self.turns(now).is_some()) {
             Some((old, run)) => vec![(self.ws, (0, y), run.at(now)), (old, (0, y), 1.0 - run.at(now))],
             None => vec![(self.ws, (0, y), 1.0)],
         }
@@ -476,6 +481,11 @@ fn spot(cells: Rect, area: Rect, room: Px) -> Px {
     let y = |n: i32| room.loc.y + (n - area.y) * room.size.h / area.h.max(1);
     let (left, top) = (x(cells.x), y(cells.y));
     px(left, top, x(cells.x + cells.w) - left, y(cells.y + cells.h) - top)
+}
+
+/// What slurp and others like it call themselves.
+pub fn picks(layer: &smithay::desktop::LayerSurface) -> bool {
+    ["selection", "hyprpicker"].contains(&layer.namespace())
 }
 
 impl Rune {
@@ -977,6 +987,12 @@ impl Rune {
     }
 
     /// Gives the keyboard to whatever should have it now.
+    /// A program that lets somebody choose a part of the screen. It goes over our menus, or nobody could take a picture of one.
+    pub fn picker(&self) -> Option<smithay::desktop::LayerSurface> {
+        let map = layer_map_for_output(self.output.as_ref()?);
+        map.layers_on(Layer::Overlay).find(|l| picks(l)).cloned()
+    }
+
     pub fn refocus(&mut self) {
         let layer = self.output.as_ref().and_then(|output| {
             let map = layer_map_for_output(output);
@@ -993,7 +1009,7 @@ impl Rune {
         });
         let focus = if self.lock.on {
             self.lock.surface.as_ref().map(|s| KeyFocus::Lock(s.wl_surface().clone()))
-        } else if self.asks.gate.is_some() || self.ui.modal() {
+        } else if self.asks.gate.is_some() || self.ui.modal() && self.picker().is_none() {
             None
         } else if let Some(layer) = layer {
             Some(KeyFocus::Layer(layer))

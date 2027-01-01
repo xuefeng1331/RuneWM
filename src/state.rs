@@ -228,6 +228,8 @@ pub struct Rune {
     pub pointer_parts: usize,
     /// the last click on a title, to notice the second one
     pub title_click: Option<(u64, Duration)>,
+    /// the last click on a menu: when, where, and which one in a row
+    pub text_click: Option<(Duration, i32, i32, u32)>,
     /// parts of a notch that the wheel has turned, in 120ths
     pub turned: i32,
     pub light: Light,
@@ -450,6 +452,7 @@ impl Rune {
             share: Share::default(),
             pointer_parts: 0,
             title_click: None,
+            text_click: None,
             turned: 0,
             light: Light::default(),
             dark: false,
@@ -497,7 +500,8 @@ impl Rune {
             self.start_asking();
         }
         let new = &mut self.config;
-        if new.look != old.look {
+        // the dock is painted with its own settings, too
+        if new.look != old.look || new.dock != old.dock {
             new.look.stamp += 1;
         }
         if new.look.font != old.look.font {

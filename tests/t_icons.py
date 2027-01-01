@@ -473,3 +473,30 @@ def test_widgets_your_way(n):
 
 
 test_widgets_your_way.nest = dict(config=NEW, before=before)
+
+
+def test_icons_go_with_their_workspace(n):
+    """where workspaces turn into each other, the letters bring the icons and take them, like the windows"""
+    bare = (0x0b, 0x0e, 0x14)
+    look = lambda: n.pixels(20, 60, 110, 90)
+    n.app("one", "--color", "#406080")
+    n.still()
+    window = look()
+    n.keys("super", "2")
+    n.still()
+    there = look()
+    icon = [i for i, p in enumerate(there) if max(abs(a - b) for a, b in zip(p, bare)) > 40]
+    assert icon, "an icon in the end"
+    left = lambda now: sum(now[i] == there[i] for i in icon) / len(icon)
+    n.keys("super", "1")
+    early = left(look())
+    assert early > .9, f"only {early:.2f} of the icon is left, and the letters have just begun"
+    n.still()
+    assert look() == window, "and then it is behind the window"
+    n.keys("super", "2")
+    assert look() == window, "the letters haven't come this far"
+    n.still()
+    assert look() == there
+
+
+test_icons_go_with_their_workspace.nest = dict(config="start =\nsnow = off\nwallpaper = plain\nswitch = runes\nspeed = 0.15\nclock = x\n")

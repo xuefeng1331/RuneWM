@@ -73,6 +73,7 @@ mod text;
 mod theme;
 mod tips;
 mod tray;
+mod typing;
 mod ui;
 mod ways;
 mod walk;

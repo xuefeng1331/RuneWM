@@ -11,7 +11,7 @@ use smithay::{
 use crate::{
     apps::{App, installed},
     canvas::{Canvas, Picture, Px, px, zoom},
-    config::{Align, Config, Look, named},
+    config::{Align, Config, Effect, Look, named},
     control::TILES,
     drops::Act,
     frame,
@@ -19,11 +19,12 @@ use crate::{
     launch::{self, Used},
     menu::{Form, Item, Kind},
     motion::{Run, ease},
-    render::{Elem, picture},
+    render::{Elem, Pen, picture},
     state::Rune,
     text::{CH, CW, Fonts, Rgb, fit, text_cols},
     theme::{ink, mix},
     ui::BarPart,
+    ways::Way,
 };
 
 named!(DockAt { Bottom = "bottom", Left = "left", Right = "right", Top = "top" });
@@ -43,6 +44,9 @@ pub struct Set {
     pub at: DockAt,
     pub align: Align,
     pub hide: DockHide,
+    /// how it appears and disappears; as menus do if it isn't said
+    pub comes: Option<Effect>,
+    pub goes: Option<Effect>,
     /// how long the pointer may be away before it hides, in thousandths of a second
     pub hide_after: i32,
     pub open: DockOpen,
@@ -65,7 +69,7 @@ pub struct Set {
 impl Default for Set {
     fn default() -> Self {
         Self {
-            on: false, items: "menu, terminal, files, browser, open, trash".into(), at: DockAt::Bottom, align: Align::Middle, hide: DockHide::Never, hide_after: 300,
+            on: false, items: "menu, terminal, files, browser, open, trash".into(), at: DockAt::Bottom, align: Align::Middle, hide: DockHide::Never, comes: None, goes: None, hide_after: 300,
             open: DockOpen::All, icons: DockIcons::Letters, size: 48, grow: 140, space: 8, gap: 6, look: DockLook::Frame, marks: DockMarks::Dots,
             names: true, start: DockStart::Hop, again: DockAgain::Next, counts: true, own: Vec::new(),
         }
@@ -73,6 +77,11 @@ impl Default for Set {
 }
 
 impl Set {
+    fn moves(&self, look: &Look, there: bool) -> Effect {
+        let (open, close) = look.menus();
+        look.calmed(if there { self.comes.unwrap_or(open) } else { self.goes.unwrap_or(close) })
+    }
+
     fn upright(&self) -> bool {
         matches!(self.at, DockAt::Left | DockAt::Right)
     }
@@ -392,24 +401,41 @@ impl Dock {
         }
     }
 
-    pub fn draw(&self, renderer: &mut GlesRenderer, out: &mut Vec<Elem>) {
+    pub fn draw(&self, pen: &mut Pen, set: &Set, out: &mut Vec<Elem>) {
         if self.zone.is_none() {
             return;
         }
         if let Some(at) = self.label_at {
-            picture(renderer, &self.label.buffer, at.loc, None, 1.0, out);
+            picture(pen.renderer, &self.label.buffer, at.loc, None, 1.0, out);
         }
+        let effect = set.moves(pen.look, self.out.0);
+        let Some(run) = self.out.1.filter(|run| !run.over(pen.now) && ![Effect::Slide, Effect::Off].contains(&effect)) else {
+            return self.pieces(pen.renderer, (0, 0).into(), out);
+        };
+        // all of it in one picture, and that one comes or goes
+        let area = self.things.iter().map(|t| t.rect).filter(|r| r.size.w > 0 && r.size.h > 0).fold(self.back_at, |all, r| all.merge(r));
+        let mut all = Vec::new();
+        self.pieces(pen.renderer, area.loc, &mut all);
+        let Some(shot) = pen.fx.shoot(pen.renderer, area.size, all, None, None) else { return };
+        let (w, h) = (pen.screen.w, pen.screen.h);
+        let edge = match set.at { DockAt::Bottom => px(0, h + 1, w, 1), DockAt::Top => px(0, -2, w, 1), DockAt::Left => px(-2, 0, 1, h), DockAt::Right => px(w + 1, 0, 1, h) };
+        let (course, t) = (pen.course(Way::Auto, area, Some(edge), Some(run)), run.at(pen.now));
+        pen.appear_shot(effect, course, &shot, area, if self.out.0 { t } else { 1.0 - t }, out);
+    }
+
+    /// The icons and the box behind them, as seen from a place on the screen.
+    fn pieces(&self, renderer: &mut GlesRenderer, from: Point<i32, Logical>, out: &mut Vec<Elem>) {
         let carried = self.grip.as_ref().filter(|g| g.moved).map(|g| g.id);
         let (hand, rest): (Vec<_>, Vec<_>) = self.things.iter().partition(|t| Some(t.id) == carried);
         for thing in hand.into_iter().chain(rest) {
             let (r, whole) = (thing.rect, thing.small.size());
             let sharp = if r.size.w > whole.0 || r.size.h > whole.1 { &thing.big } else { &thing.small };
             if r.size.w > 0 && r.size.h > 0 {
-                picture(renderer, &sharp.buffer, r.loc, Some(r.size), if thing.going.is_some() { 0.6 } else { 1.0 }, out);
+                picture(renderer, &sharp.buffer, r.loc - from, Some(r.size), if thing.going.is_some() { 0.6 } else { 1.0 }, out);
             }
         }
         if self.back_at.size.w > 0 {
-            picture(renderer, &self.back.buffer, self.back_at.loc, None, 1.0, out);
+            picture(renderer, &self.back.buffer, self.back_at.loc - from, None, 1.0, out);
         }
     }
 
@@ -664,7 +690,8 @@ impl Rune {
 
     /// Gets everything ready to be drawn. Returns whether something moves.
     pub fn ready_dock(&mut self, now: Duration) -> bool {
-        if !self.config.dock.on {
+        // turned off, it still has to go
+        if !self.config.dock.on && !(self.dock.out.0 || self.dock.out.1.is_some_and(|run| !run.over(now))) {
             if self.dock.asked.is_some() {
                 self.dock = Dock::default();
             }
@@ -715,7 +742,7 @@ impl Rune {
         let on = matches!(self.hover, Hit::Dock(_)) && self.ui.menu.is_none() && carried.is_none();
         if on != dock.near.0 {
             let run = Run::new(now, 160, look);
-            dock.near = (on, Some(dock.near.1.map_or(run, |old| run.after(1.0 - old.at(now)))), dock.near.2);
+            dock.near = (on, Some(dock.near.1.map_or(run, |old| run.after(old.at(now)))), dock.near.2);
         }
         if on {
             dock.near.2 = if upright { pointer.y } else { pointer.x } as f32 - start;
@@ -728,7 +755,9 @@ impl Rune {
         let out = dock.out.1.map_or(1.0, |run| ease(run.at(now)));
         let out = if dock.out.0 { out } else { 1.0 - out };
         let deep = inside(set, look, size) + 2 * rims.1;
-        let hidden = ((deep + set.gap + MARK) as f32 * (1.0 - out)).round() as i32;
+        // the other ways to come and go happen where it is
+        let far = if set.moves(look, dock.out.0) == Effect::Slide { 1.0 - out } else { 0.0 };
+        let hidden = ((deep + set.gap + MARK) as f32 * far).round() as i32;
         // from the edge of the room to the box, and to the icons
         let off = set.gap - hidden;
         let up = off + rims.1 + set.pad() / 4 + (inside(set, look, size) - needs(set, size)) / 2;
@@ -898,7 +927,7 @@ impl Rune {
     /// Shows a dock that hides when it is needed, and takes it away again. Runs every loop.
     pub fn watch_dock(&mut self) {
         let set = &self.config.dock;
-        if !set.on || self.output.is_none() {
+        if !(set.on || self.dock.out.0) || self.output.is_none() {
             return;
         }
         let at = self.pointer.current_location().to_i32_floor::<i32>();
@@ -913,11 +942,11 @@ impl Rune {
             DockHide::Always => false,
             DockHide::Windows => !self.wm.visible().iter().any(|w| w.fullscreen || w.area(screen).overlaps(rest)),
         };
-        let there = free || on_it || menu || self.dock.called || self.dock.held() || !self.dock.starts.is_empty();
+        let there = set.on && (free || on_it || menu || self.dock.called || self.dock.held() || !self.dock.starts.is_empty());
         let (now, wait) = (self.time(), Duration::from_millis(set.hide_after.max(0) as u64));
         if there {
             self.dock.left = None;
-        } else if shown && !wait.is_zero() {
+        } else if shown && set.on && !wait.is_zero() {
             let since = *self.dock.left.get_or_insert_with(|| {
                 let _ = self.handle.insert_source(Timer::from_duration(wait), |_, _, state| {
                     state.watch_dock();
@@ -930,8 +959,9 @@ impl Rune {
             }
         }
         if there != shown {
-            let run = Run::new(now, 220, &self.config.look);
-            self.dock.out = (there, Some(self.dock.out.1.map_or(run, |old| run.after(1.0 - old.at(now)))));
+            let look = &self.config.look;
+            let run = Run::new(now, match set.moves(look, there) { Effect::Off => 0, Effect::Slide => 220, _ => look.menu_time as u32 }, look);
+            self.dock.out = (there, Some(self.dock.out.1.map_or(run, |old| run.after(old.at(now)))));
             self.queue_redraw();
         }
     }

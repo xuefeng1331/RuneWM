@@ -350,8 +350,13 @@ def test_moves(n):
     lock(n), n.still()
     write(n, "no"), n.keys("enter")
     n.until(lambda: gate(n)[0] == "wrong", "the answer"), n.still()
+    n.msg("do", "set speed 0.3")
     write(n, "runes"), n.keys("enter")
-    n.until(lambda: gate(n) is None, "the desktop"), n.still()
+    n.until(lambda: gate(n) is None, "the desktop")
+    half = screen(n)
+    n.still()
+    assert half != screen(n), "it was gone at once"
+    n.msg("do", "set speed 1")
     # turned around on its way
     lock(n), write(n, "runes"), n.keys("enter")
     n.until(lambda: gate(n) is None, "the desktop"), n.keys("super", "l"), n.until(lambda: gate(n), "the lock again"), n.still()

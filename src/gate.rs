@@ -799,7 +799,7 @@ impl Rune {
         let look = &self.config.look;
         // it turns back where it is
         let there = gate.came.at(self.time());
-        let gone = (gate, Run::new(self.time(), look.gate.time as u32, look).after(1.0 - there));
+        let gone = (gate, Run::new(self.time(), look.gate.time as u32, look).after(there));
         self.tell_locked(false);
         self.lock.open();
         self.lock.gone = Some(gone);
@@ -991,7 +991,8 @@ impl Rune {
     }
 
     pub fn gate_key(&mut self, key: Key) {
-        let key = if key == Key::More { Key::Choose } else { key };
+        // half a password that nobody sees helps nobody
+        let key = match key { Key::More => Key::Choose, Key::EraseWord => Key::Clear, key => key.plain() };
         let (now, look, door) = (self.time(), self.config.look.clone(), self.front());
         let Some(gate) = self.gate_at(door) else { return };
         if gate.state == State::Open {

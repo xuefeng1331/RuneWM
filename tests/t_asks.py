@@ -208,8 +208,10 @@ def test_ask_comes_and_goes(n):
         n.until(lambda: effect in n.msg("get", "ask_open"), "the setting")
         ask(n, cookie=effect), time.sleep(.1), n.keys("esc")
         said(n, f"no {effect} org.freedesktop.PolicyKit1.Error.Cancelled")
-        ask(n, cookie=effect + "2"), write(n, "runes"), n.keys("enter"), said(n, f"yes {effect}2")
+        ask(n, cookie=effect + "2"), n.still(), write(n, "runes"), n.keys("enter"), said(n, f"yes {effect}2")
+        half = screen(n)
         n.still()
+        assert half != screen(n), f"{effect}: it was gone at once"
 
 
 test_ask_comes_and_goes.nest = usual()

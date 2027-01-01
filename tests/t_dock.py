@@ -394,3 +394,55 @@ def test_mistakes(n):
 
 
 test_mistakes.nest = dict(config=ON + "dock_icon = kitty\n", before=apps)
+
+
+def drawn_apps(n):
+    """the same apps, and one of them has a picture"""
+    apps(n)
+    (n.dir / "red.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#ff0000"/></svg>')
+    with (n.dir / "share/applications/org.runes.alpha.desktop").open("r+") as f:
+        text = f.read().replace("Type=Application\n", f"Type=Application\nIcon={n.dir}/red.svg\n", 1)
+        f.seek(0), f.write(text)
+
+
+def test_it_moves(n):
+    """it comes and goes with the effect of the menus or one of its own, every time and not only the first one"""
+    ready(n)
+    calm(n)
+    x, y, w, h = zone(n)
+    place = (x, y, w, h)
+    there = n.pixels(*place)
+
+    def half(do):
+        """whether there is something between all and nothing"""
+        before = n.pixels(*place)
+        do()
+        time.sleep(.15)
+        between = n.pixels(*place)
+        n.still()
+        return between not in (before, n.pixels(*place))
+    for effect in ("runes", "slide", "pop"):
+        n.msg("do", f"set dock_open {effect}"), n.msg("do", f"set dock_close {effect}"), n.still()
+        for turn in range(2):
+            assert half(lambda: n.msg("do", "set dock_hide always")), (effect, turn, "it goes")
+            assert not zone(n)
+            assert half(lambda: n.msg("do", "set dock_hide never")), (effect, turn, "it comes")
+            assert n.pixels(*place) == there, (effect, turn, "the same as before")
+    # turned off and on
+    assert half(lambda: n.msg("do", "set dock off")) and not zone(n)
+    assert half(lambda: n.msg("do", "set dock on")) and zone(n)
+    # what is changed in the settings can be seen right away, the mark under an open app, too
+    n.msg("do", "set animations off")
+    n.msg("do", "dock 2")
+    n.until(lambda: windows(n), "the app")
+    calm(n)
+    for key, value in (("dock_icons", "signs"), ("dock_icons", "pictures"), ("dock_icons", "runes"), ("dock_icons", "letters"), ("dock_look", "plain"), ("dock_marks", "off"), ("dock_icon", "Trash X #00ff00")):
+        before = n.pixels(*place)
+        config = n.dir / "home/.config/runewm/config"
+        config.write_text(config.read_text() + f"\n{key} = {value}\n")
+        n.until(lambda: n.pixels(*place) != before, f"{key} {value} to show")
+        red = (255, 0, 0) in n.pixels(*place)
+        assert red == (value == "pictures"), (key, value, "the picture of the app")
+
+
+test_it_moves.nest = dict(config=ON.replace("animations = off", "animations = on\nspeed = 0.5\ndock_hide_after = 0\nwallpaper = plain"), before=drawn_apps)

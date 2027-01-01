@@ -53,6 +53,12 @@ def test_quick(n):
     n.keys("mute"), n.until(lambda: quick(n)[0] == "muted", "it to say so")
     n.keys("mute"), time.sleep(.5)
     shows(n, "80%"); assert (n.dir / "volume").read_text().split() == ["80"]
+    # with the settings open, too, and they stay
+    n.keys("super", "comma"), n.until(lambda: n.menu(), "the settings")
+    n.keys("volumeup"), n.until(lambda: (n.dir / "volume").read_text().split() == ["85"], "it to be louder behind the settings")
+    n.keys("volumedown"), n.until(lambda: (n.dir / "volume").read_text().split() == ["80"], "and back")
+    assert n.menu(), "the settings are still there"
+    n.keys("esc"), n.until(lambda: not n.menu(), "them to close")
     # each key starts the time again, and then it goes
     for _ in range(4):
         time.sleep(.6)

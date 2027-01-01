@@ -651,3 +651,56 @@ def test_pages_come_by_themselves(n):
 
 
 test_pages_come_by_themselves.nest = dict(config="start =\nspeed = 4\nsnow = off\n")
+
+
+def test_writing_by_hand(n):
+    """the caret goes where it is clicked, and text can be marked, copied, cut and pasted"""
+    wm = lambda: next(l for l in n.msg("state").splitlines() if l.startswith("menu-row"))
+    says = lambda what: next((r.removeprefix(what + " ") for r in rows(n) if r.startswith(what + " ")), None)
+    n.keys("super", "comma"), n.until(wm, "the settings")
+    press(n, "page Bar")
+    mark(n, "Left side")
+    x, y, _ = spot(n, "field")
+    at = lambda col: (x - 170 + 9 + 10 * col, y)
+    # a click in a closed field opens it right there; "apps workspaces title"
+    n.click(*at(5))
+    assert says("typing") == "apps |workspaces title", rows(n)
+    write(n, "power ")
+    n.click(*at(0)), time.sleep(.5)
+    n.click(*at(13)), n.click(*at(13))
+    assert says("marked") == "workspaces", rows(n)
+    n.keys("ctrl", "x"), n.keys("backspace"), n.keys("home"), n.keys("ctrl", "v"), write(n, " ")
+    assert says("typing") == "workspaces |apps power title", rows(n)
+    n.keys("enter")
+    assert "bar_left = workspaces apps power title" in saved(n), saved(n)
+    n.until(lambda: (n.state(), int(n.raw["bar-workspace0"][0]) < int(n.raw["bar-apps"][0]) < int(n.raw["bar-power"][0]))[1], "the bar in this order")
+    # pulled over with the mouse, and with the keys
+    n.click(*at(0))
+    n.drag(at(0), at(11))
+    assert says("marked") == "workspaces ", rows(n)
+    n.keys("delete"), n.keys("end"), n.keys("shift", "ctrl", "left"), n.keys("ctrl", "c"), n.keys("ctrl", "a")
+    # from an app, and what an app gets
+    assert subprocess.run(["wl-paste", "-n"], env=n.env, capture_output=True, text=True).stdout == "title"
+    subprocess.run(["wl-copy", "clock nonsense\n"], env=n.env, check=True)
+    n.keys("ctrl", "v")
+    n.until(lambda: says("typing") == "clock nonsense|", "the text from the app")
+    # a word that means nothing is a mistake that can be put right
+    n.keys("enter")
+    assert says("wrong") and says("typing"), rows(n)
+    n.keys("ctrl", "backspace"), n.keys("enter")
+    assert "bar_left = clock" in saved(n), (rows(n), saved(n))
+    # the search is a field like any other
+    n.keys("esc"), n.until(lambda: not n.menu(), "it to close")
+    n.keys("super", "comma"), n.until(wm, "the settings")
+    write(n, "gap windows")
+    found = lambda what: any(what in r for r in rows(n)[1:])
+    assert found("Gap between windows"), rows(n)
+    sx, sy, _ = spot(n, "search")
+    n.click(sx, sy), n.click(sx, sy), n.click(sx, sy)
+    write(n, "corners")
+    assert found("orner") and not found("Gap between windows"), rows(n)
+    n.click(sx, sy), n.keys("home"), n.keys("delete"), n.keys("ctrl", "a"), n.keys("ctrl", "c")
+    assert subprocess.run(["wl-paste", "-n"], env=n.env, capture_output=True, text=True).stdout == "orners"
+
+
+test_writing_by_hand.nest = dict(config=NEW + "bar_left = apps workspaces title\n")

@@ -178,6 +178,12 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether it makes sense while a menu is open; all other keys are for the menu.
+    fn over_menus(&self) -> bool {
+        use Action::*;
+        matches!(self, Vt(_) | Zoom(_) | Apps | Control | Power | Settings | Clips | Page(_) | Lock | Quit | Volume(_) | Mute | MuteMic | Player(_) | Screenshot(_))
+    }
+
     /// Whether it makes sense while all workspaces are shown; other keys are for the overview itself.
     fn over_the_map(&self) -> bool {
         use Action::*;
@@ -224,6 +230,11 @@ fn whole_notches(turned: &mut i32, notches: f64) -> i32 {
     let whole = *turned / 120;
     *turned %= 120;
     whole
+}
+
+/// Whether a key may switch the input method: a shortcut, or a key that is made for it.
+fn may_switch(sym: Keysym, mods: &ModifiersState) -> bool {
+    !sym.is_modifier_key() && (mods.ctrl || mods.alt || mods.logo || mods.shift && sym == Keysym::space || (0xff20..0xff40).contains(&sym.raw()))
 }
 
 /// One word for the shell, whatever is in it.
@@ -406,6 +417,7 @@ impl Rune {
         let region = match area {
             Area::Pick => String::from("at=$(slurp -d) || exit; set -- -g \"$at\""),
             Area::Screen => String::new(),
+            Area::Window if let Some(menu) = &self.ui.menu => format!("set -- -g '{},{} {}x{}'", menu.rect.loc.x, menu.rect.loc.y, menu.rect.size.w, menu.rect.size.h),
             Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
                 Some(win) => {
                     // without the gap around it
@@ -572,6 +584,19 @@ impl Rune {
 
     fn menu_key(&mut self, key: Key) {
         let Some(menu) = &mut self.ui.menu else { return };
+        match key {
+            Key::Copy | Key::Cut => {
+                if let Some(text) = menu.marked() {
+                    if key == Key::Cut {
+                        menu.put("");
+                    }
+                    self.copy(text.into());
+                }
+                return self.queue_redraw();
+            }
+            Key::Paste => return self.paste_here(),
+            _ => {}
+        }
         let more = if key == Key::More { menu.more() } else { None };
         let key = if key == Key::More { Key::Choose } else { key };
         if let Some(more) = more {
@@ -898,6 +923,10 @@ impl Rune {
                     FilterResult::Forward
                 };
             }
+            // the sign changes while Ctrl is still down; whoever switches has until the line has woken up
+            if sym.is_some_and(|sym| may_switch(sym, mods)) && let Some(line) = &this.lines.ime {
+                line.look();
+            }
             // Ctrl+Alt+F1 only turns into a VT key once the modifiers are applied
             let vt = vt_key(key.modified_sym());
             let away = vt.is_some();
@@ -916,7 +945,7 @@ impl Rune {
             if this.lock.on && !locked && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_))) {
                 if this.lock.gate.is_some() {
                     this.held_keys.insert(code);
-                    return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Gate));
+                    return FilterResult::Intercept(Key::from(*mods, key.modified_sym(), sym).map(Held::Gate));
                 }
                 // the way out if the lock itself has died
                 if action != Some(Action::Lock) || this.lock.surface.as_ref().is_some_and(|s| s.alive()) {
@@ -925,16 +954,18 @@ impl Rune {
             }
             if this.asks.gate.is_some() && !this.lock.on && !locked && !matches!(action, Some(Action::Vt(_) | Action::Volume(_) | Action::Mute | Action::MuteMic | Action::Player(_) | Action::Lock)) {
                 this.held_keys.insert(code);
-                return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Gate));
+                return FilterResult::Intercept(Key::from(*mods, key.modified_sym(), sym).map(Held::Gate));
             }
             if this.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.listening()) && !away && !this.lock.on {
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(key.raw_latin_sym_or_raw_current_sym().map(|sym| Held::Heard(this.mods(*mods), sym)));
             }
-            if this.ui.menu.is_some() && !matches!(action, Some(Action::Vt(_) | Action::Zoom(_) | Action::Apps | Action::Control | Action::Power | Action::Settings | Action::Clips | Action::Page(_) | Action::Quit)) {
+            // the keys of a keyboard that are for sound and light type nothing
+            let over = action.as_ref().is_some_and(|a| a.over_menus() || sym.is_some_and(|s| s.raw() >= 0x1008_0000));
+            if this.ui.menu.is_some() && !over && this.picker().is_none() {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
-                return FilterResult::Intercept(Key::from(*mods, key.modified_sym()).map(Held::Menu));
+                return FilterResult::Intercept(Key::from(*mods, key.modified_sym(), sym).map(Held::Menu));
             }
             // a film may have started meanwhile
             if this.ui.walk.is_some() && this.bar_covered() {
@@ -1145,6 +1176,13 @@ impl Rune {
         }
         if let Some(gate) = &self.asks.gate {
             return Hit::Gate(gate.spot_at(x, y));
+        }
+        if let Some(hit) = self.picker().and_then(|l| {
+            let origin = layer_map_for_output(output).layer_geometry(&l)?.loc;
+            let (surface, offset) = l.surface_under(at - origin.to_f64(), WindowSurfaceType::ALL)?;
+            Some(Hit::App(surface, (origin + offset).to_f64()))
+        }) {
+            return hit;
         }
         // a note may be a warning, or ask about what was just set
         if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
@@ -1360,6 +1398,7 @@ impl Rune {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize | Part::Tab(_)))) => return CursorIcon::Pointer,
+            (None, Hit::Menu(_)) if self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.on_text()) => return CursorIcon::Text,
             (None, Hit::Bar(Some(_)) | Hit::Dock(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_)) | Hit::Gate(Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
@@ -1502,6 +1541,7 @@ impl Rune {
             (Hit::Note(id, part), _) => {
                 self.click_note(*id, if button == LEFT { *part } else { NotePart::Close });
             }
+            (Hit::Menu(_), _) if button == LEFT && self.press_text() => {}
             (Hit::Menu(None), _) => {
                 let at = self.pointer.current_location().to_i32_floor();
                 let Some(menu) = &mut self.ui.menu else { return true };
@@ -1591,6 +1631,19 @@ impl Rune {
             _ => {}
         }
         true
+    }
+
+    /// A press on text that is being written in a menu: it moves the caret, and a second one right after it marks a word.
+    fn press_text(&mut self) -> bool {
+        let (at, now) = (self.pointer.current_location().to_i32_floor::<i32>(), self.time());
+        let again = |(then, x, y, _): &(Duration, i32, i32, u32)| now.saturating_sub(*then) < Duration::from_millis(400) && (x - at.x).abs() < 5 && (y - at.y).abs() < 5;
+        let times = self.text_click.filter(again).map_or(1, |(.., times)| times % 3 + 1);
+        self.text_click = Some((now, at.x, at.y, times));
+        let on_it = self.ui.menu.as_mut().is_some_and(|m| m.press_text(at.x, at.y, times));
+        if on_it {
+            self.queue_redraw();
+        }
+        on_it
     }
 
     fn on_title(&mut self, id: u64, does: TitleDoes) {

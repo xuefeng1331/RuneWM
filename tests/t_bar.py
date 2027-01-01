@@ -1,7 +1,7 @@
 """The bar on every side, its parts, and their menus. The services behind them are played by fakes.py."""
 import subprocess, time
 
-from nest import fakes
+from nest import KEYS, fakes
 
 NEW = "start =\nwallpaper = stars\nsnow = off\nanimations = off\n"
 FULL = ("bar_left = apps workspaces windows\nbar_center = clock\n"
@@ -325,6 +325,16 @@ def test_music_and_letters(n):
     subprocess.run(["busctl", "--user", address, "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "SetCurrentIM", "s", "wubi"], env=n.env, check=True)
     n.keys("ctrl")
     n.until(lambda: wide() > before, "the new sign")
+    # and while Ctrl is still down, as soon as the other key is
+    n.msg("key", KEYS["ctrl"], 1), time.sleep(.3)
+    before = wide()
+    subprocess.run(["busctl", "--user", address, "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "SetCurrentIM", "s", "keyboard-us"], env=n.env, check=True)
+    n.keys("space")
+    n.until(lambda: wide() < before, "the sign to change with Ctrl down")
+    n.msg("key", KEYS["ctrl"], 0)
+    subprocess.run(["busctl", "--user", address, "call", "org.fcitx.Fcitx5", "/controller", "org.fcitx.Fcitx.Controller1", "SetCurrentIM", "s", "wubi"], env=n.env, check=True)
+    n.keys("ctrl")
+    n.until(lambda: wide() == before, "it to go back")
     # the user's own word for it, and only an icon
     before = wide()
     n.msg("do", "set ime_names en EN, wubi five strokes")

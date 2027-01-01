@@ -41,6 +41,8 @@ pub static LEFT: AtomicBool = AtomicBool::new(false);
 pub struct Clips {
     /// the newest first
     all: VecDeque<Arc<str>>,
+    /// as which kind of text the newest can be read, if it is one
+    kind: Option<&'static str>,
     /// where the newest is from, if that was a Wayland app
     source: Option<SelectionSource>,
     /// how often something was copied; an answer to an older one comes too late
@@ -157,16 +159,40 @@ impl Rune {
         self.clips.count += 1;
         self.clips.source = source;
         self.clips.latest = false;
-        if self.clips_most() == 0 || kinds.iter().any(|k| k == SECRET) {
+        self.clips.kind = TEXT.into_iter().find(|t| kinds.iter().any(|k| k == t));
+        if self.clips_most() == 0 || self.clips.kind.is_none() || kinds.iter().any(|k| k == SECRET) {
             return;
         }
-        let Some(kind) = TEXT.iter().find(|t| kinds.iter().any(|k| k == *t)) else { return };
         let count = self.clips.count;
         // smithay takes it only after this
-        self.handle.insert_idle(move |state| if state.clips.count == count { state.read_clip(kind.to_string(), count) });
+        self.handle.insert_idle(move |state| if state.clips.count == count {
+            state.read_clip(|state, text| {
+                let most = state.clips_most();
+                state.clips.keep(text, most);
+                // it was so quick to go that this is all that is left of it
+                state.keep_after_all();
+                state.renew_clips();
+            })
+        });
     }
 
-    fn read_clip(&mut self, kind: String, count: u64) {
+    /// Puts what is in the clipboard where somebody writes in one of our menus.
+    pub fn paste_here(&mut self) {
+        let put = |state: &mut Rune, text: Arc<str>| {
+            if let Some(menu) = &mut state.ui.menu {
+                menu.put(&text);
+                state.queue_redraw();
+            }
+        };
+        match self.own_clip() {
+            Some(text) => put(self, text),
+            None => self.read_clip(put),
+        }
+    }
+
+    /// Asks whoever copied something for the text, and does something with it once it is here.
+    fn read_clip(&mut self, then: impl Fn(&mut Rune, Arc<str>) + 'static) {
+        let (Some(kind), count) = (self.clips.kind.map(String::from), self.clips.count) else { return };
         let Ok((reader, writer)) = std::io::pipe() else { return };
         let from_x11 = self.clips.source.is_none();
         let asked = match &mut self.x11.wm {
@@ -176,11 +202,7 @@ impl Rune {
         let (out, news) = channel::channel::<Vec<u8>>();
         let added = self.handle.insert_source(news, move |event, _, state| {
             if let channel::Event::Msg(data) = event && let Ok(text) = String::from_utf8(data) && state.clips.count == count {
-                let most = state.clips_most();
-                state.clips.keep(text.into(), most);
-                // it was so quick to go that this is all that is left of it
-                state.keep_after_all();
-                state.renew_clips();
+                then(state, text.into());
             }
         });
         if asked && added.is_ok() {
@@ -196,7 +218,7 @@ impl Rune {
     pub fn copy(&mut self, text: Arc<str>) {
         let kinds: Vec<String> = TEXT.iter().map(|t| t.to_string()).collect();
         self.clips.count += 1;
-        self.clips.source = None;
+        (self.clips.source, self.clips.kind) = (None, Some(TEXT[0]));
         if let Some(wm) = &mut self.x11.wm {
             offer(wm, kinds.clone());
         }

@@ -417,7 +417,7 @@ impl Rune {
         gate.close();
         let (now, look) = (self.time(), &self.config.look);
         let there = gate.came.at(now);
-        self.asks.gone = Some((gate, Run::new(now, look.menu_time as u32, look).after(1.0 - there)));
+        self.asks.gone = Some((gate, Run::new(now, look.menu_time as u32, look).after(there)));
         // without an answer it hears that nobody wanted to
         if let Some(question) = self.asks.now.take().filter(|_| right) {
             question.answer.send(());

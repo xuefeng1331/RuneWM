@@ -1568,7 +1568,7 @@ fields! {
     "control_buttons" => look.lists.control.buttons, "control_style" => look.lists.control.style, "control_columns" => look.lists.control.columns,
     "control_width" => look.lists.control.width, "control_notes" => look.lists.control.notes, "control_title" => look.lists.control.title, "control_at" => look.lists.control.at,
     "clock" => look.clock,
-    "dock" => dock.on, "dock_items" => dock.items, "dock_at" => dock.at, "dock_align" => dock.align, "dock_hide" => dock.hide, "dock_hide_after" => dock.hide_after,
+    "dock" => dock.on, "dock_items" => dock.items, "dock_at" => dock.at, "dock_align" => dock.align, "dock_hide" => dock.hide, "dock_open" => dock.comes, "dock_close" => dock.goes, "dock_hide_after" => dock.hide_after,
     "dock_windows" => dock.open, "dock_icons" => dock.icons, "dock_size" => dock.size, "dock_grow" => dock.grow, "dock_space" => dock.space, "dock_gap" => dock.gap,
     "dock_look" => dock.look, "dock_marks" => dock.marks, "dock_names" => dock.names, "dock_start" => dock.start, "dock_again" => dock.again, "dock_counts" => dock.counts,
     "resolution" => screen.resolution, "refresh" => screen.refresh, "scale" => screen.scale, "rotate" => screen.rotate,

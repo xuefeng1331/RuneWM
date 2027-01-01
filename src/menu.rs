@@ -20,6 +20,7 @@ use crate::{
     shell::Wm,
     text::{CH, CW, Fonts, fit, text_cols},
     theme::{ink, mix},
+    typing::{Inks, Typed},
     ui::BarPart,
     ways::Way,
 };
@@ -292,13 +293,21 @@ impl Item {
 pub enum Key {
     Type(char),
     Erase,
+    EraseWord,
     Clear,
     /// all that was typed is marked
     All,
+    /// the caret moves, and what it passes is marked
+    Mark(To),
+    Copy,
+    Cut,
+    Paste,
     Move(i32),
     Tab(i32),
     /// left or right
     Side(i32),
+    /// the same by whole words
+    Word(i32),
     Page(i32),
     Home,
     End,
@@ -309,8 +318,36 @@ pub enum Key {
     Close,
 }
 
+/// Where a caret can go.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum To {
+    Side(i32),
+    Word(i32),
+    Home,
+    End,
+}
+
 impl Key {
-    pub fn from(mods: ModifiersState, sym: Keysym) -> Option<Self> {
+    /// `latin`: what the key is on a Latin keyboard, so Ctrl+C is the same key everywhere.
+    pub fn from(mods: ModifiersState, sym: Keysym, latin: Option<Keysym>) -> Option<Self> {
+        let caret = |to: To| match to {
+            to if mods.shift => Self::Mark(to),
+            To::Side(by) => Self::Side(by),
+            To::Word(by) => Self::Word(by),
+            To::Home => Self::Home,
+            To::End => Self::End,
+        };
+        let aside = |by: i32| caret(if mods.ctrl { To::Word(by) } else { To::Side(by) });
+        if mods.ctrl && !mods.alt && !mods.logo {
+            match latin.unwrap_or(sym) {
+                Keysym::a => return Some(Self::All),
+                Keysym::c | Keysym::Insert => return Some(Self::Copy),
+                Keysym::x => return Some(Self::Cut),
+                Keysym::v => return Some(Self::Paste),
+                Keysym::u => return Some(Self::Clear),
+                _ => {}
+            }
+        }
         Some(match sym {
             Keysym::Escape => Self::Close,
             Keysym::Menu => Self::More,
@@ -319,25 +356,34 @@ impl Key {
             Keysym::Up => Self::Move(-1),
             Keysym::ISO_Left_Tab => Self::Tab(-1),
             Keysym::Down => Self::Move(1),
-            Keysym::Left => Self::Side(-1),
-            Keysym::Right => Self::Side(1),
+            Keysym::Left => aside(-1),
+            Keysym::Right => aside(1),
             Keysym::Tab => Self::Tab(if mods.shift { -1 } else { 1 }),
-            Keysym::Home => Self::Home,
-            Keysym::End => Self::End,
+            Keysym::Home => caret(To::Home),
+            Keysym::End => caret(To::End),
+            Keysym::Insert if mods.shift => Self::Paste,
             Keysym::Delete => Self::Delete,
             Keysym::Page_Up => Self::Page(-1),
             Keysym::Page_Down => Self::Page(1),
-            Keysym::BackSpace if mods.ctrl => Self::Clear,
+            Keysym::BackSpace if mods.ctrl => Self::EraseWord,
             Keysym::BackSpace => Self::Erase,
-            Keysym::u if mods.ctrl => Self::Clear,
-            Keysym::a if mods.ctrl => Self::All,
             _ if mods.ctrl || mods.alt || mods.logo => return None,
             _ => Self::Type(sym.key_char().filter(|c| !c.is_control())?),
         })
     }
 
     pub fn repeats(self) -> bool {
-        !matches!(self, Self::Choose | Self::More | Self::Close)
+        !matches!(self, Self::Choose | Self::More | Self::Close | Self::Copy | Self::Cut)
+    }
+
+    /// What it means where nothing is written: Shift and Ctrl change nothing there.
+    pub fn plain(self) -> Self {
+        match self {
+            Self::Word(by) | Self::Mark(To::Side(by) | To::Word(by)) => Self::Side(by),
+            Self::Mark(To::Home) => Self::Home,
+            Self::Mark(To::End) => Self::End,
+            key => key,
+        }
     }
 }
 
@@ -347,7 +393,7 @@ const SETTLES: Duration = Duration::from_millis(400);
 pub struct Menu {
     pub kind: Kind,
     title: String,
-    query: String,
+    query: Typed,
     items: Vec<Item>,
     /// what matches the query, as places in `items`
     shown: Vec<usize>,
@@ -382,6 +428,8 @@ pub struct Menu {
     pub button: Option<Px>,
     /// a line that is being pulled
     pulls: Option<usize>,
+    /// the mouse is marking text
+    marks: bool,
     /// what was where before the lines changed, and when that was
     before: (Vec<(Px, String)>, Duration),
     flow: Option<Flow>,
@@ -402,9 +450,9 @@ impl Menu {
         let rim = frame::rim(look);
         let base = items.len();
         let mut menu = Self {
-            kind, title: title.into(), query: String::new(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
+            kind, title: title.into(), query: Typed::default(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
-            rect: px(0, 0, width, 0), rim, head: HEAD, anchor: None, button: None, pulls: None, before: Default::default(), flow: None,
+            rect: px(0, 0, width, 0), rim, head: HEAD, anchor: None, button: None, pulls: None, marks: false, before: Default::default(), flow: None,
             picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
         };
         menu.search();
@@ -656,7 +704,7 @@ impl Menu {
         let (was, before) = (self.laid(), (self.seen_rows(), self.rect));
         // whatever is marked stays marked, even if others came or went above it
         let marked = self.items.get(self.at).map(|i| (i.label.clone(), i.form == Form::Line));
-        let (at, top, wrote) = (self.at, self.top, self.asks_for_text());
+        let (at, top, wrote) = (self.at, self.top, self.written().is_some());
         (self.title, self.items) = (title, items);
         self.shown = (0..self.items.len()).collect();
         self.lay(self.wide, screen);
@@ -784,7 +832,8 @@ impl Menu {
 
     /// What was typed may be more than a name.
     fn made_of_query(&self) -> Vec<Item> {
-        let (query, set) = (self.query.trim(), &self.set);
+        let (query, set) = (self.query.text(), &self.set);
+        let query = query.trim();
         let line = |icon, label: String, note: &str, choice| Item { icon, ..Item::new(label, note, choice) };
         let run = |command: &str| [
             line('\u{f040a}', command.into(), "run", Choice::Run(command.into())),
@@ -813,15 +862,16 @@ impl Menu {
         if self.kind == Kind::Apps {
             self.items.truncate(self.base);
             let made = self.made_of_query();
-            if !made.is_empty() || self.query.starts_with('>') && self.set.apps_commands {
+            if !made.is_empty() || self.query.text().starts_with('>') && self.set.apps_commands {
                 self.shown = (self.base..self.base + made.len()).collect();
                 self.items.extend(made);
                 (self.at, self.top) = (0, 0);
                 return self.mark(0);
             }
         }
+        let query = self.query.text();
         let mut hits: Vec<(u8, usize)> = self.items.iter().enumerate()
-            .filter_map(|(i, item)| Some((apps::rank(&item.label, &item.words, &self.query)?, i)))
+            .filter_map(|(i, item)| Some((apps::rank(&item.label, &item.words, &query)?, i)))
             .collect();
         // stable, so equal matches stay in their order
         hits.sort_by_key(|(rank, _)| *rank);
@@ -890,12 +940,10 @@ impl Menu {
         if let Some(panel) = &mut self.panel {
             return panel.key(key);
         }
+        let writes = self.writes();
+        let key = if writes { key } else { key.plain() };
         match key {
-            Key::Type(c) if self.sifts() => {
-                self.query.push(c);
-                self.search();
-            }
-            Key::Type(c) if self.asks_for_text() => self.query.push(c),
+            Key::Type(_) | Key::Erase | Key::EraseWord | Key::Clear | Key::All | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End if writes => self.write(|line| { line.key(key); }),
             // the first letter of a choice, and again for the next one with it
             Key::Type(c) if self.kind == Kind::Power => {
                 let begins = |line: &usize| self.item(*line).is_some_and(|i| i.label.to_lowercase().starts_with(c.to_ascii_lowercase()));
@@ -904,16 +952,9 @@ impl Menu {
                     self.mark(line);
                 }
             }
-            Key::Erase if !self.sifts() => { self.query.pop(); }
-            Key::Clear if !self.sifts() => self.query.clear(),
-            Key::Erase if self.query.pop().is_some() => self.search(),
-            Key::Clear if !self.query.is_empty() => {
-                self.query.clear();
-                self.search();
-            }
-            Key::Delete => return match self.item(self.at)?.choice.clone() {
-                Choice::Clip(text) => Some(Choice::Forget(Some(text))),
-                _ => None,
+            Key::Delete => match self.item(self.at).map(|i| i.choice.clone()) {
+                Some(Choice::Clip(text)) => return Some(Choice::Forget(Some(text))),
+                _ => self.write(|line| { line.key(key); }),
             },
             Key::Move(by) => self.step_down(by),
             Key::Tab(by) => self.step(by),
@@ -921,7 +962,7 @@ impl Menu {
             Key::Side(by) => match self.item(self.at) {
                 Some(Item { form: Form::Slide(now), choice, .. }) => return Self::slid(choice, now + 5 * by),
                 Some(Item { form: Form::Tile(_) | Form::Button, .. }) => self.step(by),
-                _ => {}
+                _ => self.write(|line| { line.key(key); }),
             },
             Key::Type(' ') if !self.places.is_empty() => return self.take(),
             Key::Page(by) => self.mark((self.at as i32 + by * self.rows as i32).max(0) as usize),
@@ -942,13 +983,57 @@ impl Menu {
         self.shown.iter().position(|i| matches!(self.items[*i].form, Form::Secret | Form::Write))
     }
 
-    fn asks_for_text(&self) -> bool {
-        self.written().is_some()
+    fn writes(&self) -> bool {
+        self.sifts() || self.written().is_some()
     }
 
     /// Lets the user type, with this to begin with.
     pub fn ask_for_text(&mut self, before: &str) {
-        self.query = before.into();
+        self.query = Typed::new(before);
+    }
+
+    /// Changes what is typed, and looks for it.
+    fn write(&mut self, change: impl FnOnce(&mut Typed)) {
+        self.query.secret = self.written().is_some_and(|line| self.item(line).is_some_and(|i| i.form == Form::Secret));
+        let before = self.query.text();
+        change(&mut self.query);
+        if self.sifts() && self.query.text() != before {
+            self.search();
+        }
+    }
+
+    /// What is marked where somebody writes.
+    pub fn marked(&self) -> Option<String> {
+        match &self.panel {
+            Some(panel) => panel.marked(),
+            None => self.query.marked(),
+        }
+    }
+
+    /// Puts a text where somebody writes, in place of what is marked. It goes nowhere if nobody does.
+    pub fn put(&mut self, text: &str) {
+        if let Some(panel) = &mut self.panel {
+            panel.put(text);
+        } else if self.writes() {
+            self.write(|line| line.put(text));
+        }
+    }
+
+    /// A press on the text that is being written, at a pixel of the screen. The second one marks a word, the third one all of it.
+    pub fn press_text(&mut self, x: i32, y: i32, times: u32) -> bool {
+        let (left, top) = self.inside();
+        let (x, y) = (x - left, y - top);
+        if let Some(panel) = &mut self.panel {
+            return panel.press_text((x, y), times);
+        }
+        let on_it = if self.sifts() { self.head == HEAD && (0..HEAD).contains(&y) } else {
+            self.written().and_then(|line| line.checked_sub(self.top)).is_some_and(|row| row < self.rows && self.spot(row).contains((x, y)))
+        };
+        if on_it {
+            self.query.press(x, times);
+            self.marks = true;
+        }
+        on_it
     }
 
     fn slid(choice: &Choice, to: i32) -> Option<Choice> {
@@ -976,7 +1061,7 @@ impl Menu {
         let item = self.item(self.at).filter(|i| i.can_be_marked())?;
         match (&item.form, &item.choice) {
             (Form::Slide(_), Choice::Act(act)) => act.other().map(Choice::Act),
-            (Form::Secret | Form::Write, Choice::Act(act)) => Some(Choice::Act(act.with(&self.query))),
+            (Form::Secret | Form::Write, Choice::Act(act)) => Some(Choice::Act(act.with(&self.query.text()))),
             (_, choice) => Some(choice.clone()),
         }
     }
@@ -1052,13 +1137,17 @@ impl Menu {
         if let Some(panel) = &mut self.panel {
             return panel.pull(x);
         }
+        if self.marks {
+            self.query.point(x, true);
+            return None;
+        }
         let (track, Item { form: Form::Slide(now), choice, .. }) = (self.track(), self.item(self.pulls?)?) else { return None };
         let to = ((x - track.loc.x) * 100 / track.size.w).clamp(0, 100);
         if to == *now { None } else { Self::slid(choice, to) }
     }
 
     pub fn release(&mut self) {
-        self.pulls = None;
+        (self.pulls, self.marks) = (None, false);
         if let Some(panel) = &mut self.panel {
             panel.release();
         }
@@ -1088,7 +1177,7 @@ impl Menu {
         let texts: Vec<_> = lines.iter().map(|(place, item, at)| (place, item.form, item.icon, &item.label, &item.note, at.loc.x, at.loc.y)).collect();
         let high = self.shown(now).size.h;
         let place = (mark.loc.x, mark.loc.y, self.rect.size.w, high);
-        let what = (look.stamp, &self.query, &self.title, self.at, place, texts, self.shown.len(), self.rows, self.icons.len(), self.sure);
+        let what = (look.stamp, self.query.state(), &self.title, self.at, place, texts, self.shown.len(), self.rows, self.icons.len(), self.sure);
         picture.show(what, || {
             let inside = self.paint(&lines, high - 2 * self.rim.1, mark, look, fonts);
             frame::framed(inside, &self.title, None, look, fonts)
@@ -1208,13 +1297,8 @@ impl Menu {
             let count = (0..self.shown.len()).filter(|i| self.item(*i).is_some_and(|i| !matches!(i.choice, Choice::Forget(_)))).count().to_string();
             let end = right - text_cols(&count) * CW;
             c.text(fonts, end, y, &count, t.dim, false);
-            // the end of a long search is what matters
-            let mut tail = self.query.as_str();
-            while text_cols(tail) > (end - left) / CW - 6 {
-                tail = &tail[tail.chars().next().map_or(0, char::len_utf8)..];
-            }
-            let x = c.text(fonts, left + 32, y, tail, t.text, true);
-            c.round(px(x + 1, y + 1, 2, CH - 2), 1, t.accent);
+            let inks = Inks { text: t.text, marked: mix(t.background, t.accent, 0.35), caret: t.accent };
+            let x = self.query.paint(&mut c, fonts, (left + 32, y), (end - left) / CW - 5, &inks, true);
             if self.query.is_empty() && self.kind == Kind::Apps {
                 c.text(fonts, x + 6, y, &fit(&crate::stats::filled(&self.set.apps_prompt), (end - x) / CW - 2), t.dim, false);
             }
@@ -1225,16 +1309,16 @@ impl Menu {
             c.rect(px(PAD, HEAD - 5, w - 2 * PAD, 1), t.line);
         }
 
-        let query = if self.sifts() { self.query.trim().to_lowercase() } else { String::new() };
+        let query = if self.sifts() { self.query.text().trim().to_lowercase() } else { String::new() };
         // names begin at the same place, whether they have a picture or not
         let icons = self.items.iter().any(|i| i.icon != ' ');
         let icons = icons || !self.cards() && self.items.iter().any(|i| i.tile.is_some());
-        if self.shown.is_empty() && !self.query.starts_with('>') {
+        if self.shown.is_empty() && !self.query.text().starts_with('>') {
             let says = match self.kind {
-                Kind::Apps => format!("No app is called {}", self.query.trim()),
+                Kind::Apps => format!("No app is called {}", self.query.text().trim()),
                 Kind::Windows => "No window is open".into(),
                 Kind::Clips if self.items.is_empty() => "Nothing was copied yet".into(),
-                Kind::Clips => format!("Nothing you copied has {}", self.query.trim()),
+                Kind::Clips => format!("Nothing you copied has {}", self.query.text().trim()),
                 _ => String::new(),
             };
             let says = fit(&says, (right - left) / CW);
@@ -1326,14 +1410,8 @@ impl Menu {
             if matches!(item.form, Form::Secret | Form::Write) {
                 let x = c.text(fonts, from, y, &item.label, front, on) + CW;
                 c.rect(px(x, y + CH + 2, right - x, 1), if lit { front } else { t.accent });
-                let room = ((right - x) / CW - 1).max(1) as usize;
-                let mut says = if item.form == Form::Write { self.query.clone() } else { "•".repeat(self.query.chars().count()) };
-                // the end is where the typing is
-                while text_cols(&says) > room as i32 {
-                    says.remove(0);
-                }
-                let x = c.text(fonts, x, y, &says, front, false);
-                c.rect(px(x + 1, y + 1, 2, CH - 2), if lit { front } else { t.accent });
+                let inks = Inks { text: front, marked: mix(if lit { t.accent } else { t.surface }, if lit { front } else { t.accent }, 0.35), caret: if lit { front } else { t.accent } };
+                self.query.paint(&mut c, fonts, (x, y), (right - x) / CW, &inks, false);
                 continue;
             }
             let switch = match item.form { Form::Switch(true) => "[■]", Form::Switch(false) => "[ ]", _ => "" };
@@ -1376,7 +1454,7 @@ impl Menu {
 
     /// What it says, line by line, each with its middle on screen; the first is the search or the title.
     pub fn lines(&self) -> Vec<(i32, i32, String)> {
-        let head = if self.sifts() { format!("> {}", self.query) } else { self.title.clone() };
+        let head = if self.sifts() { format!("> {}", self.query.text()) } else { self.title.clone() };
         let (left, top) = self.inside();
         let at = |r: Px| (left + r.loc.x + r.size.w / 2, top + r.loc.y + r.size.h / 2);
         let mut out = vec![(self.rect.loc.x + self.rect.size.w / 2, if self.head == HEAD { top + HEAD / 2 } else { self.rect.loc.y + CH / 2 }, head)];
@@ -1394,8 +1472,8 @@ impl Menu {
             let state = match item.form {
                 Form::Switch(on) => if on { "on".into() } else { "off".into() },
                 Form::Tile(Some(on)) => if on { "[on]".into() } else { "[off]".into() },
-                Form::Secret => "•".repeat(self.query.chars().count()),
-                Form::Write => self.query.clone(),
+                Form::Secret => "•".repeat(self.query.text().chars().count()),
+                Form::Write => self.query.text(),
                 Form::Week(Some(day)) => format!("today {day}"),
                 Form::Slide(level) => {
                     let track = self.track();

@@ -290,6 +290,27 @@ def test_screenshots(n):
     n.keys("esc")
     time.sleep(.3)
     assert len(list(folder.glob("*"))) == 3 and not notes(n)
+    # the settings can be in a picture, too: all of the screen, only them, and a part that goes over them
+    n.keys("super", "comma")
+    n.until(lambda: n.menu(), "the settings")
+    n.still()
+    x, y, w, h = map(int, n.raw_line("menu")[2:])
+    n.keys("shift", "sysrq")
+    assert newest(4).startswith("1920 1080") and n.menu()
+    n.keys("ctrl", "sysrq")
+    assert newest(5).startswith(f"{w} {h} "), (w, h)
+    n.keys("sysrq")
+    time.sleep(.6)
+    n.drag((x + 50, y + 50), (x + 350, y + 250))
+    assert newest(6).startswith("301 201 "), "a part of the settings"
+    # Escape is for the one who asks for the part, and the next one for the settings
+    n.keys("sysrq")
+    time.sleep(.6)
+    n.keys("esc")
+    time.sleep(.3)
+    assert n.menu() and len(list(folder.glob("*"))) == 6
+    n.keys("esc")
+    n.until(lambda: not n.menu(), "the settings to close")
     n.keys("q")
     n.until(lambda: any("down q" in n.heard(t) for t in "ab"), "the keyboard to be back")
 

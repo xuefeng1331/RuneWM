@@ -85,6 +85,8 @@ pub struct Desk {
     /// nothing covers it, and since when that is so
     pub open: bool,
     faded: Option<Run>,
+    /// the workspace they come or go with, while one turns into another
+    pub with: Option<usize>,
     /// drawings of the user's own: what they are for, and four lines
     art: Vec<(Vec<String>, [String; 4])>,
     art_file: String,
@@ -501,7 +503,7 @@ impl Rune {
         if away != self.desk.away.0 {
             let now = self.time();
             let there = self.desk.away.1.map_or(1.0, |run| run.at(now));
-            self.desk.away = (away, Some(Run::new(now, 180, &self.config.look).after(1.0 - there)));
+            self.desk.away = (away, Some(Run::new(now, 180, &self.config.look).after(there)));
         }
         if self.desk.offers && !matches!(below, Hit::App(..)) {
             self.cursor_status = CursorImageStatus::Named(CursorIcon::Grabbing);
@@ -795,7 +797,10 @@ impl Rune {
 
     /// Paints what is new on the desktop. Tells whether something moves.
     pub fn ready_desk(&mut self, now: Duration) -> bool {
-        let open = !self.wm.visible().iter().any(|w| !w.floating || w.maximized || w.fullscreen);
+        let covers = |all: Vec<&crate::shell::Win>| all.iter().any(|w| !w.floating || w.maximized || w.fullscreen);
+        let open = !covers(self.wm.visible());
+        // where one workspace turns into another, the icons are a part of the one that shows them, and come or go with it
+        self.desk.with = self.wm.turns(now).filter(|old| covers(self.wm.stack(*old, false)) == open).map(|old| if open { self.wm.ws } else { old });
         if open != self.desk.open {
             self.desk.open = open;
             // one after the other takes longer, but only on the way in
@@ -807,8 +812,9 @@ impl Rune {
                 self.desk.held = None;
             }
         }
-        self.desk.faded.take_if(|run| run.over(now));
-        if !self.desk.open && self.desk.faded.is_none() {
+        let joins = self.desk.with.is_some();
+        self.desk.faded.take_if(|run| joins || run.over(now));
+        if !self.desk.open && self.desk.faded.is_none() && !joins {
             return false;
         }
         let room = self.desk_room();
@@ -892,7 +898,7 @@ impl Desk {
     /// Puts everything on the screen, the front first.
     pub fn draw(&mut self, renderer: &mut GlesRenderer, config: &Config, room: Px, pointer: Point<i32, Logical>, now: Duration, out: &mut Vec<Elem>) {
         let t = self.faded.map_or(1.0, |run| run.eased(now));
-        let alpha = if self.open { t } else { 1.0 - t };
+        let alpha = if self.open || self.with.is_some() { t } else { 1.0 - t };
         if alpha <= 0.0 {
             return;
         }

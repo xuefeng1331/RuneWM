@@ -22,6 +22,7 @@ use crate::{
     stats::clock,
     text::{CH, CW, Fonts, Rgb, char_cols, fit, text_cols},
     theme::{self, ink, mix},
+    typing::{Inks, Typed},
 };
 
 /// a line without a description
@@ -31,6 +32,8 @@ const PAD: i32 = 12;
 /// the part of a line that changes the setting
 const CONTROL: i32 = 340;
 const BUTTON: i32 = 28;
+/// from the edge of a field to its text
+const FIELD: i32 = 9;
 /// where a number is written, right of its track
 const COUNT: i32 = 104;
 /// one line of a list to pick from
@@ -114,6 +117,7 @@ enum Spot {
     Top(&'static str),
     /// one of the looks
     Look(usize),
+    Search,
 }
 
 /// How pictures look and where they are stands beside them in the gallery, not further down.
@@ -121,24 +125,25 @@ const WITH_PAPERS: [&str; 2] = ["wallpaper_as", "picture_folder"];
 
 /// Text that is being typed, for the marked line.
 struct Edit {
-    text: Vec<char>,
-    at: usize,
+    line: Typed,
     /// what a shortcut does, not its keys
     what: bool,
     /// nothing was typed yet
     fresh: bool,
-    /// all of it is marked, so the first letter takes its place
-    all: bool,
+    /// there is a sign at the end that closes the list again
+    lists: bool,
 }
 
 impl Edit {
     fn new(text: &str, what: bool) -> Self {
-        let text: Vec<char> = text.chars().collect();
-        Self { at: text.len(), text, what, fresh: true, all: false }
+        Self { line: Typed::new(text), what, fresh: true, lists: false }
     }
 
-    fn text(&self) -> String {
-        self.text.iter().collect()
+    /// All of it is marked, so the first letter takes its place.
+    fn whole(text: &str, lists: bool) -> Self {
+        let mut new = Self { lists, ..Self::new(text, false) };
+        new.line.mark_all();
+        new
     }
 }
 
@@ -236,7 +241,11 @@ pub struct Panel {
     /// the app that was in front, for a rule about it
     app: String,
     page: usize,
-    query: String,
+    query: Typed,
+    /// the search was clicked, so the arrows are for it
+    seeks: bool,
+    /// the mouse is marking text
+    marks: bool,
     rows: Vec<Row>,
     at: usize,
     top: usize,
@@ -282,7 +291,7 @@ impl Panel {
         let mut panel = Self {
             config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), me: Me::default(), lists: Default::default(), app,
             looks: Vec::new(), ours: 0, worn: None, look: 0, all: false, small: Default::default(), wanted: Default::default(),
-            page: 0, query: String::new(), rows: Vec::new(), at: 0, top: 0,
+            page: 0, query: Typed::default(), seeks: false, marks: false, rows: Vec::new(), at: 0, top: 0,
             edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(config, room), spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
@@ -494,7 +503,7 @@ impl Panel {
         // what was changed is always there to be found again
         let smith = |s: &Setting| (c.runesmith || !s.expert || self.changed(s)) && (!Me::knows(s.key) || self.me.can(s.key));
         let mut rows = Vec::new();
-        let query = self.query.trim().to_lowercase();
+        let query = self.query.text().trim().to_lowercase();
         if self.mixing.is_some() {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
@@ -755,6 +764,7 @@ impl Panel {
     fn go(&mut self, page: usize) {
         self.page = page % PAGES.len();
         self.query.clear();
+        self.seeks = false;
         (self.at, self.top, self.mixing, self.edit, self.pick, self.listen, self.says) = (0, 0, None, None, None, None, None);
         self.all = false;
         if self.on_looks() || self.on_papers() {
@@ -799,6 +809,18 @@ impl Panel {
         let track = (c.size.w - count - 2 * BUTTON).max(CW) / CW * CW;
         let at = |x: i32, w: i32| px(c.loc.x + x, c.loc.y, w, c.size.h);
         [at(0, BUTTON), at(BUTTON, track), at(BUTTON + track, BUTTON), at(c.size.w - count, count)]
+    }
+
+    /// Where the value of a setting is. A long text has all the room beside its name.
+    fn place(&self, s: &Setting, r: Px) -> Px {
+        let c = Self::control(r);
+        let needs = (text_cols(&self.value(s)) + 2) * CW + 18;
+        if !matches!(s.what, What::Text | What::Lines) || needs <= c.size.w {
+            return c;
+        }
+        let end = c.loc.x + c.size.w;
+        let wide = needs.min(end - r.loc.x - 12 - (text_cols(s.name) + 2) * CW).max(c.size.w);
+        px(end - wide, c.loc.y, wide, c.size.h)
     }
 
     /// what is picked, between its two arrows
@@ -847,9 +869,19 @@ impl Panel {
     fn typing_at(&self) -> Px {
         let r = self.line(self.at);
         match &self.rows[self.at] {
-            Row::One(_) => Self::control(r),
+            Row::One(s) => self.place(s, r),
             Row::Bind(..) | Row::Line(..) => self.wide_field(self.at, r),
             _ => px(r.loc.x + 6, r.loc.y + 4, r.size.w - 14, ROW - 8),
+        }
+    }
+
+    /// The field that is being written in. Some have buttons at their ends.
+    fn field_at(&self) -> Px {
+        match &self.rows[self.at] {
+            Row::One(Setting { what: What::Number(..), .. }) => Self::number(self.line(self.at))[3],
+            Row::One(Setting { what: What::Text | What::Lines | What::Colour, .. }) => self.typing_at(),
+            Row::One(_) => Self::between(self.line(self.at)),
+            _ => self.typing_at(),
         }
     }
 
@@ -872,6 +904,7 @@ impl Panel {
         let mut spots: Vec<(Px, Spot)> = (0..PAGES.len()).map(|i| (self.tab(i), Spot::Page(i))).collect();
         spots.extend(self.tops().into_iter().map(|(s, r)| (r, Spot::Top(s.key))));
         spots.push((self.reset_at(), Spot::Reset));
+        spots.extend(self.search_at().map(|r| (r, Spot::Search)));
         for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let r = self.line(i);
             let c = Self::control(r);
@@ -888,7 +921,7 @@ impl Panel {
                             let [less, track, more, count] = Self::number(r);
                             spots.extend([(less, Spot::Less(i)), (track, Spot::Track(i)), (more, Spot::More(i)), (count, Spot::Field(i))]);
                         }
-                        What::Text | What::Colour | What::Lines => spots.push((c, Spot::Field(i))),
+                        What::Text | What::Colour | What::Lines => spots.push((self.place(s, r), Spot::Field(i))),
                         _ => spots.extend([(Self::between(r), Spot::Field(i)), (end(false), Spot::Less(i)), (end(true), Spot::More(i))]),
                     }
                 }
@@ -973,6 +1006,14 @@ impl Panel {
         if self.edit.is_some() {
             return self.typed(key);
         }
+        if self.pick.is_none() && self.for_search(key) {
+            if self.query.key(key) == Some(true) {
+                self.sought();
+            }
+            return None;
+        }
+        let key = key.plain();
+        self.seeks = false;
         if let Some(pick) = &mut self.pick {
             match key {
                 Key::Move(by) => pick.step(by),
@@ -1010,22 +1051,88 @@ impl Panel {
                 self.mark_look(to);
             }
             Key::Side(by) => return self.turn(self.at, by),
-            Key::Type(' ') if self.query.is_empty() => return self.press(self.at),
-            Key::Choose => return self.press(self.at),
+            Key::Type(' ') | Key::Choose => return self.press(self.at),
             Key::Delete => return self.undo(self.at),
-            Key::Type(c) if self.mixing.is_none() => {
-                self.query.push(c);
-                (self.at, self.top) = (0, 0);
-                self.fill();
-            }
-            Key::Erase | Key::Clear if !self.query.is_empty() => {
-                if key == Key::Clear { self.query.clear() } else { self.query.pop(); }
-                (self.at, self.top) = (0, 0);
-                self.fill();
-            }
             _ => {}
         }
         None
+    }
+
+    /// Whether a key is for the search. The arrows are only after a click on it, as they also turn what is marked.
+    fn for_search(&self, key: Key) -> bool {
+        let empty = self.query.is_empty();
+        self.mixing.is_none() && match key {
+            Key::Type(c) => c != ' ' || !empty,
+            Key::Erase | Key::EraseWord | Key::Clear | Key::All => !empty,
+            Key::Side(_) | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End | Key::Delete => self.seeks && !empty,
+            _ => false,
+        }
+    }
+
+    /// Something else is in the search.
+    fn sought(&mut self) {
+        (self.at, self.top) = (0, 0);
+        self.fill();
+    }
+
+    /// What is marked where somebody writes.
+    pub fn marked(&self) -> Option<String> {
+        self.edit.as_ref().map_or(&self.query, |e| &e.line).marked()
+    }
+
+    /// Puts a text where somebody writes, in place of what is marked.
+    pub fn put(&mut self, text: &str) {
+        self.stamp += 1;
+        self.says = None;
+        if let Some(edit) = &mut self.edit {
+            edit.line.put(text);
+            self.wrote();
+        } else if self.pick.is_none() && self.listen.is_none() && self.mixing.is_none() {
+            self.query.put(text);
+            self.sought();
+        }
+    }
+
+    /// A press on text that is being written already.
+    pub fn press_text(&mut self, at: (i32, i32), times: u32) -> bool {
+        let field = self.edit.as_ref().map(|e| (self.field_at(), e.lists));
+        // its list may lie over something else, but never over the field
+        let line = match (&mut self.edit, field) {
+            (Some(edit), Some((r, lists))) => Some(&mut edit.line).filter(|_| r.contains(at) && !(lists && at.0 >= r.loc.x + r.size.w - 3 * CW)),
+            _ if self.pick.is_none() && self.hot == Some(Spot::Search) => {
+                (self.seeks, self.listen) = (true, None);
+                Some(&mut self.query)
+            }
+            _ => None,
+        };
+        let Some(line) = line else { return false };
+        line.press(at.0, times);
+        self.marks = true;
+        self.stamp += 1;
+        true
+    }
+
+    /// Whether the mouse is where something can be written.
+    pub fn on_text(&self) -> bool {
+        match self.hot {
+            Some(Spot::Search) => true,
+            Some(Spot::Field(i)) => match self.rows.get(i) {
+                Some(Row::One(s)) => matches!(s.what, What::Text | What::Lines) || self.edit.is_some() && i == self.at,
+                Some(Row::Line(..)) => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// What was typed looks for something to pick.
+    fn wrote(&mut self) {
+        let Some(edit) = &mut self.edit else { return };
+        edit.fresh = false;
+        if let Some(pick) = &mut self.pick {
+            pick.look_for(&edit.line.text());
+        }
+        self.lay();
     }
 
     /// Marks one of the looks, and its line.
@@ -1047,28 +1154,13 @@ impl Panel {
             self.lay();
             return None;
         }
-        let edit = self.edit.as_mut()?;
-        let types = matches!(key, Key::Type(_) | Key::Erase | Key::Delete | Key::Clear);
-        edit.fresh &= !types;
-        if std::mem::take(&mut edit.all) && types {
-            edit.text.clear();
-            edit.at = 0;
+        if let Some(wrote) = self.edit.as_mut()?.line.key(key) {
+            if wrote {
+                self.wrote();
+            }
+            return None;
         }
         match key {
-            Key::Type(c) => {
-                edit.text.insert(edit.at, c);
-                edit.at += 1;
-            }
-            Key::Erase if edit.at > 0 => {
-                edit.at -= 1;
-                edit.text.remove(edit.at);
-            }
-            Key::Delete if edit.at < edit.text.len() => { edit.text.remove(edit.at); }
-            Key::Clear => { edit.text.drain(..std::mem::take(&mut edit.at)); }
-            Key::Side(by) => edit.at = (edit.at as i32 + by).clamp(0, edit.text.len() as i32) as usize,
-            Key::Home => edit.at = 0,
-            Key::End => edit.at = edit.text.len(),
-            Key::All => (edit.at, edit.all) = (edit.text.len(), !edit.text.is_empty()),
             Key::Choose => return self.commit(),
             Key::Move(by) => {
                 let done = self.commit();
@@ -1078,13 +1170,6 @@ impl Panel {
                 return done;
             }
             _ => {}
-        }
-        if types {
-            let text = edit.text();
-            if let Some(pick) = &mut self.pick {
-                pick.look_for(&text);
-            }
-            self.lay();
         }
         None
     }
@@ -1335,7 +1420,11 @@ impl Panel {
                     self.stay();
                 }
                 What::Switch => return self.turn(i, 1),
-                What::Number(..) | What::Text | What::Colour | What::Lines => {
+                What::Number(..) | What::Colour => {
+                    self.edit = Some(Edit::whole(&self.value(s), false));
+                    self.lay();
+                }
+                What::Text | What::Lines => {
                     self.edit = Some(Edit::new(&self.value(s), false));
                     self.lay();
                 }
@@ -1343,7 +1432,7 @@ impl Panel {
                     let (all, now) = (self.choices(s), self.value(s));
                     let now = self.place_of(&all, s, &now).map_or(now, |at| all[at].0.clone());
                     if s.what.can_be_written() {
-                        self.edit = Some(Edit { all: true, ..Edit::new(&now, false) });
+                        self.edit = Some(Edit::whole(&now, true));
                     }
                     self.offer(all, &now);
                 }
@@ -1442,7 +1531,7 @@ impl Panel {
     fn commit(&mut self) -> Option<Choice> {
         let picked = self.pick.as_ref().and_then(|p| p.all.get(*p.shown.get(p.at?)?)).map(|(value, _)| value.clone());
         let what = self.edit.as_ref().is_some_and(|e| e.what);
-        let Some(text) = picked.or_else(|| Some(self.edit.as_ref()?.text().trim().to_string())) else {
+        let Some(text) = picked.or_else(|| Some(self.edit.as_ref()?.line.text().trim().to_string())) else {
             // a list with nothing marked in it
             self.pick = None;
             self.lay();
@@ -1556,14 +1645,19 @@ impl Panel {
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
                     Spot::Look(n) => self.mark_look(n),
-                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset => {}
+                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset | Spot::Search => {}
                     Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) => self.mark(i, 1),
                 }
                 return done;
             }
         }
         self.listen = None;
+        self.seeks = spot == Spot::Search;
         match spot {
+            Spot::Search => {
+                self.query.point(x, false);
+                self.marks = true;
+            }
             Spot::Page(i) => self.go(i),
             Spot::Row(i) => self.mark(i, 1),
             Spot::Reset => self.offer_resets(),
@@ -1577,7 +1671,18 @@ impl Panel {
                 self.pulls = Some(i);
                 return self.pull(x);
             }
-            Spot::Field(i) | Spot::Press(i) => return self.press(i),
+            Spot::Field(i) | Spot::Press(i) => {
+                let done = self.press(i);
+                // the caret is where the click was
+                let plain = match self.rows.get(i) { Some(Row::One(s)) => matches!(s.what, What::Text | What::Lines), row => matches!(row, Some(Row::Line(..))) };
+                let from = self.typing_at().loc.x + FIELD;
+                if let Some(edit) = self.edit.as_mut().filter(|_| plain) {
+                    edit.line.begins_at(from);
+                    edit.line.point(x, false);
+                    self.marks = true;
+                }
+                return done;
+            }
             Spot::Look(n) => {
                 self.mark_look(n);
                 return self.press(self.at);
@@ -1597,6 +1702,11 @@ impl Panel {
 
     /// The mouse moves while it holds a track; `x` counts from the left of the panel.
     pub fn pull(&mut self, x: i32) -> Option<Choice> {
+        if self.marks {
+            self.edit.as_mut().map_or(&mut self.query, |e| &mut e.line).point(x, true);
+            self.stamp += 1;
+            return None;
+        }
         let i = self.pulls.filter(|i| *i < self.rows.len())?;
         let r = self.line(i);
         let part = |track: Px| ((x - track.loc.x) as f32 / (track.size.w - 1).max(1) as f32).clamp(0.0, 1.0);
@@ -1616,7 +1726,7 @@ impl Panel {
     }
 
     pub fn release(&mut self) {
-        self.pulls = None;
+        (self.pulls, self.marks) = (None, false);
     }
 
     // ---- what it looks like
@@ -1760,31 +1870,37 @@ impl Panel {
         let lit = open || self.hot == Some(Spot::Reset);
         pen.c.round(reset, 8, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
         pen.c.text(pen.fonts, reset.loc.x + 15, y, "↺ Reset", if lit { t.accent } else { t.text }, open);
-        let left = if titled { PAD } else { self.side() + PAD };
-        let right = tops.last().map_or(reset.loc.x, |(_, r)| r.loc.x) - 12;
-        if let Some((s, _)) = &self.mixing {
-            pen.say(left + 10, y, s.name, t.text, true);
+        let Some(field) = self.search_at() else {
+            let left = if titled { PAD } else { self.side() + PAD };
+            pen.say(left + 10, y, self.mixing.as_ref().map_or("", |(s, _)| s.name), t.text, true);
             return;
-        }
-        let field = px(left, y - 5, (right - left).min(330), CH + 10);
+        };
+        let (left, cols, on) = (field.loc.x, (field.size.w - 46) / CW, self.seeks || !self.query.is_empty());
         pen.c.round(field, 8, t.background);
-        if !self.query.is_empty() {
+        if on {
             pen.c.ring(field, 8, 2, |_, _| t.accent);
         }
-        pen.c.icon(pen.fonts, '\u{f0349}', (left + 18, y + CH / 2), 16, if self.query.is_empty() { quiet(&t) } else { t.accent });
+        pen.c.icon(pen.fonts, '\u{f0349}', (left + 18, y + CH / 2), 16, if on { t.accent } else { quiet(&t) });
         if self.query.is_empty() {
-            pen.c.text(pen.fonts, left + 36, y, &fit("Type to search", (field.size.w - 46) / CW), quiet(&t), false);
-        } else {
-            let x = pen.c.text(pen.fonts, left + 36, y, &tail(&self.query, (field.size.w - 50) / CW), t.text, true);
-            pen.c.round(px(x + 1, y + 1, 2, CH - 2), 1, t.accent);
+            pen.c.text(pen.fonts, left + 36, y, &fit("Type to search", cols), quiet(&t), false);
         }
+        if on {
+            self.query.paint(&mut pen.c, pen.fonts, (left + 36, y), cols, &inks(&t), true);
+        }
+    }
+
+    /// Where the search is. There is none while a color is mixed.
+    fn search_at(&self) -> Option<Px> {
+        let left = if frame::rim(&self.config.look).1 > 0 { PAD } else { self.side() + PAD };
+        let right = self.tops().last().map_or(self.reset_at().loc.x, |(_, r)| r.loc.x) - 12;
+        self.mixing.is_none().then(|| px(left, (HEAD - 10 - CH) / 2 - 5, (right - left).min(330), CH + 10))
     }
 
     fn paint_row(&self, pen: &mut Pen, i: usize, r: Px) {
         let t = pen.look.theme;
         let (on, y, left) = (i == self.at, r.loc.y + (ROW - CH) / 2, r.loc.x + 12);
         let edit = self.edit.as_ref().filter(|_| on);
-        let c = Self::control(r);
+        let c = if let Row::One(s) = &self.rows[i] { self.place(s, r) } else { Self::control(r) };
         let room = (c.loc.x - left) / CW - 1;
         let about = self.about(&self.rows[i]);
         if !matches!(self.rows[i], Row::Head(..)) {
@@ -1917,7 +2033,7 @@ impl Panel {
 
     fn paint_control(&self, pen: &mut Pen, i: usize, s: &Setting, r: Px, edit: Option<&Edit>) {
         let t = pen.look.theme;
-        let (c, on, y) = (Self::control(r), i == self.at, r.loc.y + (ROW - CH) / 2);
+        let (c, on, y) = (self.place(s, r), i == self.at, r.loc.y + (ROW - CH) / 2);
         let value = self.value(s);
         let hot = |spot: Spot| self.hot == Some(spot);
         let front = if on { t.text } else { mix(t.dim, t.text, 0.6) };
@@ -1969,9 +2085,7 @@ impl Panel {
                     // the sign says that there are ideas, too
                     // with room for the sign
                     pen.field(field, &fit(&self.says_of(s, &value), field.size.w / CW - 5), s.empty, edit, on);
-                    if edit.is_none() {
-                        arrow(pen);
-                    }
+                    arrow(pen);
                     return;
                 }
                 if self.pick.is_some() && on && !self.resetting() {
@@ -2025,7 +2139,9 @@ impl Panel {
             out.push((0, 0, format!("list of {}: {marked}", pick.shown.len())));
         }
         if let Some(edit) = &self.edit {
-            out.push((0, 0, format!("typing {}|{}", edit.text[..edit.at].iter().collect::<String>(), edit.text[edit.at..].iter().collect::<String>())));
+            let (before, after) = edit.line.halves();
+            out.push((0, 0, format!("typing {before}|{after}")));
+            out.extend(edit.line.marked().map(|text| (0, 0, format!("marked {text}"))));
         }
         if let Some((_, what)) = &self.listen {
             out.push((0, 0, format!("listening for {what}")));
@@ -2051,6 +2167,7 @@ impl Panel {
                 Spot::Remove(i) if mark(*i) => "remove".into(),
                 Spot::What(i) if mark(*i) => "what".into(),
                 Spot::Reset => "reset".into(),
+                Spot::Search => "search".into(),
                 _ => return None,
             };
             Some((r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2, name))
@@ -2095,13 +2212,8 @@ fn add(key: &str) -> &'static str {
     }
 }
 
-/// The end of a text that is too long: that is where it is being typed.
-fn tail(text: &str, cols: i32) -> String {
-    let mut tail = text;
-    while text_cols(tail) > cols {
-        tail = &tail[tail.chars().next().map_or(0, char::len_utf8)..];
-    }
-    tail.into()
+fn inks(t: &theme::Theme) -> Inks {
+    Inks { text: t.text, marked: mix(t.background, t.accent, 0.35), caret: t.accent }
 }
 
 struct Pen<'a> {
@@ -2177,22 +2289,14 @@ impl Pen<'_> {
         if edit.is_none() {
             self.c.ring(r, 7, 1, |_, _| if on { t.dim } else { t.line });
         }
-        let (x, y, cols) = (r.loc.x + 9, r.loc.y + (r.size.h - CH) / 2, (r.size.w - 18) / CW);
+        let (x, y, cols) = (r.loc.x + FIELD, r.loc.y + (r.size.h - CH) / 2, (r.size.w - 2 * FIELD) / CW);
         let Some(edit) = edit else {
             let (text, colour) = if text.is_empty() { (none, quiet(t)) } else { (text, if on { t.text } else { mix(t.dim, t.text, 0.6) }) };
             self.say(x, y, &fit(text, cols), colour, on && !text.is_empty());
             return;
         };
         self.c.ring(r, 7, 2, |_, _| t.accent);
-        // the caret is always in sight
-        let before = tail(&edit.text[..edit.at].iter().collect::<String>(), cols - 1);
-        if edit.all {
-            self.c.round(px(x - 2, y, text_cols(&before) * CW + 4, CH), 3, mix(t.background, t.accent, 0.35));
-        }
-        let caret = self.c.text(self.fonts, x, y, &before, t.text, false);
-        let after: String = edit.text[edit.at..].iter().collect();
-        self.c.text(self.fonts, caret, y, &fit(&after, cols - text_cols(&before)), t.text, false);
-        self.c.round(px(caret - 1, y + 1, 2, CH - 2), 1, t.accent);
+        edit.line.paint(&mut self.c, self.fonts, (x, y), cols - if edit.lists { 2 } else { 0 }, &inks(t), false);
     }
 
     /// Keys, each on its own cap, ending at `x`.
@@ -2286,7 +2390,7 @@ mod tests {
         for key in [Key::Clear, Key::Type('a'), Key::Type('c'), Key::Side(-1), Key::Type('雪'), Key::End, Key::Type('d'), Key::Erase, Key::Home, Key::Delete, Key::Side(-1), Key::Erase] {
             assert_eq!(p.key(key), None);
         }
-        assert_eq!(p.edit.as_ref().unwrap().text(), "雪c");
+        assert_eq!(p.edit.as_ref().unwrap().line.text(), "雪c");
         assert!(p.back() && p.edit.is_none(), "one step back leaves it as it was");
         assert!(!p.back(), "a search alone keeps nothing open");
     }
@@ -2360,7 +2464,7 @@ mod tests {
         p.key(Key::Clear);
         p.key(Key::Type('5'));
         assert_eq!(at(&mut p, Spot::Page(3), 3), set("gaps", "5"));
-        assert_eq!((p.page, p.query.as_str()), (3, ""));
+        assert!(p.page == 3 && p.query.is_empty());
         // back to what it was at first, and the switches at the top
         let mut p = panel("gap between");
         assert_eq!(at(&mut p, Spot::Reset, 3), None);
