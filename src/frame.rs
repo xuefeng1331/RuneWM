@@ -61,7 +61,7 @@ pub fn width(look: &Look) -> i32 {
 }
 
 pub fn has_row(look: &Look) -> bool {
-    look.title != Title::Off || look.buttons != Buttons::Off
+    look.title != Title::Off || look.buttons() != Buttons::Off
 }
 
 /// Where the title and the buttons begin; they are taller than the line they sit on, and may use some of the gap.
@@ -109,7 +109,7 @@ pub fn line(look: &Look, w: i32, h: i32) -> Px {
 
 /// Minimize, maximize and close, where they are words.
 fn labels(look: &Look) -> Vec<&str> {
-    match look.buttons {
+    match look.buttons() {
         Buttons::Text => look.button_text.split_whitespace().collect(),
         _ if look.frame.written() => vec!["[_]", "[+]", "[x]"],
         _ => Vec::new(),
@@ -131,7 +131,7 @@ fn letters(look: &Look, focused: bool) -> Vec<char> {
 
 /// The buttons from the edge inwards, inside an area this wide.
 fn buttons(look: &Look, w: i32) -> Vec<(Part, Px)> {
-    if look.buttons == Buttons::Off {
+    if look.buttons() == Buttons::Off {
         return Vec::new();
     }
     let texts = labels(look);
@@ -475,7 +475,7 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
         let back = button_colour(look, part).unwrap_or(if part == Part::Close { t.alert } else { t.accent });
         let (cx, cy) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
         let mut c_mark = mix(t.dim, button_colour(look, part).unwrap_or(t.text), lit);
-        if look.buttons == Buttons::Dots {
+        if look.buttons() == Buttons::Dots {
             let own = button_colour(look, part).unwrap_or(match part { Part::Close => 0xff5f57, Part::Minimize => 0xfebc2e, _ => 0x28c840 });
             c.round(px(cx - 6, cy - 6, 12, 12), 6, if hot { own } else { mix(t.line, own, lit) });
             if !hot {
@@ -486,19 +486,19 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
             c.round(r, 6, back);
             c_mark = ink(back);
         }
-        if look.buttons == Buttons::Text {
+        if look.buttons() == Buttons::Text {
             let text = label_of(look, part);
             c.text(fonts, cx - text_cols(text) * CW / 2, r.loc.y, text, c_mark, hot);
             continue;
         }
-        let small = if look.buttons == Buttons::Dots { 2.5 } else { 4.0 };
+        let small = if look.buttons() == Buttons::Dots { 2.5 } else { 4.0 };
         let (x, y) = (cx as f32, cy as f32);
         match part {
             Part::Close => {
                 c.stroke((x - small, y - small), (x + small, y + small), 1.6, c_mark);
                 c.stroke((x - small, y + small), (x + small, y - small), 1.6, c_mark);
             }
-            Part::Maximize if look.buttons == Buttons::Dots => {
+            Part::Maximize if look.buttons() == Buttons::Dots => {
                 c.stroke((x - small, y), (x + small, y), 1.6, c_mark);
                 c.stroke((x, y - small), (x, y + small), 1.6, c_mark);
             }
@@ -599,7 +599,7 @@ mod tests {
     use super::*;
 
     fn look(change: impl FnOnce(&mut Look)) -> Look {
-        let mut look = Look::default();
+        let mut look = Look { free: true, ..Look::default() };
         change(&mut look);
         look
     }
@@ -651,12 +651,14 @@ mod tests {
             all.into_iter().map(|(part, _)| part).collect::<Vec<_>>()
         };
         use Part::{Close, Maximize, Minimize};
+        // tiles have none, whatever the settings say
+        assert!(buttons(&look(|l| (l.free, l.buttons) = (false, Buttons::Dots)), 600).is_empty());
         assert_eq!((order(Side::Right, ""), order(Side::Left, "")), (vec![Minimize, Maximize, Close], vec![Close, Minimize, Maximize]));
         for side in [Side::Right, Side::Left] {
             assert_eq!((order(side, "close maximize"), order(side, "close")), (vec![Close, Maximize], vec![Close]));
         }
         // one that isn't there leaves its room to the title
-        assert!(title_room(&look(|l| l.buttons_shown = "close".into()), 600).1 > title_room(&Look::default(), 600).1);
+        assert!(title_room(&look(|l| l.buttons_shown = "close".into()), 600).1 > title_room(&look(|_| ()), 600).1);
     }
 
     /// Any mix of settings and sizes has to give a frame that leaves room for the app.

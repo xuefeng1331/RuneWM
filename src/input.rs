@@ -71,6 +71,8 @@ pub struct Edges {
 pub enum Drag {
     Move { id: u64, cell: (i32, i32), grab: Point<i32, Logical>, from: Rect, tiled: bool, moved: bool },
     Resize { id: u64, cell: (i32, i32), from: Rect, edges: Edges },
+    /// a window without a frame, which goes to the pixel
+    Bare { id: u64, grab: Point<i32, Logical>, from: crate::canvas::Px, edges: Option<Edges> },
     /// the settings, held at this pixel
     Menu { grab: Point<i32, Logical> },
 }
@@ -78,7 +80,7 @@ pub enum Drag {
 impl Drag {
     pub fn id(&self) -> u64 {
         match self {
-            Self::Move { id, .. } | Self::Resize { id, .. } => *id,
+            Self::Move { id, .. } | Self::Resize { id, .. } | Self::Bare { id, .. } => *id,
             // no window has that one
             Self::Menu { .. } => u64::MAX,
         }
@@ -319,7 +321,8 @@ impl Rune {
         if self.settings_do(&action) {
             return;
         }
-        let id = self.wm.focused();
+        // a notice can be closed by itself, but it goes everywhere with its window
+        let id = if matches!(action, Action::Close | Action::Kill) { self.wm.focused() } else { self.wm.front() };
         match (action, id) {
             (Action::Terminal, _) => self.spawn(&self.config.terminal),
             (Action::Files, _) => self.spawn(&self.config.files),
@@ -428,7 +431,7 @@ impl Rune {
             Area::Pick => String::from("at=$(slurp -d) || exit; set -- -g \"$at\""),
             Area::Screen => String::new(),
             Area::Window if let Some(menu) = &self.ui.menu => format!("set -- -g '{},{} {}x{}'", menu.rect.loc.x, menu.rect.loc.y, menu.rect.size.w, menu.rect.size.h),
-            Area::Window => match self.wm.focused().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
+            Area::Window => match self.wm.front().and_then(|id| self.wm.get(id)).filter(|w| !w.fullscreen) {
                 Some(win) => {
                     // without the gap around it
                     let area = win.area(self.output_size());
@@ -525,7 +528,7 @@ impl Rune {
                 Kind::Windows => Menu::windows(&self.wm, look, screen, run),
                 Kind::Clips => Menu::clips(self.clips.items(look.lists.clips as usize), look, screen, run),
                 Kind::Settings => {
-                    let app = self.wm.focused().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
+                    let app = self.wm.front().and_then(|id| self.wm.get(id)).map(|w| w.app_id()).unwrap_or_default();
                     let around = Around { modes: self.modes(), fonts: self.fonts.families(), facts: self.facts(), app };
                     self.look_for_sound();
                     self.look_for_me();
@@ -1177,7 +1180,7 @@ impl Rune {
 
     /// The window the mouse is on, its frame included.
     fn under_mouse(&self) -> Option<u64> {
-        self.window_at(&self.hit(self.pointer.current_location()))
+        self.window_at(&self.hit(self.pointer.current_location())).map(|id| self.wm.holder(id))
     }
 
     /// Changes the size with the corner that is nearest to the mouse.
@@ -1314,6 +1317,10 @@ impl Rune {
             }
             let area = win.area(screen);
             if area.contains((x, y)) {
+                if win.bare.is_some() {
+                    // where its app lets clicks through there is nothing
+                    match in_window(win, WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE) { Some(hit) => return hit, None => continue }
+                }
                 let part = part_at(win.look(&self.config.look), (area.size.w, area.size.h), (x - area.loc.x, y - area.loc.y), win.tabs.len());
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
@@ -1476,7 +1483,8 @@ impl Rune {
 
     fn frame_cursor(&self, hit: &Hit) -> CursorIcon {
         let edges = match (&self.drag, hit) {
-            (Some(Drag::Move { .. } | Drag::Menu { .. }), _) => return CursorIcon::Grabbing,
+            (Some(Drag::Move { .. } | Drag::Menu { .. } | Drag::Bare { edges: None, .. }), _) => return CursorIcon::Grabbing,
+            (Some(Drag::Bare { edges: Some(edges), .. }), _) => *edges,
             (Some(Drag::Resize { edges, .. }), _) => *edges,
             (None, Hit::Frame(_, Some(Part::Edge { left, right, bottom }))) => {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
@@ -1619,7 +1627,7 @@ impl Rune {
             (Hit::Bar(Some(part)), _) => match part {
                 BarPart::Workspace(ws) => self.go_to(*ws),
                 BarPart::Window(id) => {
-                    let front = self.wm.focused() == Some(*id);
+                    let front = self.wm.front() == Some(*id);
                     if front { self.minimize(*id) } else { self.show(*id) }
                 }
                 BarPart::WindowMode => {
@@ -1787,9 +1795,9 @@ impl Rune {
             BarWheel::Workspaces => self.run(Action::Beside(by)),
             BarWheel::Volume => self.run(Action::Volume(-5 * by)),
             BarWheel::Windows => {
-                let mut here: Vec<u64> = self.wm.wins.iter().filter(|w| w.ws == self.wm.ws && w.pocket.is_none() && !w.minimized).map(|w| w.id).collect();
+                let mut here: Vec<u64> = self.wm.wins.iter().filter(|w| w.ws == self.wm.ws && w.listed() && !w.minimized).map(|w| w.id).collect();
                 here.sort_unstable();
-                let at = here.iter().position(|id| Some(*id) == self.wm.focused()).map_or(0, |i| i as i32 + by);
+                let at = here.iter().position(|id| Some(*id) == self.wm.front()).map_or(0, |i| i as i32 + by);
                 if let Some(id) = here.get(at.rem_euclid(here.len().max(1) as i32) as usize) {
                     self.show(*id);
                 }
@@ -1802,7 +1810,7 @@ impl Rune {
     pub fn opacity_of(&self, id: u64) -> i32 {
         let Some(win) = self.wm.get(id) else { return 100 };
         let look = win.look.as_deref().unwrap_or(&self.config.look);
-        (look.seen((self.wm.focused() == Some(id)) as u8 as f32, win.opacity).0 * 100.0).round() as i32
+        (look.seen((self.wm.front() == Some(id)) as u8 as f32, win.opacity).0 * 100.0).round() as i32
     }
 
     pub fn on_axis(&mut self, frame: AxisFrame, mut notches: f64) {
@@ -1889,17 +1897,23 @@ impl Rune {
 
     pub fn start_move(&mut self, id: u64) {
         let Some(win) = self.wm.get(id).filter(|w| !w.fullscreen) else { return };
-        let (from, tiled) = (win.rect, !win.floating);
+        let (from, tiled, bare) = (win.rect, !win.floating, win.bare);
         let at = self.pointer.current_location();
-        self.focus(id);
+        self.focus(self.wm.last_on(id));
+        if let Some((from, _)) = bare {
+            return self.begin(Drag::Bare { id, grab: at.to_i32_floor(), from, edges: None });
+        }
         self.begin(Drag::Move { id, cell: cell_at(at), grab: at.to_i32_floor(), from, tiled, moved: false });
     }
 
     pub fn start_resize(&mut self, id: u64, edges: Edges) {
         let Some(win) = self.wm.get(id).filter(|w| !w.fullscreen && !w.maximized) else { return };
-        let from = win.rect;
+        let (from, bare) = (win.rect, win.bare);
         let cell = cell_at(self.pointer.current_location());
-        self.focus(id);
+        self.focus(self.wm.last_on(id));
+        if let Some((from, _)) = bare {
+            return self.begin(Drag::Bare { id, grab: self.pointer.current_location().to_i32_floor(), from, edges: Some(edges) });
+        }
         self.begin(Drag::Resize { id, cell, from, edges });
     }
 
@@ -1913,6 +1927,22 @@ impl Rune {
             Some(Drag::Menu { grab }) => {
                 let to = at - *grab;
                 self.drag_settings(to);
+            }
+            Some(Drag::Bare { id, grab, from, edges }) => {
+                let (id, by, mut to) = (*id, at - *grab, *from);
+                match edges {
+                    None => to.loc += by,
+                    Some(e) => {
+                        let pull = |by: i32, low: bool, high: bool| if low { -by } else if high { by } else { 0 };
+                        let size = (to.size.w + pull(by.x, e.left, e.right), to.size.h + pull(by.y, e.top, e.bottom));
+                        let size: smithay::utils::Size<i32, Logical> = (size.0.max(MIN_W * CW), size.1.max(MIN_H * CH)).into();
+                        // the other side stays where it is
+                        if e.left { to.loc.x += to.size.w - size.w }
+                        if e.top { to.loc.y += to.size.h - size.h }
+                        to.size = size;
+                    }
+                }
+                self.lay(id, to);
             }
             Some(Drag::Move { id, cell, grab, from, tiled, moved }) => {
                 if (x, y) == *cell && !*moved {

@@ -379,7 +379,7 @@ impl Ui {
             Module::Title if side => return None,
             Module::Title if self.typing_in_settings() => (vec![Text("Settings".into(), t.text, false)], None),
             Module::Title => {
-                let win = wm.focused().and_then(|id| wm.get(id))?;
+                let win = wm.front().and_then(|id| wm.get(id))?;
                 let (title, app) = (win.name(look), win.app_id());
                 // org.kde.dolphin is dolphin
                 let app = app.rsplit('.').next().unwrap_or("").to_string();
@@ -387,9 +387,9 @@ impl Ui {
                 (vec![Text(fit(&text, set.title_length), t.text, false)], None)
             }
             Module::Windows => {
-                let mut here: Vec<_> = wm.wins.iter().filter(|w| w.ws == wm.ws && w.pocket.is_none()).collect();
+                let mut here: Vec<_> = wm.wins.iter().filter(|w| w.ws == wm.ws && w.listed()).collect();
                 here.sort_by_key(|w| w.id);
-                let on = wm.focused();
+                let on = wm.front();
                 (here.iter().map(|w| Button(BarPart::Window(w.id), w.name(look), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
             }
             Module::Tray => {
@@ -446,7 +446,7 @@ impl Ui {
                 let (plays, what, title) = self.signs.media.as_ref()?;
                 // the title of the window says it already, as with films in a browser
                 let twice = !title.is_empty() && set.title != TitleShows::App && look.modules.iter().flatten().any(|m| *m == Module::Title)
-                    && wm.focused().and_then(|id| wm.get(id)).is_some_and(|w| w.title().contains(title.as_str()));
+                    && wm.front().and_then(|id| wm.get(id)).is_some_and(|w| w.title().contains(title.as_str()));
                 (sign(if *plays { '\u{f075a}' } else { '\u{f03e4}' }, if twice { String::new() } else { name(what) }, *plays), Some(BarPart::Media))
             }
             Module::Brightness => (sign('\u{f00df}', format!("{:>3}%", s.light?), true), Some(BarPart::Brightness)),

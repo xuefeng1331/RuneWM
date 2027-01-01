@@ -244,7 +244,7 @@ impl Rune {
         let title = crate::text::fit(&win.name(&self.config.look), 34);
         if self.opened.page == Page::Send {
             let mut out: Vec<Item> = (0..WORKSPACES).map(|ws| {
-                let many = self.wm.wins.iter().filter(|w| w.ws == ws).count();
+                let many = self.wm.wins.iter().filter(|w| w.ws == ws && w.bare.is_none()).count();
                 let note = match many { _ if ws == win.ws => "it is here".into(), 0 => String::new(), 1 => "1 window".into(), n => format!("{n} windows") };
                 does(' ', &format!("Workspace {}", ws + 1), &note, Action::Send { ws, follow: false })
             }).collect();
@@ -287,7 +287,7 @@ impl Rune {
             Action::Send { ws, follow } => self.send_to(id, ws, follow),
             action => {
                 self.show(id);
-                if self.wm.focused() == Some(id) {
+                if self.wm.front() == Some(id) {
                     self.run(action);
                 }
             }

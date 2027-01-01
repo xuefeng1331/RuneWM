@@ -78,6 +78,8 @@ pub(crate) struct SharedSurfaceState {
     net_state: HashSet<Atom>,
     motif_hints: Vec<u32>,
     window_type: Vec<Atom>,
+    opacity: Option<u32>,
+    user_time: Option<u32>,
 }
 
 pub(super) type Protocols = Vec<WMProtocol>;
@@ -147,6 +149,7 @@ pub enum WmWindowProperty {
     MotifHints,
     StartupId,
     Pid,
+    Opacity,
 }
 
 impl X11Surface {
@@ -193,6 +196,8 @@ impl X11Surface {
                 net_state: HashSet::new(),
                 motif_hints: vec![0; 5],
                 window_type: Vec::new(),
+                opacity: None,
+                user_time: None,
             })),
             user_data: Arc::new(UserDataMap::new()),
         }
@@ -491,6 +496,17 @@ impl X11Surface {
         false
     }
 
+    /// runewm: how solid the whole window is, from 0 to 1. Apps set it, and the window manager has to do it.
+    pub fn opacity(&self) -> f32 {
+        let opacity = self.state.lock().unwrap().opacity;
+        opacity.map_or(1.0, |o| (o as f64 / u32::MAX as f64) as f32)
+    }
+
+    /// runewm: the window comes by itself, and doesn't want the keyboard.
+    pub fn comes_quietly(&self) -> bool {
+        self.state.lock().unwrap().user_time == Some(0)
+    }
+
     /// Sets the window as maximized or not.
     ///
     /// Allows the client to reflect this state in their UI.
@@ -643,6 +659,8 @@ impl X11Surface {
         self.update_motif_hints()?;
         self.update_startup_id()?;
         self.update_pid()?;
+        self.update_opacity()?;
+        self.update_user_time()?;
         Ok(())
     }
 
@@ -687,6 +705,14 @@ impl X11Surface {
             atom if atom == self.atoms._NET_WM_PID => {
                 self.update_pid()?;
                 Ok(Some(WmWindowProperty::Pid))
+            }
+            atom if atom == self.atoms._NET_WM_WINDOW_OPACITY => {
+                self.update_opacity()?;
+                Ok(Some(WmWindowProperty::Opacity))
+            }
+            atom if atom == self.atoms._NET_WM_USER_TIME => {
+                self.update_user_time()?;
+                Ok(None)
             }
 
             _ => Ok(None), // unknown
@@ -775,6 +801,18 @@ impl X11Surface {
             let mut state = self.state.lock().unwrap();
             state.pid = Some(pid);
         }
+        Ok(())
+    }
+
+    fn update_opacity(&self) -> Result<(), ConnectionError> {
+        let opacity = self.read_window_property_u32(self.atoms._NET_WM_WINDOW_OPACITY)?;
+        self.state.lock().unwrap().opacity = opacity;
+        Ok(())
+    }
+
+    fn update_user_time(&self) -> Result<(), ConnectionError> {
+        let time = self.read_window_property_u32(self.atoms._NET_WM_USER_TIME)?;
+        self.state.lock().unwrap().user_time = time;
         Ok(())
     }
 

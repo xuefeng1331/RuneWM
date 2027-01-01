@@ -51,7 +51,7 @@ impl Ui {
         match part {
             BarPart::Apps => "App menu".into(),
             BarPart::Workspace(ws) => {
-                let here: Vec<String> = wm.wins.iter().filter(|w| w.ws == ws && w.pocket.is_none()).map(|w| fit(&w.name(look), 24)).collect();
+                let here: Vec<String> = wm.wins.iter().filter(|w| w.ws == ws && w.listed()).map(|w| fit(&w.name(look), 24)).collect();
                 match here.len() {
                     0 => format!("Workspace {}, empty", ws + 1),
                     1..4 => format!("Workspace {}: {}", ws + 1, here.join(", ")),

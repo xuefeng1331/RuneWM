@@ -125,7 +125,7 @@ use x11rb::{
         render::{ConnectionExt as _, CreatePictureAux, PictureWrapper},
         xfixes::{ConnectionExt as _, SelectionEventMask},
         xproto::{
-            Atom, AtomEnum, ChangeWindowAttributesAux, ConfigWindow, ConfigureNotifyEvent,
+            Atom, AtomEnum, ChangeWindowAttributesAux, ColormapAlloc, ConfigWindow, ConfigureNotifyEvent,
             ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, CursorWrapper, EventMask,
             FontWrapper, GcontextWrapper, GetPropertyReply, ImageFormat, PixmapWrapper, PropMode, Property,
             QueryExtensionReply, Screen, SelectionNotifyEvent, SelectionRequestEvent, StackMode, WindowClass,
@@ -186,6 +186,9 @@ mod atoms {
             _NET_WM_WINDOW_TYPE_UTILITY,
             _NET_WM_STATE_MODAL,
             _MOTIF_WM_HINTS,
+            // runewm: how see-through a window wants to be, and whether it comes without asking for the keyboard
+            _NET_WM_WINDOW_OPACITY,
+            _NET_WM_USER_TIME,
             _NET_STARTUP_ID,
 
             // server -> client
@@ -1484,11 +1487,21 @@ where
                     let geo = conn.get_geometry(r.window)?.reply()?;
                     let win = r.window;
                     let frame_win = conn.generate_id()?;
-                    let win_aux = CreateWindowAux::new().event_mask(
+                    let mut win_aux = CreateWindowAux::new().event_mask(
                         EventMask::SUBSTRUCTURE_NOTIFY
                             | EventMask::SUBSTRUCTURE_REDIRECT
                             | EventMask::PROPERTY_CHANGE,
                     );
+                    // runewm: the frame is what Xwayland shows, and one without alpha made every see-through window black.
+                    // It is empty itself: Wine cuts away what can't be seen of a window, and there the frame shows.
+                    let (mut depth, mut visual, mut colors) = (COPY_DEPTH_FROM_PARENT, x11rb::COPY_FROM_PARENT, None);
+                    if geo.depth == 32 {
+                        (depth, visual) = (32, conn.get_window_attributes(win)?.reply()?.visual);
+                        let map = conn.generate_id()?;
+                        conn.create_colormap(ColormapAlloc::NONE, map, xwm.screen.root, visual)?;
+                        win_aux = win_aux.background_pixel(0).border_pixel(0).colormap(map);
+                        colors = Some(map);
+                    }
 
                     {
                         let _guard = scopeguard::guard((), |_| {
@@ -1497,7 +1510,7 @@ where
 
                         conn.grab_server()?;
                         let cookie1 = conn.create_window(
-                            COPY_DEPTH_FROM_PARENT,
+                            depth,
                             frame_win,
                             xwm.screen.root,
                             geo.x,
@@ -1506,9 +1519,12 @@ where
                             geo.height,
                             0,
                             WindowClass::INPUT_OUTPUT,
-                            x11rb::COPY_FROM_PARENT,
+                            visual,
                             &win_aux,
                         )?;
+                        if let Some(map) = colors {
+                            conn.free_colormap(map)?;
+                        }
                         let cookie2 = conn.reparent_window(win, frame_win, 0, 0)?;
                         conn.map_window(win)?;
 

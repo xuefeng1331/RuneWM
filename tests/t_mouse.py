@@ -42,8 +42,17 @@ def test_focus_follows_the_mouse(n):
 
 
 def test_title_buttons(n):
+    n.app("t")
+    t = by(n.settle())["t"]
+    # tiles have none: this is a click on the title, and nothing else
+    n.click(*cell(t.x + t.w - 1 - 2, t.y))
+    assert by(n.settle())["t"].flags == {"visible"}, n.state()
+    n.keys("super", "q"), n.until(lambda: not n.win("^t$"), "t to close")
+    n.msg("do", "set window_mode free")
     for t in "abc":
         n.app(t)
+    n.settle()
+    n.keys("super", "m"), n.keys("super", "m")
     a = by(n.settle())["a"]
     end = a.x + a.w - 1
     n.click(*cell(end - 5, a.y))

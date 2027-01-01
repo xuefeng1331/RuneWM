@@ -75,6 +75,9 @@ pub struct Win {
     pub trim: Trim,
     /// it only comes when this name is called
     pub pocket: Option<String>,
+    /// It lies on another window and its app draws all of it, such as the notices of a game: no frame, and it is where the
+    /// app wants it. That place, and the corner of the other window when it was there, to go along with that one.
+    pub bare: Option<(Px, Point<i32, Logical>)>,
     /// its own look, if a rule gave it one, or it has the screen to itself
     pub look: Option<Rc<Look>>,
     pub alone: Alone,
@@ -172,6 +175,16 @@ impl Win {
     fn x11_id(&self) -> Option<u32> {
         self.window.x11_surface().map(|x| x.window_id())
     }
+
+    /// Whether the lists of open windows have it.
+    pub fn listed(&self) -> bool {
+        self.pocket.is_none() && self.bare.is_none()
+    }
+
+    /// How solid its app wants all of it to be, from 0 to 1.
+    pub fn solid(&self) -> f32 {
+        self.window.x11_surface().map_or(1.0, |x| x.opacity())
+    }
 }
 
 /// The size a picture was drawn for. Kept with the picture, which can arrive long after: it waits for the GPU, and by
@@ -263,15 +276,22 @@ impl Wm {
     pub fn stack(&self, ws: usize, all: bool) -> Vec<&Win> {
         let front = self.front_tab(ws);
         let tab = |w: &Win| front.is_some_and(|front| front != w.id && !w.floating && !w.fullscreen && !w.maximized && self.trees[ws].has(w.id));
+        let (on, with): (Vec<_>, Vec<_>) = self.wins.iter().enumerate().filter(|(_, w)| w.ws == ws && !w.minimized).partition(|(_, w)| self.holder(w.id) != w.id);
         let here = |w: &&Win| w.ws == ws && !w.minimized && !tab(w);
         let full = self.wins.iter().position(|w| here(&w) && w.fullscreen).filter(|_| !all);
         let over = |i: usize, w: &Win, f: usize| {
             i == f || w.top || (i > f && (w.floating || w.maximized)) || (w.above && self.root(w.id) == self.root(self.wins[f].id))
         };
         let mut out: Vec<_> =
-            self.wins.iter().enumerate().filter(|(i, w)| here(w) && full.is_none_or(|f| over(*i, w, f))).map(|(_, w)| w).collect();
+            with.into_iter().filter(|(i, w)| here(w) && full.is_none_or(|f| over(*i, w, f))).map(|(_, w)| w).collect();
         // bottom to top: tiles, then the fullscreen one, then the rest as they are stacked, and dialogs
         out.sort_by_key(|w| if w.fullscreen { 1 } else if w.above || w.top { 3 } else if w.floating || w.maximized { 2 } else { 0 });
+        // what has no frame lies right on the window it belongs to, and can't be seen without it
+        for (_, w) in on {
+            if let Some(i) = out.iter().rposition(|o| self.holder(o.id) == self.holder(w.id)) {
+                out.insert(i + 1, w);
+            }
+        }
         out.reverse();
         out
     }
@@ -305,6 +325,22 @@ impl Wm {
     pub fn root(&self, id: u64) -> u64 {
         // an X11 app can say that two windows belong to each other
         (0..8).try_fold(id, |id, _| self.get(id).and_then(|w| self.parent_of(&w.window)).ok_or(id)).unwrap_or_else(|root| root)
+    }
+
+    /// The window with a frame that this one is a part of; any other window is its own.
+    pub fn holder(&self, id: u64) -> u64 {
+        let on = |id: u64| self.get(id).filter(|w| w.bare.is_some()).and_then(|w| self.parent_of(&w.window));
+        (0..8).try_fold(id, |id, _| on(id).ok_or(id)).unwrap_or_else(|holder| holder)
+    }
+
+    /// The one of a window and what lies on it that was used last.
+    pub fn last_on(&self, id: u64) -> u64 {
+        self.recent.iter().rev().copied().find(|r| self.holder(*r) == id).unwrap_or(id)
+    }
+
+    /// The window the user would say they are in.
+    pub fn front(&self) -> Option<u64> {
+        self.focused().map(|id| self.holder(id))
     }
 
     /// A window with all of its dialogs, itself first.
@@ -390,7 +426,7 @@ impl Wm {
     }
 
     pub fn by_last_use(&self) -> impl Iterator<Item = &Win> {
-        self.recent.iter().rev().filter_map(|id| self.get(*id))
+        self.recent.iter().rev().filter_map(|id| self.get(*id)).filter(|w| w.bare.is_none())
     }
 
     pub fn occupied(&self, ws: usize) -> bool {
@@ -439,6 +475,11 @@ pub fn fixed_size(window: &Window) -> Option<Size<i32, Logical>> {
         WindowSurface::X11(x) => (x.min_size()?, x.max_size()?),
     };
     (min == max && max.w > 0 && max.h > 0).then_some(max)
+}
+
+/// An app that draws all of a window itself, and says so.
+fn draws_itself(window: &Window) -> bool {
+    window.x11_surface().is_some_and(|x| x.is_decorated())
 }
 
 /// Its app can't go on before this window is answered.
@@ -559,7 +600,7 @@ impl Rune {
     /// Makes a tile the first of its workspace; the first one changes places with the next.
     pub fn promote(&mut self) {
         let ws = self.wm.ws;
-        let Some(id) = self.wm.focused().filter(|id| self.wm.trees[ws].has(*id)) else { return };
+        let Some(id) = self.wm.front().filter(|id| self.wm.trees[ws].has(*id)) else { return };
         let ids = self.wm.trees[ws].ids();
         if let Some(other) = if ids[0] == id { ids.get(1) } else { ids.first() } {
             self.wm.trees[ws].swap(id, *other);
@@ -690,10 +731,13 @@ impl Rune {
         self.wm.last_id += 1;
         let id = self.wm.last_id;
         let parent = self.wm.parent_of(&window);
+        let bare = parent.filter(|_| draws_itself(&window)).map(|on| self.lay_on(on, window.geometry()));
+        // one that fills the screen asks for all of it, too, and would take it away from its game
+        let (fullscreen, maximized) = (fullscreen && bare.is_none(), maximized && bare.is_none());
         let ws = rule.workspace.or(parent.and_then(|p| self.wm.get(p)).map(|p| p.ws)).unwrap_or(self.wm.ws);
         let area = self.usable();
         let pocket = parent.is_none().then(|| self.for_pocket(&window)).flatten();
-        let mut floating = pocket.is_some() || self.floats(&window, &rule);
+        let mut floating = pocket.is_some() || bare.is_some() || self.floats(&window, &rule);
         if !floating {
             let target = self.split_target(ws);
             // no room for another tile
@@ -711,18 +755,20 @@ impl Rune {
         let around = parent.and_then(|p| self.wm.get(p)).filter(|p| !p.fullscreen).map_or(area, |p| p.rect);
         // a game keeps the keyboard when something unrelated opens behind it
         let shy = !self.config.new_focus && parent.is_none() && pocket.is_none() && self.wm.focused().is_some();
-        let hidden = shy || ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
-        let (now, own) = (self.time(), self.config.window_look(&rule.look, Alone::Same));
+        let quiet = bare.is_some() && window.x11_surface().is_some_and(|x| x.comes_quietly());
+        let hidden = shy || quiet || ws != self.wm.ws || (self.wm.has_fullscreen() && !floating && !fullscreen);
+        let look_as = if bare.is_some() { Alone::Bare } else { Alone::Same };
+        let (now, own) = (self.time(), self.config.window_look(&rule.look, look_as));
         let look = own.as_deref().unwrap_or(&self.config.look);
         let geo = Geo::of(look);
         let mut win = Win {
             above: self.stays_above(&window), used: false, top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
-            open: (look.opens() != Effect::Off).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
-            had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, alone: Alone::Same, tabs: Default::default(), pocket: None,
+            bare, open: (look.opens() != Effect::Off && bare.is_none()).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
+            had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, alone: look_as, tabs: Default::default(), pocket: None,
         };
-        if floating {
+        if floating && bare.is_none() {
             // as big as it was the last time, if that is up to us
             let before = known.map(|(place, _)| place).filter(|_| fixed_size(&win.window).is_none());
             let (w, h) = before.map_or(cells(geo, drawn).0, |place| (place.w, place.h));
@@ -800,6 +846,46 @@ impl Rune {
         if rule.workspace.is_some_and(|ws| ws != self.wm.ws) && !rule.stay {
             self.show(id);
         }
+    }
+
+    /// Where a window without a frame goes on another one. One that doesn't say where goes to the middle.
+    fn lay_on(&self, on: u64, mut asked: Px) -> (Px, Point<i32, Logical>) {
+        let under = self.wm.get(self.wm.holder(on)).map_or_else(Px::default, |w| w.content(self.output_size()));
+        if asked.loc == Point::default() {
+            asked.loc = under.loc + Point::from(((under.size.w - asked.size.w) / 2, (under.size.h - asked.size.h) / 2));
+        }
+        (asked, under.loc)
+    }
+
+    /// The app, or somebody who drags it, wants a window without a frame somewhere else.
+    pub fn lay(&mut self, id: u64, at: Px) {
+        let on = self.wm.get(self.wm.holder(id)).map(|w| w.content(self.output_size()).loc);
+        if let Some(bare) = self.wm.get_mut(id).and_then(|w| w.bare.as_mut()) {
+            *bare = (at, on.unwrap_or(bare.1));
+            self.arrange();
+        }
+    }
+
+    /// An app can take the frame off a window later, or want one after all.
+    pub fn sort_bare(&mut self, id: u64) {
+        let Some(win) = self.wm.get(id) else { return };
+        let on = self.wm.parent_of(&win.window).filter(|_| draws_itself(&win.window));
+        if on.is_some() == win.bare.is_some() {
+            return;
+        }
+        let (at, ws, changes) = (win.content(self.output_size()), win.ws, self.rule_for(&win.window).look);
+        let bare = on.map(|on| self.lay_on(on, at));
+        let alone = if bare.is_some() { Alone::Bare } else { Alone::Same };
+        let (look, area) = (self.config.window_look(&changes, alone), self.usable());
+        let geo = Geo::of(look.as_deref().unwrap_or(&self.config.look));
+        self.wm.trees[ws].remove(id);
+        let win = self.wm.get_mut(id).unwrap();
+        (win.bare, win.alone, win.look, win.geo, win.float_rect) = (bare, alone, look, geo, None);
+        (win.floating, win.maximized, win.fullscreen, win.open) = (true, false, false, None);
+        if bare.is_none() {
+            win.fit(at.size, (at.loc.x / CW, at.loc.y / CH), area);
+        }
+        self.arrange();
     }
 
     /// Remembers where a floating window is, for the next one of the same app.
@@ -900,9 +986,9 @@ impl Rune {
                 WindowSurface::X11(x) => { let _ = x.set_activated(false); }
             }
         }
-        // X11 keeps an order of its own, bottom to top
+        // X11 keeps an order of its own, and Wine goes by it. This is from the top down, whatever Smithay's description says
         if let Some(wm) = &mut self.x11.wm {
-            let order: Vec<_> = self.wm.visible().into_iter().rev().filter_map(|w| w.window.x11_surface().cloned()).collect();
+            let order: Vec<_> = self.wm.visible().into_iter().filter_map(|w| w.window.x11_surface().cloned()).collect();
             if let Err(err) = wm.update_stacking_order_downwards(order.iter()) {
                 warn!("X11 stacking: {err}");
             }
@@ -929,7 +1015,7 @@ impl Rune {
         let lone = [false, true].map(|maximized| self.alone(tiles.len(), plan.kind == Tiling::Tabs, maximized));
         let (now, look) = (self.time(), &self.config.look);
         let resizing = self.drag.as_ref().filter(|d| matches!(d, crate::input::Drag::Resize { .. })).is_some();
-        for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized) {
+        for win in self.wm.wins.iter_mut().filter(|w| w.ws == ws && !w.minimized && w.bare.is_none()) {
             win.place = None;
             if win.maximized {
                 (win.rect, win.place) = (area, Some(room));
@@ -987,6 +1073,25 @@ impl Rune {
                         warn!("X11 window: {err}");
                     }
                 }
+            }
+        }
+        // these go along with the window they lie on
+        let on: Vec<_> = self.wm.wins.iter().filter(|w| w.ws == ws && !w.minimized && w.bare.is_some()).map(|w| (w.id, self.wm.holder(w.id))).collect();
+        for (id, holder) in on {
+            let corner = self.wm.get(holder).filter(|_| holder != id).map(|w| w.content(screen).loc);
+            let win = self.wm.get_mut(id).unwrap();
+            let (at, from) = win.bare.as_mut().unwrap();
+            at.loc += corner.unwrap_or(*from) - *from;
+            *from = corner.unwrap_or(*from);
+            let at = *at;
+            let (left, top) = (at.loc.x.div_euclid(CW), at.loc.y.div_euclid(CH));
+            win.rect = Rect::new(left, top, (at.size.w + CW - 1) / CW, (at.size.h + CH - 1) / CH);
+            win.place = Some(at);
+            win.moves.jump(at);
+            let Some(x) = win.window.x11_surface() else { continue };
+            let told = if x.geometry() != at { x.configure(at) } else { Ok(()) };
+            if let Err(err) = told.and_then(|()| Ok(x.set_activated(focused == Some(id))?)) {
+                warn!("X11 window: {err}");
             }
         }
     }
@@ -1074,8 +1179,10 @@ impl Rune {
         self.park_for(id);
         let change = self.wm.focused() != Some(id);
         self.wm.bare = false;
-        self.wm.recent.retain(|r| *r != id);
-        self.wm.recent.push(id);
+        for id in [self.wm.holder(id), id] {
+            self.wm.recent.retain(|r| *r != id);
+            self.wm.recent.push(id);
+        }
         if change {
             self.uncover(id);
         }
@@ -1104,7 +1211,11 @@ impl Rune {
         if !self.wm.get(id).is_some_and(|w| w.floating || w.maximized) {
             return false;
         }
-        let family = if self.config.window_mode == WindowMode::Free { self.wm.family(id) } else { vec![id] };
+        let family = match self.wm.holder(id) {
+            _ if self.config.window_mode == WindowMode::Free => self.wm.family(id),
+            holder if holder != id => vec![holder, id],
+            _ => vec![id],
+        };
         let before: Vec<u64> = self.wm.wins.iter().map(|w| w.id).collect();
         // stable, so the others and the dialogs keep their order
         self.wm.wins.sort_by_key(|w| match w.id {
@@ -1145,16 +1256,18 @@ impl Rune {
 
     /// Brings a window into view wherever it is, with its dialogs.
     pub fn show(&mut self, id: u64) {
+        // somebody who comes from elsewhere goes on where they were
+        let to = if self.wm.front() == Some(self.wm.holder(id)) { id } else { self.wm.last_on(id) };
         for id in self.wm.family(id) {
             self.show_one(id);
         }
-        self.focus(id);
+        self.focus(to);
     }
 
     fn show_one(&mut self, id: u64) {
         let button = self.window_button(id);
         let Some(win) = self.wm.get_mut(id) else { return };
-        if std::mem::take(&mut win.minimized) && self.config.look.opens() != Effect::Off {
+        if std::mem::take(&mut win.minimized) && self.config.look.opens() != Effect::Off && win.bare.is_none() {
             let look = win.look.clone();
             let look = look.as_deref().unwrap_or(&self.config.look);
             win.open = Some(Run::new(self.clock.now().into(), look.open_time as u32, look).along(look.open_curve));
@@ -1254,11 +1367,12 @@ impl Rune {
 
     /// To another workspace, with everything that belongs to it.
     pub fn send_to(&mut self, id: u64, ws: usize, follow: bool) {
+        let last = self.wm.last_on(id);
         for one in self.wm.family(id) {
             self.send_one(one, ws, follow);
         }
         if follow {
-            self.focus(id);
+            self.focus(last);
         }
     }
 
@@ -1317,6 +1431,7 @@ impl Rune {
 
     /// Some apps only say after a window is shown that it is a dialog or can't change size.
     pub fn float_late(&mut self, id: u64) {
+        self.sort_bare(id);
         let area = self.usable();
         let late = self.wm.get(id).is_some_and(|w| !w.above && self.stays_above(&w.window));
         if let Some(win) = self.wm.get_mut(id).filter(|_| late) {
@@ -1552,13 +1667,13 @@ impl Rune {
                 return Some(*next);
             }
         }
-        let all: Vec<_> = self.wm.visible().iter().map(|w| (w.id, w.rect)).collect();
+        let all: Vec<_> = self.wm.visible().iter().filter(|w| w.bare.is_none()).map(|w| (w.id, w.rect)).collect();
         let from = *all.iter().find(|(other, _)| *other == id)?;
         neighbour(from, &all, dir)
     }
 
     pub fn focus_towards(&mut self, dir: Dir) {
-        let next = match self.wm.focused() {
+        let next = match self.wm.front() {
             Some(id) => self.neighbour_of(id, dir).or_else(|| match self.config.edge {
                 Beyond::Around => self.other_end(id, dir),
                 _ => None,
@@ -1583,7 +1698,7 @@ impl Rune {
 
     /// Goes to a window because a key said so; the pointer may come along.
     fn pick(&mut self, id: u64) {
-        self.focus(id);
+        self.focus(self.wm.last_on(id));
         self.bring_mouse();
     }
 
@@ -1604,10 +1719,10 @@ impl Rune {
         let ws = self.wm.ws;
         let mut ids = self.wm.trees[ws].ids();
         // the others by age, so that they keep their places
-        let mut rest: Vec<u64> = self.wm.visible().iter().map(|w| w.id).filter(|id| !ids.contains(id)).collect();
+        let mut rest: Vec<u64> = self.wm.visible().iter().filter(|w| w.bare.is_none()).map(|w| w.id).filter(|id| !ids.contains(id)).collect();
         rest.sort();
         ids.extend(rest);
-        let at = self.wm.focused().and_then(|id| ids.iter().position(|i| *i == id));
+        let at = self.wm.front().and_then(|id| ids.iter().position(|i| *i == id));
         if let Some(next) = (!ids.is_empty()).then(|| at.map_or(0, |at| (at as i32 + by).rem_euclid(ids.len() as i32) as usize)) {
             self.pick(ids[next]);
         }
@@ -1615,7 +1730,7 @@ impl Rune {
 
     /// Swaps two tiles; a floating window moves instead.
     pub fn push_towards(&mut self, dir: Dir) {
-        let Some(id) = self.wm.focused() else { return };
+        let Some(id) = self.wm.front() else { return };
         let area = self.usable();
         if let Some(win) = self.wm.get_mut(id).filter(|w| w.floating) {
             let r = win.rect;
@@ -1632,7 +1747,7 @@ impl Rune {
         let ws = self.wm.ws;
         match self.plan(ws).kind {
             Tiling::Halves => {
-                if let Some(id) = self.wm.focused() {
+                if let Some(id) = self.wm.front() {
                     self.wm.trees[ws].flip(id);
                     self.arrange();
                 }

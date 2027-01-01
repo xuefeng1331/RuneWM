@@ -563,7 +563,7 @@ def test_own_looks(n):
     n.state()
     assert "note4294967295" not in n.raw, n.msg("state")
     # text for buttons can be clicked as well
-    config(n).write_text(NEW + "buttons = text\nbutton_text = [_] [+] [x]\n")
+    config(n).write_text(NEW + "window_mode = free\nbuttons = text\nbutton_text = [_] [+] [x]\n")
     time.sleep(.2)
     a = by(n.state())["a"]
     x, y, wide, _ = a.area

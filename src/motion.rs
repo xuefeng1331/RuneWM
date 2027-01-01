@@ -210,6 +210,7 @@ pub struct Fx {
     runes: Option<GlesTexProgram>,
     pub clip: Option<GlesTexProgram>,
     pub shape: Option<GlesPixelProgram>,
+    soft: Option<GlesTexProgram>,
     /// the user's own, for windows and for the whole screen
     effect: Option<GlesTexProgram>,
     pub screen: Option<GlesTexProgram>,
@@ -241,6 +242,7 @@ impl Fx {
             &[("full", _2f), ("size", _2f), ("amount", _1f), ("time", _1f), ("effect", _1f), ("course", _1f), ("way", _2f), ("pattern", _1f),
                 ("ragged", _1f), ("trail", _1f), ("zoom", _1f), ("shuffle", _1f), ("runes", _1f), ("ink", _3f), ("ink2", _3f)]);
         let clip = texture_shader(renderer, include_str!("clip.frag"), &[]);
+        let soft = texture_shader(renderer, include_str!("soft.frag"), &[("full", _2f)]);
         let shape = shapes::compile(renderer).inspect_err(|err| warn!("windows have no lines around them: {err}")).ok();
         let mut wrong = Vec::new();
         let mut own = |code: &str, name| {
@@ -275,7 +277,7 @@ impl Fx {
             canvas
         });
         Self {
-            runes, clip, shape, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0,
+            runes, clip, shape, soft, effect, screen, screen_shot: None, wrong, letters, magic: magic.len(), frame: 0,
         }
     }
 
@@ -380,6 +382,12 @@ impl Fx {
     pub fn plain(&self, shot: &Shot, at: Px, alpha: f32, clip: Option<Clip>) -> Elem {
         let round = clip.filter(|c| c.radius > 0.0);
         self.element(shot, at, alpha, round, self.clip.as_ref().filter(|_| round.is_some()).map(|p| (p.clone(), Vec::new())))
+    }
+
+    /// A small picture drawn big, without its pixels.
+    pub fn soft(&self, shot: &Shot, at: Px) -> Elem {
+        let program = self.soft.as_ref().map(|p| (p.clone(), vec![Uniform::new("full", pair(shot.size.w, shot.size.h))]));
+        self.element(shot, at, 1.0, None, program)
     }
 
     /// Only a part of it.

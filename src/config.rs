@@ -570,6 +570,10 @@ pub struct Look {
     pub shadow_strength: i32,
     pub shadow_color: Rgb,
     pub behind: Behind,
+    /// what lies behind a see-through notice of a game is out of focus
+    pub popup_blur: bool,
+    /// windows are free, and not tiles
+    pub free: bool,
     pub title: Title,
     pub title_text: String,
     pub buttons: Buttons,
@@ -1177,6 +1181,11 @@ impl Look {
         let (front, back) = (own.unwrap_or(self.opacity as f32), own.unwrap_or(self.opacity_inactive as f32));
         ((back + (front - back) * focus) / 100.0, self.dim as f32 / 100.0 * (1.0 - focus))
     }
+
+    /// The buttons a title has. Tiles fill the screen by themselves and go with the keys, so only free windows have some.
+    pub fn buttons(&self) -> Buttons {
+        if self.free { self.buttons } else { Buttons::Off }
+    }
 }
 
 impl Default for Look {
@@ -1206,6 +1215,8 @@ impl Default for Look {
             shadow_strength: 35,
             shadow_color: 0,
             behind: Behind::Clear,
+            popup_blur: true,
+            free: false,
             title: Title::Left,
             title_text: "{title}".into(),
             buttons: Buttons::Icons,
@@ -1530,7 +1541,7 @@ fields! {
     "title_colors" => look.title_colors, "title_colors_inactive" => look.title_colors_inactive, "title_bold" => look.title_bold, "title_most" => look.title_most, "title_short" => look.title_short,
     "buttons_shown" => look.buttons_shown, "buttons_when" => look.buttons_when, "buttons_width" => look.buttons_width, "buttons_colors" => look.buttons_colors,
     "menu_frame" => look.panel_frame, "menu_border" => look.panel_border, "menu_radius" => look.panel_radius, "menu_frame_colors" => look.panel_colors,
-    "behind" => look.behind,
+    "behind" => look.behind, "popup_blur" => look.popup_blur,
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
@@ -1827,6 +1838,7 @@ impl Config {
             }
         }
         config.nightfall();
+        config.look.free = config.window_mode == WindowMode::Free;
         wrong.sort_by_key(|(n, _)| *n);
         (config, wrong.into_iter().map(|(_, why)| why).collect())
     }

@@ -79,7 +79,7 @@ def test_new_buttons(n):
     assert {w.title for w in n.state() if "visible" in w.flags} == {"a", "c"}
 
 
-test_new_buttons.nest = dict(config=NEW)
+test_new_buttons.nest = dict(config=NEW + "window_mode = free\n")
 
 
 def test_settings_menu(n):

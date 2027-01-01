@@ -469,9 +469,9 @@ fn small(look: &Look, (w, h): (i32, i32), fonts: &mut Fonts) -> Canvas {
                 c.rect(at, mix(inside, if n == 0 { t.accent } else { t.text }, if focused { 0.75 } else { 0.35 }));
             }
         }
-        if look.buttons != Buttons::Off {
+        if look.buttons() != Buttons::Off {
             for (n, colour) in [t.alert, t.accent2, t.accent].into_iter().enumerate() {
-                let colour = if look.buttons == Buttons::Dots { colour } else { ink(inside) };
+                let colour = if look.buttons() == Buttons::Dots { colour } else { ink(inside) };
                 c.round(px(r.loc.x + r.size.w - 9 - n as i32 * 5, r.loc.y + 5, 3, 3), 1, mix(inside, colour, if focused { 0.8 } else { 0.3 }));
             }
         }

@@ -13,7 +13,7 @@ use smithay::{
                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
                 solid::SolidColorRenderElement,
                 surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::{CropRenderElement, RescaleRenderElement},
+                utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
             },
             gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture},
             utils::CommitCounter,
@@ -291,7 +291,47 @@ impl Pen<'_> {
         Some(self.fx.plain(shot, at, alpha, None))
     }
 
+    /// What an app draws and nothing else, as see-through as it wants to be.
+    fn bare(&mut self, win: &Win, offset: Point<i32, Logical>, out: &mut Vec<Elem>) {
+        let Some(surface) = win.window.wl_surface() else { return };
+        let at = win.content(self.screen).loc + offset - win.window.geometry().loc;
+        let solid = win.solid() * win.opacity.map_or(1.0, |o| o as f32 / 100.0);
+        out.extend(see_through(self.renderer, &surface, at.to_physical(1), solid));
+    }
+
+    /// Where such a window lets something through that is better out of focus: all of it is see-through, or it covers the
+    /// window it belongs to and takes the clicks, such as a web page in a game. `drawn` is what there is of it.
+    fn veil(&self, win: &Win, under: Px, offset: Point<i32, Logical>, drawn: &[Elem]) -> Option<Px> {
+        let (at, solid) = (win.content(self.screen), win.solid());
+        // one that can't be seen is only there to catch clicks
+        if win.bare.is_none() || !self.look.popup_blur || solid < 0.05 {
+            return None;
+        }
+        let covers = || at.size.w as i64 * at.size.h as i64 * 10 >= under.size.w as i64 * under.size.h as i64 * 9;
+        let clicks = || win.window.surface_under((at.size.w as f64 / 2.0, at.size.h as f64 / 2.0), smithay::desktop::WindowSurfaceType::ALL).is_some();
+        let at = Px::new(at.loc + offset, at.size);
+        let holes = || {
+            let solid = drawn.iter().flat_map(|e| e.opaque_regions(1.0.into()).into_iter().map(|mut r| (r.loc += e.geometry(1.0.into()).loc, r).1));
+            !Rectangle::subtract_rects_many([at.to_physical(1)], solid).is_empty()
+        };
+        (solid < 1.0 || covers() && clicks() && holes()).then_some(at)
+    }
+
+    /// What lies there, out of focus. `under` is front to back.
+    fn unfocused(&mut self, under: &[Elem], at: Px) -> Option<Elem> {
+        let at = at.intersection(Rectangle::from_size(self.screen))?;
+        let there = Point::from((-at.loc.x, -at.loc.y));
+        let under: Vec<_> = under.iter().map(|e| RelocateRenderElement::from_element(e, there, Relocate::Relative)).collect();
+        let (sharp, _) = self.fx.paint(self.renderer, at.size, (at.size.w, at.size.h).into(), &under, None)?;
+        let small = crate::overview::shrink(self.fx, self.renderer, sharp, ((at.size.w / 16).max(1), (at.size.h / 16).max(1)).into())?;
+        Some(self.fx.soft(&small, at))
+    }
+
     pub fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
+        if win.bare.is_some() {
+            self.bare(win, offset, out);
+            return false;
+        }
         let own = win.look.clone();
         let look = own.as_deref().unwrap_or(self.look);
         let coming = win.open.map_or(1.0, |run| run.at(self.now));
@@ -758,7 +798,7 @@ impl Rune {
         let quiet = self.quiet_now();
         let tiling = self.plan(self.wm.ws).kind;
         // the settings may have the keyboard instead
-        let focused = self.wm.focused().filter(|_| !self.ui.typing_in_settings());
+        let focused = self.wm.front().filter(|_| !self.ui.typing_in_settings());
         let (scene, changing) = (self.wm.scene(now, screen, self.config.look.downwards()), self.wm.changing(now));
         let pointer = self.pointer.current_location().to_i32_floor();
         let Self { desk, dock, ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
@@ -888,7 +928,7 @@ impl Rune {
         // menus go over every window, whichever they belong to
         for window in self.x11.loose.iter().rev() {
             if let Some(surface) = window.wl_surface() {
-                out.extend(tree(pen.renderer, &surface, window.geometry().loc.to_physical(1), Kind::Unspecified));
+                out.extend(see_through(pen.renderer, &surface, window.geometry().loc.to_physical(1), window.opacity()));
             }
         }
 
@@ -924,7 +964,7 @@ impl Rune {
         // the settings stand among the windows
         let mut own = ui.window().filter(|m| !(m.stand.parked && wm.wins.iter().any(|w| w.ws == m.stand.ws && w.fullscreen && !w.minimized)));
         for (ws, offset, amount) in &scene {
-            let (offset, mut here, mut below) = (Point::from(*offset), Vec::new(), Vec::new());
+            let (offset, mut here, mut below, mut veils) = (Point::from(*offset), Vec::new(), Vec::new(), Vec::new());
             for ghost in ghosts.iter_mut().filter(|g| g.ws == *ws) {
                 pen.ghost(ghost, offset, &mut here);
             }
@@ -935,6 +975,10 @@ impl Rune {
             let ids: Vec<u64> = wm.stack(*ws, !covered).iter().map(|w| w.id).collect();
             let tabs = wm.tabs(*ws, look);
             for id in ids {
+                // without a frame it moves exactly as the window it lies on
+                let on = Some(wm.holder(id)).filter(|on| *on != id).and_then(|on| wm.get(on));
+                let on = on.map(|on| (on.content(screen), on.moves.shown(now).loc - on.area(screen).loc));
+                let offset = offset + on.map_or_else(Point::default, |(_, by)| by);
                 let Some(win) = wm.get_mut(id) else { continue };
                 if let Some(menu) = own.take_if(|m| m.stand.ws == *ws && !m.stand.is_under(win)) {
                     *moving |= pen.settings(menu, offset, &mut here);
@@ -955,7 +999,11 @@ impl Rune {
                     }
                 }
                 let hot = hot.and_then(|(at, part)| (at == id).then_some(part));
+                let first = here.len();
                 *moving |= pen.window(win, offset, hot, &mut here, &mut below);
+                if let Some(at) = on.and_then(|(under, _)| pen.veil(win, under, offset, &here[first..])) {
+                    veils.push((here.len(), at));
+                }
                 if carried == Some(id) {
                     here.append(&mut pane);
                 }
@@ -964,6 +1012,14 @@ impl Rune {
                 *moving |= pen.settings(menu, offset, &mut here);
             }
             here.append(&mut below);
+            // from the back to the front; once is enough where one lies on another
+            let mut soft: Option<Px> = None;
+            for (i, at) in veils.into_iter().rev() {
+                if !soft.is_some_and(|soft| soft.contains_rect(at)) && let Some(elem) = pen.unfocused(&here[i..], at) {
+                    here.insert(i, elem);
+                    soft = Some(at);
+                }
+            }
             if *amount >= 1.0 {
                 windows.extend(here);
                 continue;
@@ -1206,6 +1262,10 @@ impl Rune {
     }
 
     fn remember_window(&mut self, id: u64) {
+        // what lies on a window goes when its app says so, without a show
+        if self.wm.get(id).is_some_and(|w| w.bare.is_some()) {
+            return;
+        }
         let now = self.time();
         let mut backend = std::mem::replace(&mut self.backend, Backend::Busy);
         if let (Some(renderer), Some(fx), Some(win)) = (backend.renderer(), &self.fx, self.wm.get_mut(id))

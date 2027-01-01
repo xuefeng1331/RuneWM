@@ -100,7 +100,7 @@ impl Map {
             ws, area, frame: Picture::default(), names: Picture::default(), shot: None, full: false, stale: true,
         }).collect();
         Self {
-            all, run, from: 0.0, to: 1.0, hand: None, around: wm.ws, picked: (wm.ws, wm.focused()), grab: None, label: Picture::default(),
+            all, run, from: 0.0, to: 1.0, hand: None, around: wm.ws, picked: (wm.ws, wm.front()), grab: None, label: Picture::default(),
             ids: std::array::from_fn(|_| Id::new()),
         }
     }
@@ -175,7 +175,7 @@ fn rim(look: &Look) -> (i32, i32, i32) {
 
 /// The windows of a workspace as they are on the screen, front to back, without the gaps around them.
 fn windows(wm: &Wm, ws: usize, screen: Size<i32, Logical>, look: &Look) -> Vec<(u64, Px)> {
-    wm.stack(ws, false).into_iter().map(|w| {
+    wm.stack(ws, false).into_iter().filter(|w| w.bare.is_none()).map(|w| {
         let area = w.area(screen);
         let seen = frame::whole(w.look(look), area.size.w, area.size.h);
         let seen = if w.fullscreen { Rectangle::from_size(screen) } else { Px::new(area.loc + seen.loc, seen.size) };
@@ -355,7 +355,7 @@ impl Rune {
             // it was on its way out
             Some(map) => {
                 map.turn(1.0, run, now);
-                map.picked = (self.wm.ws, self.wm.focused());
+                map.picked = (self.wm.ws, self.wm.front());
             }
             None => {
                 let (screen, look) = (self.output_size(), &self.config.look);
@@ -476,7 +476,7 @@ impl Rune {
             Keysym::Up | Keysym::k => map.picked = ws(map, 0, -1),
             Keysym::Down | Keysym::j => map.picked = ws(map, 0, 1),
             Keysym::Tab | Keysym::ISO_Left_Tab => {
-                let all: Vec<(usize, u64)> = map.all.iter().flat_map(|s| self.wm.stack(s.ws, false).into_iter().map(|w| (s.ws, w.id))).collect();
+                let all: Vec<(usize, u64)> = map.all.iter().flat_map(|s| self.wm.stack(s.ws, false).into_iter().filter(|w| w.bare.is_none()).map(|w| (s.ws, w.id))).collect();
                 let at = all.iter().position(|(ws, id)| (*ws, Some(*id)) == map.picked);
                 let from = || all.iter().position(|(ws, _)| *ws >= map.picked.0).unwrap_or(0);
                 let by = if sym == Keysym::Tab { 1 } else { all.len().max(1) - 1 };

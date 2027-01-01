@@ -774,7 +774,7 @@ impl Rune {
             let open = dock.things.iter().find(|t| t.want.key == *key).map_or(0, |t| t.want.windows.len());
             open <= *had && now.saturating_sub(*since) < PATIENCE
         });
-        let focused = self.wm.focused();
+        let focused = self.wm.front();
         let real = zoom() * set.grow.max(100) as f32 / 100.0;
         for (thing, (from, long)) in dock.things.iter_mut().zip(&shown) {
             moving |= !thing.came.over(now) || thing.going.is_some();
@@ -1055,7 +1055,7 @@ impl Rune {
         match &thing.want.what {
             What::App(_) | What::Stranger => {
                 let mine = thing.want.windows.clone();
-                let front = self.wm.focused().filter(|id| mine.contains(id));
+                let front = self.wm.front().filter(|id| mine.contains(id));
                 match (front, self.config.dock.again) {
                     _ if mine.is_empty() => self.start_thing(id),
                     (None, _) => {
@@ -1086,7 +1086,7 @@ impl Rune {
     /// The wheel goes through the windows of an app.
     pub fn wheel_dock(&mut self, id: Option<u64>, by: i32) {
         let Some(mine) = id.and_then(|id| self.dock.get(id)).map(|t| t.want.windows.clone()).filter(|w| !w.is_empty()) else { return };
-        match self.wm.focused().filter(|id| mine.contains(id)) {
+        match self.wm.front().filter(|id| mine.contains(id)) {
             Some(now) => self.next_of(&mine, now, by),
             None => self.show(mine[0]),
         }

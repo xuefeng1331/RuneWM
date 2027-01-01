@@ -100,6 +100,21 @@ impl Rune {
         self.wm.wins.iter().find(|w| w.window.x11_surface() == Some(surface)).map(|w| w.id)
     }
 
+    fn is_bare(&self, id: u64) -> bool {
+        self.wm.get(id).is_some_and(|w| w.bare.is_some())
+    }
+
+    /// An app wants a window to be fullscreen, or not any more.
+    fn fill(&mut self, window: X11Surface, on: bool) {
+        let Some(id) = self.x11_id(&window) else { return };
+        if self.is_bare(id) {
+            // it hears yes, and lies over its game as before
+            let _ = window.set_fullscreen(on);
+        } else {
+            self.set_fullscreen(id, on);
+        }
+    }
+
     /// The window an X11 app may drag now: only while the button is down on one of its own.
     fn x11_drag(&self, surface: &X11Surface) -> Option<u64> {
         let (focus, _) = self.pointer.grab_start_data()?.focus?;
@@ -191,6 +206,14 @@ impl XwmHandler for Rune {
             let _ = window.configure(asked);
             return;
         };
+        if self.is_bare(id) {
+            // the app knows best where its own notice goes
+            asked.loc = (x.unwrap_or(asked.loc.x), y.unwrap_or(asked.loc.y)).into();
+            asked.size = sane(asked.size);
+            self.lay(id, asked);
+            let _ = window.configure(None);
+            return;
+        }
         // windows don't choose their place here, and only floating ones their size
         let area = self.usable();
         let dragged = self.drag.as_ref().is_some_and(|d| d.id() == id);
@@ -216,7 +239,8 @@ impl XwmHandler for Rune {
     fn property_notify(&mut self, _: XwmId, window: X11Surface, property: WmWindowProperty) {
         use WmWindowProperty as P;
         match property {
-            P::Title => self.queue_redraw(),
+            P::Title | P::Opacity => self.queue_redraw(),
+            P::MotifHints => if let Some(id) = self.x11_id(&window) { self.sort_bare(id) },
             P::NormalHints | P::TransientFor | P::WindowType => {
                 if let Some(id) = self.x11_id(&window) {
                     self.float_late(id);
@@ -227,7 +251,7 @@ impl XwmHandler for Rune {
     }
 
     fn maximize_request(&mut self, _: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_id(&window) {
+        if let Some(id) = self.x11_id(&window).filter(|id| !self.is_bare(*id)) {
             self.maximize_for_app(id, true);
         }
     }
@@ -237,14 +261,10 @@ impl XwmHandler for Rune {
         }
     }
     fn fullscreen_request(&mut self, _: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_id(&window) {
-            self.set_fullscreen(id, true);
-        }
+        self.fill(window, true);
     }
     fn unfullscreen_request(&mut self, _: XwmId, window: X11Surface) {
-        if let Some(id) = self.x11_id(&window) {
-            self.set_fullscreen(id, false);
-        }
+        self.fill(window, false);
     }
     fn minimize_request(&mut self, _: XwmId, window: X11Surface) {
         if let Some(id) = self.x11_id(&window) {
@@ -265,6 +285,8 @@ impl XwmHandler for Rune {
             Some(None) => false,
             None => true,
         };
+        // a web page in a game can be a program of its own
+        let same = same || self.x11_id(&window).is_some_and(|id| self.is_bare(id) && self.wm.front() == Some(self.wm.holder(id)));
         if same && let Some(id) = self.x11_id(&window).filter(|id| self.wm.focused() != Some(*id)) {
             self.show(id);
         }
