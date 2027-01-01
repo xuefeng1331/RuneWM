@@ -385,7 +385,9 @@ impl Fx {
     }
 
     /// A small picture drawn big, without its pixels.
-    pub fn soft(&self, shot: &Shot, at: Px) -> Elem {
+    pub fn soft(&self, shot: &mut Shot, at: Px) -> Elem {
+        // the same texture with something new on it
+        shot.id = Id::new();
         let program = self.soft.as_ref().map(|p| (p.clone(), vec![Uniform::new("full", pair(shot.size.w, shot.size.h))]));
         self.element(shot, at, 1.0, None, program)
     }

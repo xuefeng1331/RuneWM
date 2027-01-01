@@ -194,7 +194,7 @@ def test_fuzz_x11(v):
 
 
 # Xwayland may go down with them, not RuneWM
-test_fuzz_x11.expected = ["[GL]", "xwm", "X11", "xwayland", "Xwayland"]
+test_fuzz_x11.expected = ["[GL]", "xwm", "X11", "x11rb", "xwayland", "Xwayland"]
 
 
 def test_two_desktops(v):

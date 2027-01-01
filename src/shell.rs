@@ -78,6 +78,8 @@ pub struct Win {
     /// It lies on another window and its app draws all of it, such as the notices of a game: no frame, and it is where the
     /// app wants it. That place, and the corner of the other window when it was there, to go along with that one.
     pub bare: Option<(Px, Point<i32, Logical>)>,
+    /// what lies behind it, smaller and smaller
+    pub small: Vec<crate::motion::Shot>,
     /// its own look, if a rule gave it one, or it has the screen to itself
     pub look: Option<Rc<Look>>,
     pub alone: Alone,
@@ -330,7 +332,8 @@ impl Wm {
     /// The window with a frame that this one is a part of; any other window is its own.
     pub fn holder(&self, id: u64) -> u64 {
         let on = |id: u64| self.get(id).filter(|w| w.bare.is_some()).and_then(|w| self.parent_of(&w.window));
-        (0..8).try_fold(id, |id, _| on(id).ok_or(id)).unwrap_or_else(|holder| holder)
+        // parents in a circle have no first one
+        (0..8).try_fold(id, |id, _| on(id).ok_or(id)).err().unwrap_or(id)
     }
 
     /// The one of a window and what lies on it that was used last.
@@ -477,9 +480,9 @@ pub fn fixed_size(window: &Window) -> Option<Size<i32, Logical>> {
     (min == max && max.w > 0 && max.h > 0).then_some(max)
 }
 
-/// An app that draws all of a window itself, and says so.
+/// A window of a game, or of another Windows program, that wants nothing around it.
 fn draws_itself(window: &Window) -> bool {
-    window.x11_surface().is_some_and(|x| x.is_decorated())
+    window.x11_surface().is_some_and(|x| x.draws_itself())
 }
 
 /// Its app can't go on before this window is answered.
@@ -765,7 +768,7 @@ impl Rune {
             above: self.stays_above(&window), used: false, top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
-            bare, open: (look.opens() != Effect::Off && bare.is_none()).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
+            bare, small: Vec::new(), open: (look.opens() != Effect::Off && bare.is_none()).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
             had_focus: false, lit: None, old: None, live: None, whole: None, drift: Default::default(), from: None, course: Course::Edges, last: None, look: own, alone: look_as, tabs: Default::default(), pocket: None,
         };
         if floating && bare.is_none() {
@@ -850,6 +853,7 @@ impl Rune {
 
     /// Where a window without a frame goes on another one. One that doesn't say where goes to the middle.
     fn lay_on(&self, on: u64, mut asked: Px) -> (Px, Point<i32, Logical>) {
+        asked.size = self.small_enough(asked.size);
         let under = self.wm.get(self.wm.holder(on)).map_or_else(Px::default, |w| w.content(self.output_size()));
         if asked.loc == Point::default() {
             asked.loc = under.loc + Point::from(((under.size.w - asked.size.w) / 2, (under.size.h - asked.size.h) / 2));
@@ -857,8 +861,15 @@ impl Rune {
         (asked, under.loc)
     }
 
+    /// A window without a frame is as big as its app wants, but its picture must not fill the memory.
+    fn small_enough(&self, size: Size<i32, Logical>) -> Size<i32, Logical> {
+        let screen = self.output_size();
+        size.clamp((1, 1), (screen.w * 2, screen.h * 2))
+    }
+
     /// The app, or somebody who drags it, wants a window without a frame somewhere else.
-    pub fn lay(&mut self, id: u64, at: Px) {
+    pub fn lay(&mut self, id: u64, mut at: Px) {
+        at.size = self.small_enough(at.size);
         let on = self.wm.get(self.wm.holder(id)).map(|w| w.content(self.output_size()).loc);
         if let Some(bare) = self.wm.get_mut(id).and_then(|w| w.bare.as_mut()) {
             *bare = (at, on.unwrap_or(bare.1));

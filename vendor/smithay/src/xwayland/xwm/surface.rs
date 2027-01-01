@@ -502,6 +502,13 @@ impl X11Surface {
         opacity.map_or(1.0, |o| (o as f64 / u32::MAX as f64) as f32)
     }
 
+    /// runewm: a window of a Windows program that wants no frame. Other apps ask for none because they draw a title
+    /// of their own, but those of Wine and Proton mean it.
+    pub fn draws_itself(&self) -> bool {
+        let class = self.class();
+        self.is_decorated() && (class.ends_with(".exe") || class.starts_with("steam_app_") || class == "steam_proton")
+    }
+
     /// runewm: the window comes by itself, and doesn't want the keyboard.
     pub fn comes_quietly(&self) -> bool {
         self.state.lock().unwrap().user_time == Some(0)

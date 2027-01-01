@@ -83,6 +83,12 @@ def test_on_a_fullscreen_game(n):
     # one after the other goes, and then the game has it all again
     g.say("hide page"), g.bare(2)
     n.until(lambda: n.state() and n.focus == game, "the keyboard back at the game")
+    # holes that are cut by a color, in a window without any transparency
+    g.say("hole"), g.bare(3)
+    n.until(lambda: n.pixel(*g.middle())[2] > 240, "the box")
+    n.until(lambda: n.pixel(40, 600)[1] > 20 and n.pixel(40, 600)[0] < 200, "the shade behind it")
+    g.say("hide hole"), g.bare(2)
+    n.until(lambda: n.state() and n.focus == game, "the keyboard back at the game")
     n.click(*g.middle())
     shade = n.until(lambda: n.state() and n.focus != game and n.focus, "the shade to take the click")
     n.keys("super", "q"), n.until(lambda: shade not in [w.id for w in n.state()], "the shade to close")
@@ -145,3 +151,68 @@ def test_in_free_mode(n):
 
 
 test_in_free_mode.nest = dict(config=PLAIN + "window_mode = free\n")
+
+
+MOVES_ITSELF = """
+from Xlib import X, display
+from Xlib.protocol import event
+d = display.Display(); s = d.screen(); A = d.intern_atom
+def window(name, x, y, w, h, colour):
+    win = s.root.create_window(x, y, w, h, 0, s.root_depth, background_pixel=colour, event_mask=X.ButtonPressMask)
+    win.set_wm_name(name), win.set_wm_class("game", "steam_app_1")
+    return win
+game = window("game", 0, 0, 1000, 600, 0x00c800)
+game.map(), d.sync()
+pop = window("pop", 0, 0, 300, 200, 0xff0000)
+pop.set_wm_transient_for(game), pop.map(), d.sync()
+import time; time.sleep(1)
+# it only says later that it wants no frame
+pop.change_property(A("_MOTIF_WM_HINTS"), A("_MOTIF_WM_HINTS"), 32, [3, 36, 0, 0, 0])
+while True:
+    e = d.next_event()
+    if e.type == X.ButtonPress and e.window == pop:
+        d.ungrab_pointer(X.CurrentTime)
+        way = 8 if e.event_x < 200 else 4  # all of it, or its lower right corner
+        s.root.send_event(event.ClientMessage(window=pop, client_type=A("_NET_WM_MOVERESIZE"), data=(32, [e.root_x, e.root_y, way, 1, 1])),
+                          event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+        d.sync()
+"""
+
+
+def test_a_popup_that_is_dragged(n):
+    n.use_x11()
+    n.spawn(["/usr/bin/python3", "-c", MOVES_ITSELF])
+    pop = n.wait_win("pop", lambda w: "bare" in w.flags)
+    n.still()
+    x, y, w, h = n.win("pop").content
+    assert (w, h) == (300, 200), n.state()
+    n.drag((x + 50, y + 50), (x + 173, y + 91), pause=.05)
+    n.until(lambda: n.win("pop").content == (x + 123, y + 41, 300, 200), "it to follow the mouse to the pixel")
+    x, y = x + 123, y + 41
+    n.drag((x + 290, y + 190), (x + 341, y + 223), pause=.05)
+    n.until(lambda: n.win("pop").content == (x, y, 351, 233), "its corner to follow")
+    # without it the game goes on
+    n.keys("super", "q")
+    n.until(lambda: not n.win("pop") or not n.win("game"), "one to close")
+
+
+test_a_popup_that_is_dragged.nest = dict(config=PLAIN)
+
+OWN_TITLE = """
+import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk, GLib
+w = Gtk.Window(title="main"); w.set_default_size(900, 600); w.show_all()
+def dialog():
+    d = Gtk.Dialog(title="child", transient_for=w, use_header_bar=True); d.set_default_size(400, 300); d.show_all()
+GLib.timeout_add(500, dialog); Gtk.main()
+"""
+
+
+def test_other_apps_keep_their_frames(n):
+    """they also ask for no frame, for a title of their own"""
+    n.use_x11()
+    n.spawn(["/usr/bin/python3", "-c", OWN_TITLE])
+    child = n.wait_win("child")
+    assert "bare" not in child.flags and child.area != child.content, (child.flags, child.area, child.content)
+
+
+test_other_apps_keep_their_frames.nest = dict(config=PLAIN)

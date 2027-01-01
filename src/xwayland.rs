@@ -209,7 +209,6 @@ impl XwmHandler for Rune {
         if self.is_bare(id) {
             // the app knows best where its own notice goes
             asked.loc = (x.unwrap_or(asked.loc.x), y.unwrap_or(asked.loc.y)).into();
-            asked.size = sane(asked.size);
             self.lay(id, asked);
             let _ = window.configure(None);
             return;

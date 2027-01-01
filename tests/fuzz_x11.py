@@ -20,7 +20,7 @@ SIZES = [s for s in SIZES if s <= int(os.environ.get("BIGGEST", 65535))]
 PLACES = [-32768, -5000, -1, 0, 1, 700, 1919, 5000, 32767]
 NUMBERS = [0, 1, 2, 3, 5, 9, 255, 65535, 2**31 - 1, 2**31, 2**32 - 1]
 PROPERTIES = """WM_NAME WM_CLASS WM_HINTS WM_NORMAL_HINTS WM_TRANSIENT_FOR WM_PROTOCOLS WM_WINDOW_ROLE WM_CLIENT_MACHINE WM_STATE
-_NET_WM_NAME _NET_WM_PID _NET_WM_STATE _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_OPACITY _NET_STARTUP_ID _NET_WM_ICON _NET_WM_STRUT _NET_WM_STRUT_PARTIAL
+_NET_WM_NAME _NET_WM_PID _NET_WM_STATE _NET_WM_WINDOW_TYPE _NET_WM_WINDOW_OPACITY _NET_WM_USER_TIME _NET_STARTUP_ID _NET_WM_ICON _NET_WM_STRUT _NET_WM_STRUT_PARTIAL
 _NET_FRAME_EXTENTS _NET_WM_SYNC_REQUEST_COUNTER _NET_WM_BYPASS_COMPOSITOR _MOTIF_WM_HINTS _GTK_FRAME_EXTENTS WL_SURFACE_SERIAL WL_SURFACE_ID""".split()
 MESSAGES = """_NET_WM_STATE _NET_ACTIVE_WINDOW _NET_CLOSE_WINDOW _NET_WM_MOVERESIZE _NET_MOVERESIZE_WINDOW _NET_REQUEST_FRAME_EXTENTS WM_CHANGE_STATE
 WM_PROTOCOLS _NET_WM_DESKTOP _NET_CURRENT_DESKTOP WL_SURFACE_ID WL_SURFACE_SERIAL _NET_WM_PING _NET_WM_FULLSCREEN_MONITORS XdndEnter XdndPosition XdndDrop XdndFinished""".split()
@@ -57,6 +57,18 @@ class App:
         data = bytes(rng.randrange(256) for _ in range(many)) if bits == 8 else [self.number() & ((1 << bits) - 1) for _ in range(many)]
         w.change_property(self.d.get_atom(rng.choice(PROPERTIES)), self.d.get_atom(rng.choice(VALUES[-5:])), bits, data, rng.choice([X.PropModeReplace, X.PropModeAppend]))
 
+    def popup(self):
+        """what a game under Wine lays over itself, or over something else"""
+        w, a = self.any(), self.d.get_atom
+        if w == self.root:
+            return
+        w.set_wm_class("x", rng.choice(["steam_app_1", "steam_app_1", "game.exe", "x"]))
+        w.change_property(a("_MOTIF_WM_HINTS"), a("_MOTIF_WM_HINTS"), 32, [3, 36, rng.choice([0, 0, 0, 1]), 0, 0])
+        w.change_property(a("_NET_WM_WINDOW_OPACITY"), Xatom.CARDINAL, 32, [rng.choice([0, 0x01010101, 0x99999999, 2**32 - 1])])
+        w.change_property(Xatom.WM_TRANSIENT_FOR, Xatom.WINDOW, 32, [self.any().id])
+        if rng.random() < .8:
+            w.unmap(), w.map()
+
     def message(self):
         w = self.any()
         data = [self.number() for _ in range(5)]
@@ -88,7 +100,7 @@ class App:
 def life():
     global asked
     app = App()
-    ways = {"window": 4, "property": 8, "message": 6, "move": 5, "shuffle": 4, "grab": 2, "gone": 1}
+    ways = {"window": 4, "popup": 4, "property": 8, "message": 6, "move": 5, "shuffle": 4, "grab": 2, "gone": 1}
     ways = {k: v for k, v in ways.items() if k in os.environ.get("ONLY", " ".join(ways))}
     for _ in range(rng.randrange(5, 60)):
         asked += 1

@@ -128,7 +128,7 @@ use x11rb::{
             Atom, AtomEnum, ChangeWindowAttributesAux, ColormapAlloc, ConfigWindow, ConfigureNotifyEvent,
             ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, CursorWrapper, EventMask,
             FontWrapper, GcontextWrapper, GetPropertyReply, ImageFormat, PixmapWrapper, PropMode, Property,
-            QueryExtensionReply, Screen, SelectionNotifyEvent, SelectionRequestEvent, StackMode, WindowClass,
+            QueryExtensionReply, Screen, SelectionNotifyEvent, SelectionRequestEvent, StackMode, VisualClass, WindowClass,
             CONFIGURE_NOTIFY_EVENT, SELECTION_NOTIFY_EVENT,
         },
         Event,
@@ -1495,8 +1495,18 @@ where
                     // runewm: the frame is what Xwayland shows, and one without alpha made every see-through window black.
                     // It is empty itself: Wine cuts away what can't be seen of a window, and there the frame shows.
                     let (mut depth, mut visual, mut colors) = (COPY_DEPTH_FROM_PARENT, x11rb::COPY_FROM_PARENT, None);
-                    if geo.depth == 32 {
-                        (depth, visual) = (32, conn.get_window_attributes(win)?.reply()?.visual);
+                    // A pop-up that draws itself can have holes without any alpha, by a key color. X11 copies such a window
+                    // into its frame, so only those get one; a game would pay for every picture.
+                    let clear = if geo.depth == 32 {
+                        Some(conn.get_window_attributes(win)?.reply()?.visual)
+                    } else if surface.draws_itself() && surface.is_transient_for().is_some() {
+                        let deep = xwm.screen.allowed_depths.iter().filter(|d| d.depth == 32).flat_map(|d| &d.visuals);
+                        deep.clone().find(|v| v.class == VisualClass::TRUE_COLOR).map(|v| v.visual_id)
+                    } else {
+                        None
+                    };
+                    if let Some(clear) = clear {
+                        (depth, visual) = (32, clear);
                         let map = conn.generate_id()?;
                         conn.create_colormap(ColormapAlloc::NONE, map, xwm.screen.root, visual)?;
                         win_aux = win_aux.background_pixel(0).border_pixel(0).colormap(map);

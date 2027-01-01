@@ -317,14 +317,26 @@ impl Pen<'_> {
         (solid < 1.0 || covers() && clicks() && holes()).then_some(at)
     }
 
-    /// What lies there, out of focus. `under` is front to back.
-    fn unfocused(&mut self, under: &[Elem], at: Px) -> Option<Elem> {
+    /// What lies there, out of focus. `under` is front to back; `small` are the pictures of the last time, to paint over.
+    fn unfocused(&mut self, under: &[Elem], at: Px, small: &mut Vec<Shot>) -> Option<Elem> {
         let at = at.intersection(Rectangle::from_size(self.screen))?;
         let there = Point::from((-at.loc.x, -at.loc.y));
-        let under: Vec<_> = under.iter().map(|e| RelocateRenderElement::from_element(e, there, Relocate::Relative)).collect();
-        let (sharp, _) = self.fx.paint(self.renderer, at.size, (at.size.w, at.size.h).into(), &under, None)?;
-        let small = crate::overview::shrink(self.fx, self.renderer, sharp, ((at.size.w / 16).max(1), (at.size.h / 16).max(1)).into())?;
-        Some(self.fx.soft(&small, at))
+        let size = |step: i32| Size::<i32, Logical>::from(((at.size.w >> step).max(1), (at.size.h >> step).max(1)));
+        let half = Scale::from((size(1).w as f64 / at.size.w as f64, size(1).h as f64 / at.size.h as f64));
+        let under: Vec<_> = under.iter().map(|e| RelocateRenderElement::from_element(e, there, Relocate::Relative))
+            .map(|e| RescaleRenderElement::from_element(e, Point::default(), half)).collect();
+        // half as big four times: shrunk in one go it would flicker
+        let mut had = std::mem::take(small).into_iter();
+        for step in 1..=4 {
+            let (to, old) = (size(step), had.next());
+            let full = (to.w, to.h).into();
+            let (shot, _) = match small.last() {
+                None => self.fx.paint(self.renderer, to, full, &under, old),
+                Some(last) => self.fx.paint(self.renderer, to, full, &[self.fx.plain(last, Rectangle::from_size(to), 1.0, None)], old),
+            }?;
+            small.push(shot);
+        }
+        small.last_mut().map(|last| self.fx.soft(last, at))
     }
 
     pub fn window(&mut self, win: &mut Win, offset: Point<i32, Logical>, hot: Option<Part>, out: &mut Vec<Elem>, under: &mut Vec<Elem>) -> bool {
@@ -1002,7 +1014,7 @@ impl Rune {
                 let first = here.len();
                 *moving |= pen.window(win, offset, hot, &mut here, &mut below);
                 if let Some(at) = on.and_then(|(under, _)| pen.veil(win, under, offset, &here[first..])) {
-                    veils.push((here.len(), at));
+                    veils.push((here.len(), at, id));
                 }
                 if carried == Some(id) {
                     here.append(&mut pane);
@@ -1014,8 +1026,9 @@ impl Rune {
             here.append(&mut below);
             // from the back to the front; once is enough where one lies on another
             let mut soft: Option<Px> = None;
-            for (i, at) in veils.into_iter().rev() {
-                if !soft.is_some_and(|soft| soft.contains_rect(at)) && let Some(elem) = pen.unfocused(&here[i..], at) {
+            for (i, at, id) in veils.into_iter().rev() {
+                let Some(win) = wm.get_mut(id).filter(|_| !soft.is_some_and(|soft| soft.contains_rect(at))) else { continue };
+                if let Some(elem) = pen.unfocused(&here[i..], at, &mut win.small) {
                     here.insert(i, elem);
                     soft = Some(at);
                 }

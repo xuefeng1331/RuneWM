@@ -5,7 +5,7 @@
 #include <string.h>
 
 static HWND game, shown[4];
-static const char *names[4] = {"shade", "page", "toast", "box"};
+static const char *names[4] = {"shade", "page", "toast", "hole"};
 static int wide, high;
 
 static void say(const char *name, const char *what, HWND w)
@@ -84,6 +84,17 @@ static void command(char *line)
         shown[1] = window("page", 0, "WebPage", WS_EX_LAYERED, r, game);
         page(shown[1]);
         ShowWindow(shown[1], SW_SHOW);
+    } else if (!strcmp(line, "hole")) {
+        /* all that is red isn't there: what is left is a blue box again */
+        RECT r = {at.x, at.y, wide, high}, box = {wide / 4, high / 4, wide * 3 / 4, high * 3 / 4};
+        shown[3] = window("hole", 0x0000ff, "KeyColor", WS_EX_LAYERED, r, game);
+        SetLayeredWindowAttributes(shown[3], 0x0000ff, 255, LWA_COLORKEY);
+        ShowWindow(shown[3], SW_SHOW);
+        UpdateWindow(shown[3]);
+        HDC dc = GetDC(shown[3]);
+        HBRUSH blue = CreateSolidBrush(0xff0000);
+        FillRect(dc, &box, blue);
+        ReleaseDC(shown[3], dc); DeleteObject(blue);
     } else if (!strcmp(line, "toast")) {
         RECT r = {at.x + 100, at.y + 50, 270, 76};
         shown[2] = window("toast", 0x0000ff, "", WS_EX_LAYERED | WS_EX_NOACTIVATE, r, game);
