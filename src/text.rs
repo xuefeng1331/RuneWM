@@ -89,6 +89,15 @@ pub fn brief(title: &str, app: &str) -> String {
     format!("{page} - {browser}")
 }
 
+/// Cuts off the beginning: of a path the end is what matters.
+pub fn fit_end(s: &str, max: i32) -> String {
+    let mut from = s;
+    while text_cols(from) > max - 1 && text_cols(s) > max {
+        from = &from[from.chars().next().map_or(0, char::len_utf8)..];
+    }
+    if from.len() < s.len() { format!("…{from}") } else { s.into() }
+}
+
 pub fn fit(s: &str, max: i32) -> String {
     if text_cols(s) <= max {
         return s.chars().filter(|c| char_cols(*c) > 0).collect();

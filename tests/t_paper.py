@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from t_motion import BASE, share
-from t_settings import mark, write
+from t_settings import choose, mark, write
 
 BACK = (0x0b, 0x0e, 0x14)
 RED, BLUE = (200, 30, 30), (30, 30, 200)
@@ -104,10 +104,10 @@ def test_picture_folders(n):
     assert "Something in the settings" not in n.msg("state")
     # but whoever types it hears of it
     use(), n.still()
-    mark(n, "Add picture_folder"), n.still()
-    n.keys("ctrl", "a"), write(n, "~/nowhere"), n.keys("enter"), n.still()
+    choose(n, "Add picture_folder")
+    write(n, "~/nowhere"), n.keys("enter"), n.still()
     assert not lines() and any("no folder ~/nowhere" in t for _, _, t in n.menu()), n.menu()
-    n.keys("ctrl", "a"), write(n, "~/two"), n.keys("enter")
+    n.keys("ctrl", "a"), write(n, "~/two"), n.keys("enter"), n.keys("shift", "enter")
     n.until(lambda: lines() == ["picture_folder = ~/two"], "the line in the file")
     # a folder that goes round in circles, a file, and one full of things that aren't pictures
     (n.dir / "home/one/again").symlink_to(n.dir / "home/one"), (n.dir / "home/four").write_text("no")

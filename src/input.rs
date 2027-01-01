@@ -532,6 +532,7 @@ impl Rune {
                     }
                     Menu::settings(panel, crate::own::Stand::new(self.wm.ws, self.ui.put), look, screen, run)
                 }
+                Kind::Choose => match self.browser(screen, run) { Some(menu) => menu, None => return },
                 Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
                     let (title, choices) = self.share_choices();
@@ -578,9 +579,11 @@ impl Rune {
             self.after_drop(part);
             self.opened.back = false;
         }
-        if let Some(panel) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()) {
-            self.last_page = panel.page();
-            self.ui.put = self.ui.menu.as_ref().and_then(|m| m.stand.put);
+        if let Some((menu, panel)) = self.ui.menu.as_ref().and_then(|m| Some((m, m.panel.as_ref()?))) {
+            match panel.folder() {
+                Some(dir) => self.ui.browsed = Some(dir),
+                None => (self.last_page, self.ui.put) = (panel.page(), menu.stand.put),
+            }
         }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.menus().1 != Effect::Off
@@ -619,7 +622,7 @@ impl Rune {
             _ => {}
         }
         let more = if key == Key::More { menu.more() } else { None };
-        let key = if key == Key::More { Key::Choose } else { key };
+        let key = if key == Key::More && menu.kind != Kind::Choose { Key::Choose } else { key };
         if let Some(more) = more {
             self.choose(more);
         } else if key == Key::Close && self.opened.back {
@@ -692,6 +695,13 @@ impl Rune {
 
     pub fn choose(&mut self, choice: Choice) {
         let place = |err| format!("{}: {err}", Config::path().display());
+        if self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Choose) {
+            // back to the settings, which get what was chosen
+            self.close_menu();
+            if choice == Choice::Close {
+                return;
+            }
+        }
         match &choice {
             Choice::Set(key, value) => {
                 if RISKY.contains(key) && self.config.value(key) != *value {
@@ -720,6 +730,7 @@ impl Rune {
                 return self.renew_clips();
             }
             Choice::Act(act) => return self.act(act.clone()),
+            Choice::Browse(key) => return self.browse(key),
             Choice::Close => {
                 // whatever was being typed counts
                 self.park(false);
@@ -731,7 +742,7 @@ impl Rune {
         self.close_menu();
         self.leave_bar();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Account(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Close | Choice::Forget(_) | Choice::Remember => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Account(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Close | Choice::Browse(_) | Choice::Forget(_) | Choice::Remember => {}
             Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
@@ -1624,7 +1635,7 @@ impl Rune {
                     if let Some(choice) = done {
                         self.choose(choice);
                     }
-                } else if menu.is_window() {
+                } else if menu.panel.is_some() && menu.rect.contains(at) {
                     if button == LEFT {
                         self.start_settings();
                     }

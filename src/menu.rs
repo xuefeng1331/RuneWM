@@ -44,6 +44,8 @@ pub enum Kind {
     Clips,
     /// what an app may see of the screen
     Share,
+    /// looks for a picture or a folder
+    Choose,
     /// belongs to something in the bar
     Drop(BarPart),
 }
@@ -148,6 +150,8 @@ pub enum Choice {
     Act(Act),
     /// the settings aren't needed any more
     Close,
+    /// looks for a picture or a folder for this setting
+    Browse(&'static str),
 }
 
 /// What a line looks like, and what it is good for.
@@ -822,6 +826,13 @@ impl Menu {
 
     fn wide(&self) -> i32 {
         self.rect.size.w - 2 * self.rim.0
+    }
+
+    pub fn choose(title: &str, panel: Panel, look: &Look, screen: Px, open: Run) -> Self {
+        let mut menu = Self::new(Kind::Choose, title, Vec::new(), 0, look, screen, open);
+        menu.panel = Some(Box::new(panel));
+        menu.lay(0, screen);
+        menu
     }
 
     /// Whether the mouse pulls or marks something in it, wherever it goes.

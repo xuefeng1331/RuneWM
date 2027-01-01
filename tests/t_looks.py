@@ -237,7 +237,7 @@ def test_paper_cards(n):
 
 def test_paper_from_afar(n):
     do(n, "settings wallpaper"), n.still()
-    # one from far away, that the search would never find
+    # one that nobody added is there as long as it is on
     (n.dir / "far").mkdir(), subprocess.run(["magick", "-size", "64x64", "xc:#30a030", str(n.dir / "far/away.png")], check=True)
     do(n, f"set wallpaper {n.dir}/far/away.png"), n.still()
     assert cards(n)[2] == f"{n.dir}/far/away.png", cards(n)
@@ -246,3 +246,4 @@ def test_paper_from_afar(n):
 for test in [test_at_night, test_on_and_off, test_mine_stays, test_gallery, test_the_change, test_with_included_files, test_paper_cards, test_paper_from_afar]:
     test.nest = dict(config="# my file\nterminal = foot\nrepeat_delay = 1000\n" + NEW)
 test_paper_cards.nest = dict(test_paper_cards.nest, before=pictures)
+test_paper_cards.nest["config"] += "picture_folder = ~/Pictures\n"

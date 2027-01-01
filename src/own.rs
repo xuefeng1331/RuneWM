@@ -49,6 +49,11 @@ impl Ui {
         self.window_mut()?.panel.as_deref_mut()
     }
 
+    /// All that show small pictures.
+    pub fn panels_mut(&mut self) -> impl Iterator<Item = &mut Panel> {
+        self.menu.iter_mut().chain(&mut self.parked).filter_map(|m| m.panel.as_deref_mut())
+    }
+
     /// Whether the settings have the keyboard.
     pub fn typing_in_settings(&self) -> bool {
         self.menu.as_ref().is_some_and(Menu::is_window)

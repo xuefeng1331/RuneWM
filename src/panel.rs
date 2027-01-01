@@ -1,10 +1,11 @@
 //! The settings: a page for each kind of thing. Every value can be picked, turned, typed or pulled with the mouse, and shows at once.
 
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, path::{Path, PathBuf}, time::Duration};
 
 use crate::{
     apps,
     art::{self, noise},
+    browse::{Browse, Want},
     canvas::{self, Canvas, Px, px},
     config::{Config, Look},
     display::{self, Mode, Screen},
@@ -38,6 +39,12 @@ const FIELD: i32 = 9;
 const COUNT: i32 = 104;
 /// one line of a list to pick from
 const PICK: i32 = 28;
+/// how high a folder is
+const FOLDER: i32 = 36;
+/// a small picture in a line
+const THUMB: i32 = 26;
+/// in a list: a picture that isn't in it
+const OTHER: &str = "\0other";
 /// `Row::Mix`
 const MIXES: [(&str, f32); 3] = [("Hue", 360.0), ("Strength", 100.0), ("Light", 100.0)];
 /// programs for what isn't the job of a window manager; the first that is there gets a button
@@ -81,6 +88,8 @@ enum Row {
     Looks(usize),
     /// there are this many pictures, and only the first ones are seen
     AllPapers(usize),
+    /// out of this folder
+    Up,
     SaveLook,
     /// the look before this one
     LookBack,
@@ -117,13 +126,17 @@ enum Spot {
     Top(&'static str),
     /// one of the looks
     Look(usize),
+    /// takes a picture out of the gallery
+    Away(usize),
+    /// takes what was clicked, or this folder
+    Take,
     Search,
     /// closes the window
     Close,
 }
 
 /// How pictures look and where they are stands beside them in the gallery, not further down.
-const WITH_PAPERS: [&str; 2] = ["wallpaper_as", "picture_folder"];
+const WITH_PAPERS: [&str; 3] = ["wallpaper_as", "picture", "picture_folder"];
 
 /// Text that is being typed, for the marked line.
 struct Edit {
@@ -242,6 +255,8 @@ pub struct Panel {
     lists: RefCell<HashMap<List, Choices>>,
     /// the app that was in front, for a rule about it
     app: String,
+    /// it looks for a picture, and has no settings in it
+    browse: Option<Browse>,
     page: usize,
     query: Typed,
     /// the search was clicked, so the arrows are for it
@@ -274,6 +289,7 @@ pub struct Panel {
 }
 
 /// What the window has to know about the computer.
+#[derive(Default)]
 pub struct Around {
     pub modes: Vec<Mode>,
     pub fonts: Vec<String>,
@@ -289,12 +305,22 @@ fn quoted(value: &str) -> String {
 
 impl Panel {
     pub fn new(config: &Config, around: Around, room: Px) -> Self {
+        Self::with(config, around, None, room)
+    }
+
+    /// The window that looks for a picture or a folder.
+    pub fn browsing(config: &Config, browse: Browse, room: Px) -> Self {
+        Self::with(config, Around::default(), Some(browse), room)
+    }
+
+    fn with(config: &Config, around: Around, browse: Option<Browse>, room: Px) -> Self {
+        let size = Self::fits(config, browse.is_some(), room);
         let Around { modes, fonts, facts, app } = around;
         let mut panel = Self {
-            config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), me: Me::default(), lists: Default::default(), app,
+            config: config.clone(), usual: usual(config), modes, themes: theme::all(), fonts, facts, sound: Sound::default(), me: Me::default(), lists: Default::default(), app, browse,
             looks: Vec::new(), ours: 0, worn: None, look: 0, all: false, small: Default::default(), wanted: Default::default(),
             page: 0, query: Typed::default(), seeks: false, marks: false, rows: Vec::new(), at: 0, top: 0,
-            edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size: Self::fits(config, room), spots: Vec::new(), hot: None,
+            edit: None, pick: None, listen: None, mixing: None, pulls: None, says: None, size, spots: Vec::new(), hot: None,
             stamp: 0, glide: (0.0, 0.0, None), turn: None, turned: false,
         };
         panel.looked();
@@ -307,10 +333,11 @@ impl Panel {
     /// The room for the keys of a shortcut: three to hold, and one to press.
     const KEYS: i32 = 4 * (5 * CW + 12) + 15;
 
-    fn fits(config: &Config, room: Px) -> (i32, i32) {
+    fn fits(config: &Config, browses: bool, room: Px) -> (i32, i32) {
         // whole letters, for the frames that are made of them
         let whole = |n: i32, one: i32| (n / one * one).max(1);
-        (whole(config.panel_width.min(room.size.w - 2 * PAD), CW), whole(config.panel_height.min(room.size.h - 2 * PAD), CH))
+        let (wide, high) = if browses { (900, 620) } else { (config.panel_width, config.panel_height) };
+        (whole(wide.min(room.size.w - 2 * PAD), CW), whole(high.min(room.size.h - 2 * PAD), CH))
     }
 
     /// Shows the settings as they are now, on a screen that may have changed with them.
@@ -319,7 +346,7 @@ impl Panel {
             // our wallpapers have the colours of the theme
             self.small.borrow_mut().retain(|(name, _), _| !name.starts_with('\0'));
         }
-        if self.config.picture_folders != config.picture_folders {
+        if (&self.config.picture_folders, &self.config.pictures) != (&config.picture_folders, &config.pictures) {
             self.lists.borrow_mut().retain(|list, _| !matches!(list, List::Pictures | List::Locked | List::Folders));
         }
         (self.config, self.usual) = (config.clone(), usual(config));
@@ -327,7 +354,7 @@ impl Panel {
             self.looked();
         }
         self.themes = theme::all();
-        self.size = Self::fits(config, room);
+        self.size = Self::fits(config, self.browse.is_some(), room);
         // the marked line stays marked, even if others came or went above it
         let (marked, at) = (self.rows.get(self.at).cloned(), self.at);
         self.fill();
@@ -340,8 +367,18 @@ impl Panel {
 
     /// Looks up which looks or wallpapers there are, and which one is on.
     pub fn looked(&mut self) {
+        if let Some(browse) = &self.browse {
+            let (home, query) = (crate::files::home(), self.query.text().trim().to_lowercase());
+            let fits = |p: &&PathBuf| query.is_empty() || p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&query));
+            let now = settings::find(browse.key).map(|s| self.value(s)).unwrap_or_default();
+            self.looks = browse.inside.0.iter().filter(fits).map(|f| format!("{}/", lists::tidy(f, &home))).collect();
+            self.ours = self.looks.len();
+            self.looks.extend(browse.inside.1.iter().filter(fits).map(|p| lists::tidy(p, &home)));
+            self.worn = self.looks.iter().position(|file| *file == now);
+            return;
+        }
         if self.on_papers() {
-            let now = self.config.value("wallpaper");
+            let (now, before) = (self.config.value("wallpaper"), self.looks.len());
             self.ours = art::OWN.len();
             self.look_up(List::Pictures);
             self.looks = self.lists.borrow_mut().entry(List::Pictures).or_default().iter().map(|(file, _)| file.clone()).collect();
@@ -351,6 +388,9 @@ impl Panel {
                 self.looks.insert(self.ours, now.clone());
             }
             self.worn = self.looks.iter().position(|file| *file == now);
+            if self.looks.len() != before {
+                self.fill();
+            }
             return;
         }
         self.ours = looks::OURS.len();
@@ -373,16 +413,16 @@ impl Panel {
     }
 
     fn on_looks(&self) -> bool {
-        PAGES[self.page].name == "Looks" && self.query.is_empty() && self.mixing.is_none()
+        self.browse.is_none() && PAGES[self.page].name == "Looks" && self.query.is_empty() && self.mixing.is_none()
     }
 
     fn on_papers(&self) -> bool {
-        PAGES[self.page].name == "Wallpaper" && self.query.is_empty() && self.mixing.is_none()
+        self.browse.is_none() && PAGES[self.page].name == "Wallpaper" && self.query.is_empty() && self.mixing.is_none()
     }
 
     /// So many of the gallery can be marked.
     fn seen(&self) -> usize {
-        if self.on_papers() && !self.all { self.looks.len().min(self.ours + self.beside() as usize) } else { self.looks.len() }
+        if self.on_papers() && !self.all { self.looks.len().min(self.ours + 3 * self.beside() as usize) } else { self.looks.len() }
     }
 
     /// The pictures that have to be made smaller, each only once.
@@ -391,10 +431,13 @@ impl Panel {
     }
 
     /// One of them is there, or can't be read.
-    pub fn small_one(&mut self, name: String, size: (i32, i32), data: Option<Vec<u8>>) {
+    pub fn small_one(&mut self, name: &str, size: (i32, i32), data: Option<&[u8]>) {
+        let mut small = self.small.borrow_mut();
+        // another window may have asked for it
+        let Some(place) = small.get_mut(&(name.to_string(), size.0 * zoom())) else { return };
         let mut canvas = Canvas::new(size.0, size.1);
-        let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d));
-        self.small.borrow_mut().insert((name, size.0 * zoom()), fits.map_or(Small::Wrong, |()| Small::Is(canvas)));
+        let fits = data.filter(|d| d.len() == canvas.data().len()).map(|d| canvas.fill(d.to_vec()));
+        *place = fits.map_or(Small::Wrong, |()| Small::Is(canvas));
         self.stamp += 1;
     }
 
@@ -413,6 +456,8 @@ impl Panel {
     }
 
     pub fn meet(&mut self, me: Me) {
+        // another picture can have the same name
+        self.small.borrow_mut().retain(|(_, wide), _| *wide != THUMB * zoom());
         self.me = me;
         self.fill();
     }
@@ -506,7 +551,19 @@ impl Panel {
         let smith = |s: &Setting| (c.runesmith || !s.expert || self.changed(s)) && (!Me::knows(s.key) || self.me.can(s.key));
         let mut rows = Vec::new();
         let query = self.query.text().trim().to_lowercase();
-        if self.mixing.is_some() {
+        if let Some(browse) = &self.browse {
+            let many = self.beside() as usize;
+            rows.extend(browse.dir.parent().map(|_| Row::Up));
+            rows.extend((0..self.ours).step_by(many).map(Row::Looks));
+            rows.extend((self.ours..self.looks.len()).step_by(many).map(Row::Looks));
+            if self.looks.is_empty() {
+                rows.push(Row::Nothing(match () {
+                    () if browse.silent => "This folder can't be opened",
+                    () if !query.is_empty() => "Nothing here has a name like that",
+                    () => "No pictures here",
+                }));
+            }
+        } else if self.mixing.is_some() {
             rows.extend((0..3).map(Row::Mix));
             rows.extend(self.mixing.iter().map(|(s, _)| Row::One(s)));
         } else if query.is_empty() {
@@ -526,15 +583,16 @@ impl Panel {
                 let many = self.beside() as usize;
                 rows.push(Row::Head("Drawings", "Painted in letters, with the colors of your theme"));
                 rows.extend((0..self.ours).step_by(many).map(Row::Looks));
-                rows.push(Row::Head("Your pictures", "Yours first, then what came with the system"));
+                rows.push(Row::Head("Your pictures", ""));
                 rows.extend(settings::find(WITH_PAPERS[0]).map(Row::One));
                 rows.extend((self.ours..self.seen()).step_by(many).map(Row::Looks));
                 if self.looks.len() == self.ours {
-                    rows.push(Row::Nothing("Pictures in your folder Pictures show up here"));
+                    rows.push(Row::Nothing("No pictures yet"));
                 } else if self.seen() < self.looks.len() {
                     rows.push(Row::AllPapers(self.looks.len() - self.ours));
                 }
-                let folders = settings::find(WITH_PAPERS[1]);
+                rows.extend(settings::find(WITH_PAPERS[1]).map(Row::Add));
+                let folders = settings::find(WITH_PAPERS[2]);
                 rows.extend((0..c.picture_folders.len()).filter_map(|i| Some(Row::Line(folders?, i))).chain(folders.map(Row::Add)));
             }
             for group in page.groups {
@@ -654,7 +712,7 @@ impl Panel {
             // more room above it than below, so it belongs to what follows
             Row::Head(..) => ROW + about + if i == 0 { 0 } else { 14 },
             Row::Nothing(_) => 3 * ROW,
-            Row::Looks(_) => self.card(0).size.h + 10,
+            Row::Looks(from) => self.card(*from, *from).size.h + 10,
             _ if about > 0 => ROW + about + 2,
             _ => ROW,
         }
@@ -665,11 +723,11 @@ impl Panel {
         ((self.size.0 - self.side() - 2 * PAD) / 190).clamp(1, 4)
     }
 
-    /// Where one of them is in its line.
-    fn card(&self, n: usize) -> Px {
-        let many = self.beside();
+    /// Where one of them is in the line that begins with `from`.
+    fn card(&self, from: usize, n: usize) -> Px {
+        let (many, n) = (self.beside(), n - from);
         let wide = ((self.size.0 - self.side() - 2 * PAD - 8 - (many - 1) * 10) / many).max(40);
-        px(4 + n as i32 % many * (wide + 10), 4, wide, wide * 9 / 16 + CH + 14)
+        px(4 + n as i32 % many * (wide + 10), 4, wide, if self.browse.is_some() && from < self.ours { FOLDER } else { wide * 9 / 16 + CH + 14 })
     }
 
     /// The looks in a line.
@@ -744,7 +802,53 @@ impl Panel {
 
     /// Opens the page with this name.
     pub fn page_name(&self) -> &'static str {
-        PAGES[self.page].name
+        if self.browse.is_some() { "" } else { PAGES[self.page].name }
+    }
+
+    /// The folder it looks into.
+    pub fn folder(&self) -> Option<PathBuf> {
+        self.browse.as_ref().map(|b| b.dir.clone())
+    }
+
+    /// Goes into a folder, and marks the one it came from.
+    fn enter(&mut self, dir: PathBuf) {
+        let Some(browse) = &mut self.browse else { return };
+        let from = lists::tidy(&browse.dir, &crate::files::home()) + "/";
+        browse.go(dir);
+        // a picture takes room, and nobody may come back to it
+        self.small.borrow_mut().clear();
+        self.wanted.borrow_mut().clear();
+        self.query.clear();
+        (self.at, self.top, self.look, self.says) = (0, 0, 0, None);
+        self.looked();
+        self.fill();
+        self.mark_look(self.looks.iter().position(|l| *l == from).or(self.worn).unwrap_or(0));
+        self.stay();
+        self.turned = true;
+    }
+
+    /// What the button of this window does.
+    fn take(&mut self) -> Option<Choice> {
+        let browse = self.browse.as_ref()?;
+        let (key, here, taken) = (browse.key, browse.here(), browse.taken.clone());
+        if !browse.button().is_some_and(|(_, ready)| ready) {
+            return None;
+        }
+        if key == "wallpaper_folder" {
+            return self.set(key, &here);
+        }
+        let mut lines = self.config.values(key);
+        for new in if browse.want == Want::Folder { vec![here] } else { taken } {
+            if !lines.contains(&new) {
+                lines.push(new);
+            }
+        }
+        self.set_lines(key, lines)
+    }
+
+    /// How many pages there are at the side, or places.
+    fn pages(&self) -> usize {
+        self.browse.as_ref().map_or(PAGES.len(), |b| b.places.len())
     }
 
     pub fn go_to(&mut self, name: &str) {
@@ -764,6 +868,9 @@ impl Panel {
     }
 
     fn go(&mut self, page: usize) {
+        if let Some(browse) = &self.browse {
+            return self.enter(browse.places[page].2.clone());
+        }
         self.page = page % PAGES.len();
         self.query.clear();
         self.seeks = false;
@@ -795,7 +902,7 @@ impl Panel {
     }
 
     fn tab(&self, page: usize) -> Px {
-        let tall = ((self.size.1 - HEAD - PAD) / PAGES.len() as i32).clamp(20, 40);
+        let tall = ((self.size.1 - HEAD - PAD) / self.pages() as i32).clamp(20, 40);
         px(PAD, HEAD + page as i32 * tall, self.side() - PAD - 4, tall)
     }
 
@@ -855,7 +962,17 @@ impl Panel {
         px(self.size.0 - PAD - 8 - 28, (HEAD - 10 - 28) / 2, 28, 28)
     }
 
+    /// The button that takes what was chosen.
+    fn take_at(&self) -> Option<Px> {
+        let (says, _) = self.browse.as_ref()?.button()?;
+        let wide = text_cols(&says) * CW + 30;
+        Some(px(self.close_at().loc.x - 8 - wide, self.close_at().loc.y, wide, 28))
+    }
+
     fn tops(&self) -> Vec<(&'static Setting, Px)> {
+        if self.browse.is_some() {
+            return Vec::new();
+        }
         let mut right = self.reset_at().loc.x - 8;
         let left = self.side() + PAD + 260;
         let mut out = Vec::new();
@@ -907,9 +1024,14 @@ impl Panel {
     }
 
     fn lay(&mut self) {
-        let mut spots: Vec<(Px, Spot)> = (0..PAGES.len()).map(|i| (self.tab(i), Spot::Page(i))).collect();
+        let mut spots: Vec<(Px, Spot)> = (0..self.pages()).map(|i| (self.tab(i), Spot::Page(i))).collect();
         spots.extend(self.tops().into_iter().map(|(s, r)| (r, Spot::Top(s.key))));
-        spots.extend([(self.reset_at(), Spot::Reset), (self.close_at(), Spot::Close)]);
+        spots.push((self.close_at(), Spot::Close));
+        spots.push(match self.take_at() { Some(r) => (r, Spot::Take), None => (self.reset_at(), Spot::Reset) });
+        if self.browse.as_ref().is_some_and(|b| b.want == Want::Picture) {
+            // nothing to reset, and a click is enough
+            spots.pop();
+        }
         spots.extend(self.search_at().map(|r| (r, Spot::Search)));
         for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let r = self.line(i);
@@ -922,6 +1044,12 @@ impl Panel {
                 Row::Head(..) | Row::Fact(..) | Row::Nothing(_) => {}
                 Row::One(s) => {
                     match s.what {
+                        What::Pick(List::Photo) => {
+                            spots.push((self.place(s, r), Spot::Press(i)));
+                            if !self.value(s).is_empty() {
+                                spots.push((end(true), Spot::Remove(i)));
+                            }
+                        }
                         What::Switch => spots.push((px(c.loc.x + c.size.w - 100, c.loc.y, 100, c.size.h), Spot::Press(i))),
                         What::Number(..) => {
                             let [less, track, more, count] = Self::number(r);
@@ -938,8 +1066,14 @@ impl Panel {
                     spots.extend([(what, Spot::What(i)), (keys, Spot::Field(i)), (Self::remove(r), Spot::Remove(i))]);
                 }
                 Row::Mix(_) => spots.push((Self::mix_track(r), Spot::Track(i))),
-                Row::Looks(from) => spots.extend(self.in_line(*from).map(|n| (at(self.card(n - from), r), Spot::Look(n)))),
-                Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => spots.push((r, Spot::Press(i))),
+                Row::Looks(from) => for n in self.in_line(*from) {
+                    let card = at(self.card(*from, n), r);
+                    spots.push((card, Spot::Look(n)));
+                    if self.single(n) {
+                        spots.push((Self::away_at(card), Spot::Away(n)));
+                    }
+                },
+                Row::Up | Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => spots.push((r, Spot::Press(i))),
             }
         }
         if let (Some((r, _)), Some(pick)) = (self.pick_at(), &self.pick) {
@@ -1006,6 +1140,32 @@ impl Panel {
 
     pub fn key(&mut self, key: Key) -> Option<Choice> {
         self.stamp += 1;
+        if let Some(browse) = &self.browse {
+            let file = self.looks.get(self.look).filter(|f| matches!(self.rows.get(self.at), Some(Row::Looks(_))) && !f.ends_with('/')).cloned();
+            match key {
+                Key::More => return self.take(),
+                // a path that was typed
+                Key::Choose if self.query.text().starts_with(['/', '~']) => {
+                    let dir = crate::source::path(self.query.text().trim(), Path::new("/"));
+                    if dir.is_dir() { self.enter(dir) } else { self.wrong(format!("there is no folder {}", self.query.text())) }
+                    return None;
+                }
+                // Space marks one more, and Enter is the last word
+                Key::Choose if browse.want == Want::Pictures && file.is_some() => {
+                    if let (Some(browse), Some(file)) = (&mut self.browse, file) && !browse.taken.contains(&file) {
+                        browse.turn(&file);
+                    }
+                    return self.take();
+                }
+                Key::Erase if self.query.is_empty() => {
+                    if let Some(up) = browse.dir.parent().map(Path::to_path_buf) {
+                        self.enter(up);
+                    }
+                    return None;
+                }
+                _ => {}
+            }
+        }
         if !matches!(key, Key::Close) {
             self.says = None;
         }
@@ -1036,7 +1196,10 @@ impl Panel {
             return None;
         }
         match key {
-            Key::Tab(by) => self.go((self.page as i32 + by).rem_euclid(PAGES.len() as i32) as usize),
+            Key::Tab(by) => {
+                let now = self.browse.as_ref().map_or(Some(self.page), |b| b.places.iter().position(|p| p.2 == b.dir));
+                self.go(now.map_or(0, |now| (now as i32 + by).rem_euclid(self.pages() as i32) as usize));
+            }
             Key::Move(by) => self.step(by),
             Key::Page(by) => {
                 let far = self.shown_from(self.top) as i32;
@@ -1078,6 +1241,10 @@ impl Panel {
     /// Something else is in the search.
     fn sought(&mut self) {
         (self.at, self.top) = (0, 0);
+        if self.browse.is_some() {
+            self.look = 0;
+            self.looked();
+        }
         self.fill();
     }
 
@@ -1208,7 +1375,7 @@ impl Panel {
             pick.top = (pick.top as i32 + by).clamp(0, pick.shown.len().saturating_sub(Pick::MOST) as i32) as usize;
             return self.lay();
         }
-        if matches!(self.hot, Some(Spot::Page(_))) {
+        if matches!(self.hot, Some(Spot::Page(_))) && self.browse.is_none() {
             return self.go((self.page as i32 + by).clamp(0, PAGES.len() as i32 - 1) as usize);
         }
         self.top = (self.top as i32 + 2 * by).clamp(0, self.last_top() as i32) as usize;
@@ -1268,7 +1435,8 @@ impl Panel {
 
     /// Looks for what there is of a kind, once. What takes too long is tried again the next time.
     fn look_up(&self, list: List) {
-        if !self.lists.borrow().contains_key(&list) && let Some(found) = lists::find(list, &self.config.picture_folders) {
+        let own = || [&self.config.pictures[..], &self.config.picture_folders].concat();
+        if !self.lists.borrow().contains_key(&list) && let Some(found) = lists::find(list, &own()) {
             self.lists.borrow_mut().insert(list, found);
         }
     }
@@ -1328,7 +1496,7 @@ impl Panel {
                 format!("{value}{}{unit}", if unit.len() > 1 && !unit.starts_with('/') { " " } else { "" })
             }
             What::Pick(List::Locked) if value == "same" => "the one you have".into(),
-            What::Pick(List::Pictures | List::Locked | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
+            What::Pick(List::Pictures | List::Locked | List::Photo | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
             What::Pick(List::Layouts) => {
                 let all = self.choices(s);
                 let named = |code: &str| all.iter().find(|(c, _)| c == code).map_or(code.to_string(), |(_, name)| name.clone());
@@ -1434,8 +1602,14 @@ impl Panel {
                     self.edit = Some(Edit::new(&self.value(s), false));
                     self.lay();
                 }
+                What::Pick(List::Photo) => return Some(Choice::Browse(s.key)),
                 _ => {
-                    let (all, now) = (self.choices(s), self.value(s));
+                    let (mut all, now) = (self.choices(s), self.value(s));
+                    match s.what {
+                        What::Pick(List::Pictures | List::Locked) => all.insert(0, (OTHER.into(), "+ Choose a picture".into())),
+                        What::Pick(List::Folders) => all.insert(0, (OTHER.into(), "+ Choose a folder".into())),
+                        _ => {}
+                    }
                     let now = self.place_of(&all, s, &now).map_or(now, |at| all[at].0.clone());
                     if s.what.can_be_written() {
                         self.edit = Some(Edit::whole(&now, true));
@@ -1447,6 +1621,7 @@ impl Panel {
                 self.edit = Some(Edit::new(self.config.values(s.key).get(n)?, false));
                 self.lay();
             }
+            Row::Add(s) if s.key.starts_with("picture") => return Some(Choice::Browse(s.key)),
             Row::Add(s) => {
                 let own: Vec<&str> = self.config.look.own.iter().map(|o| o.name.as_str()).collect();
                 let app = self.app.split_whitespace().next().filter(|a| !a.is_empty()).unwrap_or("mpv").to_string();
@@ -1458,7 +1633,6 @@ impl Panel {
                     "bind" => (String::new(), keys::ideas()),
                     "rule" => (String::new(), rules()),
                     "start" => (String::new(), apps::installed(&self.config.terminal).into_iter().map(|a| (a.command, a.name)).collect()),
-                    "picture_folder" => (String::new(), self.choices(settings::find("wallpaper_folder").unwrap())),
                     "module" => (String::new(), vec![
                         ("disk 60 df -h --output=avail / | tail -1".into(), "disk: the room that is left on it".into()),
                         ("up 60 uptime -p | cut -c4-".into(), "up: how long the computer is on".into()),
@@ -1497,6 +1671,22 @@ impl Panel {
             }
             Row::Bind(keys, what) => self.listen = Some((Some(keys), what)),
             Row::SaveTheme | Row::SaveLook => self.edit = Some(Edit::new("", false)),
+            Row::Up => {
+                let up = self.folder()?.parent()?.to_path_buf();
+                self.enter(up);
+            }
+            Row::Looks(_) if self.browse.is_some() => {
+                let file = self.looks.get(self.look)?.clone();
+                let browse = self.browse.as_mut()?;
+                match browse.want {
+                    _ if file.ends_with('/') => self.enter(crate::source::path(file.trim_end_matches('/'), Path::new("/"))),
+                    Want::Picture => return self.set(self.browse.as_ref()?.key, &file),
+                    Want::Pictures => browse.turn(&file),
+                    // the pictures only show what is in here
+                    Want::Folder => {}
+                }
+                self.lay();
+            }
             Row::Looks(_) if self.on_papers() => {
                 let file = self.looks.get(self.look)?.clone();
                 return self.set("wallpaper", &file);
@@ -1517,6 +1707,22 @@ impl Panel {
         None
     }
 
+    /// Whether it was added to the gallery on its own, and not with its folder.
+    fn single(&self, n: usize) -> bool {
+        self.on_papers() && n >= self.ours && self.looks.get(n).is_some_and(|file| self.config.pictures.contains(file))
+    }
+
+    fn put_away(&mut self, n: usize) -> Option<Choice> {
+        let mut lines = self.config.values("picture");
+        lines.retain(|l| *l != self.looks[n]);
+        self.set_lines("picture", lines)
+    }
+
+    /// Where the sign is that takes it out of the gallery.
+    fn away_at(card: Px) -> Px {
+        px(card.loc.x + card.size.w - 30, card.loc.y + 8, 22, 22)
+    }
+
     /// Takes a line away, or asks what should have its first value again.
     fn undo(&mut self, i: usize) -> Option<Choice> {
         match self.rows.get(i)?.clone() {
@@ -1525,6 +1731,8 @@ impl Panel {
                 lines.remove(n);
                 self.set_lines(s.key, lines)
             }
+            Row::Looks(_) if self.single(self.look) => self.put_away(self.look),
+            Row::One(s) if s.what == What::Pick(List::Photo) => self.set(s.key, ""),
             Row::Bind(keys, _) => Some(Choice::Lines("bind", keys::edited(self.config.values("bind"), Some(&keys), None))),
             _ => {
                 self.offer_resets();
@@ -1544,6 +1752,7 @@ impl Panel {
             return None;
         };
         let done = match self.rows.get(self.at)?.clone() {
+            Row::One(s) if text == OTHER => Some(Choice::Browse(s.key)),
             Row::One(s) => self.set(s.key, &text),
             Row::Line(s, n) => {
                 let mut lines = self.config.values(s.key);
@@ -1654,7 +1863,7 @@ impl Panel {
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
                     Spot::Look(n) => self.mark_look(n),
-                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset | Spot::Search | Spot::Close => {}
+                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset | Spot::Search | Spot::Close | Spot::Take | Spot::Away(_) => {}
                     Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) => self.mark(i, 1),
                 }
                 return done;
@@ -1704,6 +1913,8 @@ impl Panel {
                 self.mark(i, 1);
                 return self.undo(i);
             }
+            Spot::Away(n) => return self.put_away(n),
+            Spot::Take => return self.take(),
             Spot::Pick(_) | Spot::Close => {}
         }
         None
@@ -1844,17 +2055,21 @@ impl Panel {
     fn paint_pages(&self, pen: &mut Pen) {
         let t = &pen.look.theme;
         let named = self.side() > 100;
-        for (i, page) in PAGES.iter().enumerate() {
+        let all: Vec<(char, &str, bool)> = match &self.browse {
+            Some(browse) => browse.places.iter().map(|(icon, name, dir)| (*icon, name.as_str(), *dir == browse.dir)).collect(),
+            None => PAGES.iter().enumerate().map(|(i, page)| (page.icon, page.name, i == self.page)).collect(),
+        };
+        for (i, (sign, name, on)) in all.into_iter().enumerate() {
             let r = self.tab(i);
-            let on = i == self.page && self.query.is_empty();
+            let on = on && self.query.is_empty();
             if on || self.hot == Some(Spot::Page(i)) {
                 pen.c.round(px(r.loc.x, r.loc.y + 1, r.size.w, r.size.h - 2), 8, if on { t.accent } else { t.raised });
             }
             let (front, icon) = if on { (ink(t.accent), ink(t.accent)) } else { (t.text, t.accent) };
             let x = if named { r.loc.x + 20 } else { r.loc.x + r.size.w / 2 };
-            pen.c.icon(pen.fonts, page.icon, (x, r.loc.y + r.size.h / 2), 17, icon);
+            pen.c.icon(pen.fonts, sign, (x, r.loc.y + r.size.h / 2), 17, icon);
             if named {
-                pen.c.text(pen.fonts, r.loc.x + 42, r.loc.y + (r.size.h - CH) / 2, page.name, front, on);
+                pen.c.text(pen.fonts, r.loc.x + 42, r.loc.y + (r.size.h - CH) / 2, &fit(name, (r.size.w - 46) / CW), front, on);
             }
         }
         pen.c.rect(px(self.side() + 2, HEAD, 1, self.size.1 - HEAD - PAD), t.line);
@@ -1881,9 +2096,15 @@ impl Panel {
         }
         let (reset, open) = (self.reset_at(), self.resetting());
         pen.cross(self.close_at(), self.hot == Some(Spot::Close), false);
-        let lit = open || self.hot == Some(Spot::Reset);
-        pen.c.round(reset, 8, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
-        pen.c.text(pen.fonts, reset.loc.x + 15, y, "↺ Reset", if lit { t.accent } else { t.text }, open);
+        if let Some((says, ready)) = self.browse.as_ref().and_then(Browse::button) && let Some(r) = self.take_at() {
+            let back = if !ready { mix(t.surface, t.raised, 0.6) } else if self.hot == Some(Spot::Take) { mix(t.accent, t.text, 0.25) } else { t.accent };
+            pen.c.round(r, 8, back);
+            pen.c.text(pen.fonts, r.loc.x + 15, y, &says, if ready { ink(back) } else { quiet(&t) }, ready);
+        } else if self.browse.is_none() {
+            let lit = open || self.hot == Some(Spot::Reset);
+            pen.c.round(reset, 8, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
+            pen.c.text(pen.fonts, reset.loc.x + 15, y, "↺ Reset", if lit { t.accent } else { t.text }, open);
+        }
         let Some(field) = self.search_at() else {
             let left = if titled { PAD } else { self.side() + PAD };
             pen.say(left + 10, y, self.mixing.as_ref().map_or("", |(s, _)| s.name), t.text, true);
@@ -1896,7 +2117,8 @@ impl Panel {
         }
         pen.c.icon(pen.fonts, '\u{f0349}', (left + 18, y + CH / 2), 16, if on { t.accent } else { quiet(&t) });
         if self.query.is_empty() {
-            pen.c.text(pen.fonts, left + 36, y, &fit("Type to search", cols), quiet(&t), false);
+            let none = self.browse.as_ref().map_or("Type to search".into(), Browse::here);
+            pen.c.text(pen.fonts, left + 36, y, &crate::text::fit_end(&none, cols), quiet(&t), false);
         }
         if on {
             self.query.paint(&mut pen.c, pen.fonts, (left + 36, y), cols, &inks(&t), true);
@@ -1906,8 +2128,8 @@ impl Panel {
     /// Where the search is. There is none while a color is mixed.
     fn search_at(&self) -> Option<Px> {
         let left = if frame::rim(&self.config.look).1 > 0 { PAD } else { self.side() + PAD };
-        let right = self.tops().last().map_or(self.reset_at().loc.x, |(_, r)| r.loc.x) - 12;
-        self.mixing.is_none().then(|| px(left, (HEAD - 10 - CH) / 2 - 5, (right - left).min(330), CH + 10))
+        let right = self.tops().last().map_or(self.take_at().unwrap_or(if self.browse.is_some() { self.close_at() } else { self.reset_at() }).loc.x, |(_, r)| r.loc.x) - 12;
+        self.mixing.is_none().then(|| px(left, (HEAD - 10 - CH) / 2 - 5, (right - left).min(if self.browse.is_some() { 560 } else { 330 }), CH + 10))
     }
 
     fn paint_row(&self, pen: &mut Pen, i: usize, r: Px) {
@@ -1986,12 +2208,13 @@ impl Panel {
                 pen.say(left + 18 * CW, y, &fit(what, (r.size.w - 24) / CW - 18), t.text, false);
             }
             Row::Nothing(why) => { pen.say(r.loc.x + (r.size.w - text_cols(why) * CW) / 2, r.loc.y + (r.size.h - CH) / 2, why, quiet(&t), false); }
-            Row::Looks(from) => self.in_line(*from).for_each(|n| self.paint_look(pen, n, at(self.card(n - from), r), on)),
-            Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => {
+            Row::Looks(from) => self.in_line(*from).for_each(|n| self.paint_look(pen, n, at(self.card(*from, n), r), on)),
+            Row::Up | Row::Add(_) | Row::SaveTheme | Row::SaveLook | Row::LookBack | Row::File | Row::Open(..) | Row::Hidden(_) | Row::AllPapers(_) => {
                 let (sign, text) = match &self.rows[i] {
                     Row::SaveTheme => ("+", "Save the colors as a theme".into()),
                     Row::SaveLook => ("+", "Save how it looks now".into()),
                     Row::LookBack => ("↺", "Back to the look before".into()),
+                    Row::Up => ("‹", "Back".into()),
                     Row::File => ("≡", "Open the file with all settings".into()),
                     Row::Open(name, _) => ("›", name.to_string()),
                     Row::AllPapers(many) => ("+", format!("Show all {many} pictures")),
@@ -2010,7 +2233,13 @@ impl Panel {
     fn paint_look(&self, pen: &mut Pen, n: usize, r: Px, on: bool) {
         let (t, name) = (pen.look.theme, &self.looks[n]);
         let size = (r.size.w - 8, (r.size.w - 8) * 9 / 16);
-        let (on, hot, papers) = (on && n == self.look, self.hot == Some(Spot::Look(n)), self.on_papers());
+        let (on, hot, papers) = (on && n == self.look, [Some(Spot::Look(n)), Some(Spot::Away(n))].contains(&self.hot), self.on_papers() || self.browse.is_some());
+        if let Some(folder) = name.strip_suffix('/') {
+            pen.c.round(r, 8, mix(t.surface, t.accent, if on { 0.3 } else if hot { 0.16 } else { 0.06 }));
+            pen.c.icon(pen.fonts, '\u{f024b}', (r.loc.x + 20, r.loc.y + r.size.h / 2), 17, t.accent);
+            pen.say(r.loc.x + 38, r.loc.y + (r.size.h - CH) / 2, &fit(folder.rsplit('/').next().unwrap_or(folder), (r.size.w - 46) / CW), if on || hot { t.text } else { quiet(&t) }, on);
+            return;
+        }
         let mut small = self.small.borrow_mut();
         // a look of the user may have the name of a wallpaper of ours
         let key = if papers && art::ours(name) { format!("\0{name}") } else { name.clone() };
@@ -2042,6 +2271,15 @@ impl Panel {
         pen.say(r.loc.x + 10, y, &fit(name, (r.size.w - 20) / CW - 2), if on || hot || worn { t.text } else { quiet(&t) }, on);
         if worn {
             pen.say(r.loc.x + r.size.w - 10 - CW, y, "●", t.accent, true);
+        }
+        if self.browse.as_ref().is_some_and(|b| b.taken.contains(&self.looks[n])) {
+            let sign = Self::away_at(r);
+            pen.c.round(sign, 11, t.accent);
+            pen.c.text(pen.fonts, sign.loc.x + (sign.size.w - CW) / 2, sign.loc.y + (sign.size.h - CH) / 2, "✓", ink(t.accent), true);
+        } else if hot && self.single(n) {
+            let sign = Self::away_at(r);
+            pen.c.round(sign, 7, t.surface);
+            pen.cross(sign, self.hot == Some(Spot::Away(n)), true);
         }
     }
 
@@ -2089,6 +2327,25 @@ impl Panel {
                 pen.count(&value, end - 60, y, if hot(Spot::Field(i)) { t.accent } else { front }, on);
             }
             What::Text | What::Lines => pen.field(c, &value, s.empty, edit, on),
+            What::Pick(List::Photo) => {
+                let lit = hot(Spot::Press(i));
+                pen.c.round(c, 7, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
+                let (x, high) = (c.loc.x + 4, (c.size.h - THUMB) / 2);
+                let mut small = self.small.borrow_mut();
+                let seen = (!value.is_empty()).then(|| small.entry((value.clone(), THUMB * zoom())).or_insert_with(|| {
+                    self.wanted.borrow_mut().push((value.clone(), (THUMB, THUMB)));
+                    Small::Coming
+                }));
+                match seen {
+                    Some(Small::Is(picture)) => pen.c.paste(picture, x, c.loc.y + high),
+                    // what stands for somebody without a picture
+                    _ => { pen.c.text(pen.fonts, x + (THUMB - CW) / 2, y, if s.key == "account_picture" { "ᚱ" } else { "+" }, t.accent, true); }
+                }
+                pen.say(x + THUMB + 10, y, "Choose a picture", if lit { t.accent } else { front }, on);
+                if !value.is_empty() {
+                    pen.cross(px(c.loc.x + c.size.w - BUTTON, c.loc.y, BUTTON, c.size.h), hot(Spot::Remove(i)), on);
+                }
+            }
             _ => {
                 let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
                 pen.sign(end(false), "‹", hot(Spot::Less(i)), on);
@@ -2137,6 +2394,7 @@ impl Panel {
                 Row::SaveTheme => "Save the colors as a theme".into(),
                 Row::Looks(from) => self.in_line(*from).map(|n| format!("{}{}{}", if n == self.look { ">" } else { "" }, self.looks[n], if self.worn == Some(n) { "!" } else { "" })).collect::<Vec<_>>().join(", "),
                 Row::AllPapers(many) => format!("All {many} pictures"),
+                Row::Up => "Back".into(),
                 Row::SaveLook => "Save the look".into(),
                 Row::LookBack => "Look before".into(),
                 Row::File => "Open the file".into(),
@@ -2169,7 +2427,9 @@ impl Panel {
         let mark = |i: usize| i == self.at;
         self.spots.iter().filter_map(|(r, spot)| {
             let name = match spot {
-                Spot::Page(i) => format!("page {}", PAGES[*i].name),
+                Spot::Page(i) => match &self.browse { Some(b) => format!("place {}", b.places[*i].1), None => format!("page {}", PAGES[*i].name) },
+                Spot::Away(n) => format!("away {}", self.looks[*n]),
+                Spot::Take => "take".into(),
                 Spot::Top(key) => format!("top {key}"),
                 Spot::Look(n) => format!("look {}", self.looks[*n]),
                 Spot::Pick(n) => format!("pick {}", self.pick.as_ref().and_then(|p| Some(p.all[*p.shown.get(*n)?].1.clone()))?),
@@ -2216,6 +2476,7 @@ fn add(key: &str) -> &'static str {
         "bind" => "Add a shortcut",
         "rule" => "Add a rule",
         "start" => "Add a program",
+        "picture" => "Add pictures",
         "picture_folder" => "Add a folder",
         "module" => "Add a part",
         "tile" => "Add a tile",

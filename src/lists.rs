@@ -3,6 +3,7 @@
 use std::{collections::HashSet, path::{Path, PathBuf}, time::Duration};
 
 use crate::{
+    art,
     config::{BROWSERS, Config, FILES, LOCKS, TERMINALS, installed},
     settings::List,
 };
@@ -22,9 +23,9 @@ const OPTIONS: &[(&str, &str)] = &[
     ("grp:ralt_toggle", "Right Alt changes the layout"),
 ];
 
-/// The same, but a disk that has gone to sleep or a network that is gone doesn't stop the desktop. `own` is what `picture_folder` says.
+/// The same, but a disk that has gone to sleep or a network that is gone doesn't stop the desktop. `own` is what the user added to the gallery: pictures, and folders full of them.
 pub fn find(list: List, own: &[String]) -> Option<Choices> {
-    if !matches!(list, List::Pictures | List::Locked | List::Folders) {
+    if !matches!(list, List::Pictures | List::Locked | List::Folders) || own.is_empty() {
         return Some(look(list, &[]));
     }
     let own: Vec<PathBuf> = own.iter().map(|f| crate::source::path(f, &Config::dir())).collect();
@@ -56,17 +57,19 @@ fn look(list: List, own: &[PathBuf]) -> Choices {
             all.into_iter().map(|n| (n.clone(), n)).collect()
         }
         List::Pictures => {
-            let drawn = crate::art::OWN.map(|n| (n.to_string(), n.to_string()));
-            // those of the user first, and the folders they named themselves before all others
-            let mut found = files(own, crate::art::fits, 4);
-            found.extend(files(&[pictures(), Config::dir()], crate::art::fits, 3));
-            found.extend(files(&["/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], crate::art::fits, 3));
+            let drawn = art::OWN.map(|n| (n.to_string(), n.to_string()));
+            // only what somebody added: nobody asked for all the others
+            let (folders, mut found): (Vec<PathBuf>, Vec<PathBuf>) = own.iter().cloned().partition(|p| p.is_dir());
+            // the last one that came is seen first
+            found.retain(|p| p.is_file());
+            found.reverse();
+            found.extend(files(&folders, art::fits, 4));
             let found = once(found);
             drawn.into_iter().chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
         List::Folders => {
-            let mut found = files(own, crate::art::fits, 4);
-            found.extend(files(&[pictures(), home.join("Wallpapers"), home.join("Downloads"), Config::dir(), "/usr/share/backgrounds".into(), "/usr/share/wallpapers".into()], crate::art::fits, 3));
+            let folders: Vec<PathBuf> = own.iter().filter(|p| p.is_dir()).cloned().collect();
+            let found = files(&folders, art::fits, 4);
             let mut count: Vec<(PathBuf, usize)> = Vec::new();
             let found = once(found);
             for folder in found.iter().filter_map(|p| p.parent()) {
@@ -83,7 +86,7 @@ fn look(list: List, own: &[PathBuf]) -> Choices {
             std::iter::once((String::new(), "none".into())).chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()
         }
         List::Sounds => std::iter::once("off".into()).chain(crate::chimes::all()).map(|n: String| (n.clone(), n.replace(['-', '_'], " "))).collect(),
-        List::Fonts | List::Themes | List::Speakers | List::Microphones => Vec::new(),
+        List::Fonts | List::Themes | List::Speakers | List::Microphones | List::Photo => Vec::new(),
     }
 }
 
@@ -96,7 +99,7 @@ fn name(path: &Path) -> Option<String> {
 }
 
 /// The way somebody would write it.
-fn tidy(path: &Path, home: &Path) -> String {
+pub fn tidy(path: &Path, home: &Path) -> String {
     path.strip_prefix(home).map_or(path.display().to_string(), |rest| format!("~/{}", rest.display()))
 }
 
@@ -105,11 +108,6 @@ fn once(mut all: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     all.retain(|p| seen.insert(p.clone()));
     all
-}
-
-/// Where this system keeps pictures, which has another name in every language.
-fn pictures() -> PathBuf {
-    crate::files::home_folder("XDG_PICTURES_DIR", "Pictures")
 }
 
 /// Files that fit, a few folders deep.

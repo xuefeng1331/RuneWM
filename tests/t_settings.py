@@ -55,6 +55,20 @@ def mark(n, text):
     assert any(r.startswith(f"* {text}") for r in rows(n)), rows(n)
 
 
+def choose(n, text):
+    """a click on a line that opens the window for pictures"""
+    look = lambda: next((r for r in n.menu() if r[2][2:].startswith(text)), None)
+    for _ in range(40):
+        if look():
+            break
+        n.go(*n.menu()[1][:2]), n.msg("axis", 1)
+    n.click(*look()[:2]), n.still()
+    if n.raw_line("menu")[1] != "Choose":
+        # a click beside the button only marks the line
+        press(n, "press"), n.still()
+    assert n.raw_line("menu")[1] == "Choose", n.menu()
+
+
 def value(n, text):
     return next(r[2:].removeprefix(text).strip() for r in rows(n) if r[2:].startswith(text))
 

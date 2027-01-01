@@ -37,7 +37,7 @@ impl What {
     /// Whether anything goes. Everything else is only picked from its list.
     pub fn can_be_written(self) -> bool {
         use List::*;
-        !matches!(self, Self::Switch | Self::Names(_) | Self::Theme | Self::Resolution | Self::Refresh | Self::Pick(Fonts | Themes | Cursors | Speakers | Microphones))
+        !matches!(self, Self::Switch | Self::Names(_) | Self::Theme | Self::Resolution | Self::Refresh | Self::Pick(Fonts | Themes | Cursors | Speakers | Microphones | Photo))
     }
 }
 
@@ -51,6 +51,8 @@ pub enum List {
     Layouts,
     KeyOptions,
     Pictures,
+    /// a picture, but none of our drawings; it is chosen in a window of its own
+    Photo,
     /// the same for the lock screen
     Locked,
     /// folders with pictures in them
@@ -258,6 +260,7 @@ pub const PAGES: &[Page] = &[
             s("wallpaper_speed", "How fast it moves", n(0.1, 10.0, 0.1, "x"), "2 is twice as fast").when("wallpaper=runes|ocean|aurora&animations=on&calm=off&wallpaper_moves=on"),
         ]),
         g("Folders with pictures", &[
+            s("picture", "Your pictures", Lines, "Each of them is one click away from being your wallpaper").note("a path such as ~/Pictures/cat.png, once for each picture"),
             s("picture_folder", "Another folder with pictures", Lines, "All kinds of pictures in here can be your wallpaper").note("a path such as ~/Wallpapers, once for each folder"),
         ]),
         g("Taking turns", &[
@@ -392,7 +395,7 @@ pub const PAGES: &[Page] = &[
         g("Notes and Letterscape", &[
             s("widget_notes_file", "Notes file", Text, "The text file that the notes show").when("widget_notes!=off")
                 .note("a path; one without a / at the start is beside the config file").expert(),
-            s("widget_picture_file", "Picture", Pick(List::Pictures), "The picture that is turned into letters").when("widget_picture!=off")
+            s("widget_picture_file", "Picture", Pick(List::Photo), "The picture that is turned into letters").when("widget_picture!=off")
                 .note("a picture file (needs ImageMagick), or your own art in a .txt file"),
             s("widget_picture_size", "Height", n(4.0, 50.0, 2.0, "lines"), "How many lines of letters it has").when("widget_picture!=off"),
         ]),
@@ -859,7 +862,7 @@ pub const PAGES: &[Page] = &[
         g("You", &[
             s("account_name", "Your name", Text, "Other programs and the login screen use it, too").live(),
             s("nickname", "Nickname", Text, "What RuneWM calls you, such as on the lock screen").empty("your name"),
-            s("account_picture", "Your picture", Pick(List::Pictures), "Stands for you when you log in or unlock").empty("the rune of your name").live(),
+            s("account_picture", "Your picture", Pick(List::Photo), "Stands for you when you log in or unlock").empty("the rune of your name").live(),
         ]),
         g("Logging in", &[
             s("login_screen", "RuneWM's login screen", ON, "From the next start on. Off brings back the one before").live(),

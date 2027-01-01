@@ -843,7 +843,7 @@ impl Rune {
             let course = pen.course(way, area, menu.button, Some(menu.open));
             pen.appear(effect, course, &menu.picture.buffer, area, t, &mut out);
             // switching windows is quick; the screen shouldn't flicker for it
-            if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_) | MenuKind::Settings) {
+            if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_) | MenuKind::Settings | MenuKind::Choose) {
                 shade = shade.max(t);
             }
         }
@@ -1013,7 +1013,7 @@ impl Rune {
         let turning = pen.turning;
         let snow_at = if self.curtain_elements(renderer, now, &mut out) { self.pointer_parts } else { snow_at };
         self.paper_elements(renderer, now, hidden, snow_at, &mut out);
-        if let Some(files) = self.ui.window().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
+        for files in self.ui.panels_mut().map(|p| p.wanted()).filter(|files| !files.is_empty()).collect::<Vec<_>>() {
             self.fetch_papers(files);
         }
         if turning && !self.moving {

@@ -6,6 +6,7 @@ mod bar;
 mod blue;
 mod bridge;
 mod bus;
+mod browse;
 mod canvas;
 mod cast;
 mod chimes;

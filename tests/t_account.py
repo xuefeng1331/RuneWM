@@ -3,7 +3,7 @@ import subprocess
 
 from nest import fakes
 from t_gate import gate
-from t_settings import mark, press, rows, value
+from t_settings import choose, mark, press, rows, value
 
 
 def account(n):
@@ -21,8 +21,9 @@ def test_name_and_picture(n):
     n.until(lambda: value(n, "Your name") == "ann", "the new name")
     # a picture of any size and kind becomes a small square one
     subprocess.run(["magick", "-size", "900x300", "gradient:red-blue", n.dir / "home/w.webp"], check=True)
-    mark(n, "Your picture")
-    n.keys("enter"), n.keys("ctrl", "a"), [n.keys(*k) for k in (["shift", "grave"], ["slash"], ["w"], ["dot"], ["w"], ["e"], ["b"], ["p"])], n.keys("enter")
+    choose(n, "Your picture")
+    press(n, "place Home"), n.still()
+    press(n, "look ~/w.webp")
     n.until(lambda: any(l.startswith("picture /") for l in n.asked()), "the picture")
     file = next(l for l in n.asked() if l.startswith("picture /")).split(" ", 1)[1]
     assert subprocess.run(["magick", "identify", "-format", "%m %wx%h", file], capture_output=True, text=True).stdout == "PNG 384x384"

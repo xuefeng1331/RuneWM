@@ -1043,6 +1043,8 @@ pub struct Config {
     pub paper_folder: String,
     /// where else pictures are
     pub picture_folders: Vec<String>,
+    /// single ones that were added to the gallery
+    pub pictures: Vec<String>,
     pub paper_every: i32,
     pub paper_order: PaperOrder,
     pub look: Look,
@@ -1388,6 +1390,7 @@ impl Default for Config {
             deeds: USUAL_DEEDS.map(String::from),
             paper_folder: String::new(),
             picture_folders: Vec::new(),
+            pictures: Vec::new(),
             paper_every: 0,
             paper_order: PaperOrder::Name,
             look: Look::default(),
@@ -1967,6 +1970,7 @@ impl Config {
             // an empty `start =` means nothing starts
             "start" => if !value.is_empty() { self.start.push(value.into()) },
             "picture_folder" => if !value.is_empty() { self.picture_folders.push(value.into()) },
+            "picture" => if !value.is_empty() { self.pictures.push(value.into()) },
             "on" => {
                 let (event, command) = value.split_once(char::is_whitespace).map(|(e, c)| (e.to_lowercase(), c.trim())).unwrap_or_default();
                 if !EVENTS.contains(&event.as_str()) || command.is_empty() {
@@ -2268,6 +2272,7 @@ impl Config {
                     return Err(format!("there is no folder {gone}"));
                 }
             }
+            "picture" => then.pictures.clear(),
             "on" => then.on.clear(),
             "module" => then.look.own.clear(),
             "tile" => then.look.lists.control.own.clear(),
@@ -2462,7 +2467,7 @@ pub fn template() -> String {
         "bind" => DEFAULT_BINDS.lines().map(String::from).collect(),
         "env" => usual.env.iter().map(|(k, v)| format!("{k}={v}")).collect(),
         "start" => usual.start.clone(),
-        "picture_folder" | "workspace_tiling" | "rule" | "tile" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "dock_icon" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
+        "picture" | "picture_folder" | "workspace_tiling" | "rule" | "tile" | "module" | "module_click" | "part_color" | "part_icon" | "part_text" | "part_click" | "sign" | "dock_icon" | "widget" | "widget_click" | "widget_color" | "on" => Vec::new(),
         _ => vec![usual.value(key)],
     })
 }
