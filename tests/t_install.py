@@ -1,4 +1,5 @@
 """install.sh, with somebody at the keyboard. pacman, sudo, curl and the rest are played, so nothing is ever installed."""
+import codecs
 import fcntl
 import hashlib
 import os
@@ -37,6 +38,8 @@ class Person:
 
     def __init__(self, n, *args, size=(30, 100), installed="kitty chromium dolphin noto-fonts-cjk", term="xterm-256color", tty=True):
         self.n, self.dir, self.seen = n, n.dir / "play", ""
+        # a rune is three bytes, and they may come in two pieces
+        self.decode = codecs.getincrementaldecoder("utf-8")("replace").decode
         bin = self.dir / "bin"
         bin.mkdir(parents=True, exist_ok=True)
         (self.dir / "home").mkdir(exist_ok=True)
@@ -68,7 +71,7 @@ class Person:
     def read(self, wait=0.05):
         while select.select([self.master], [], [], wait)[0]:
             try:
-                self.seen += os.read(self.master, 65536).decode(errors="replace")
+                self.seen += self.decode(os.read(self.master, 65536))
             except OSError:
                 return
         return
