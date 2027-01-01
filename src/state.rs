@@ -186,6 +186,7 @@ pub struct Rune {
     pub question: Option<Question>,
     pub player: Option<Player>,
     pub methods: Methods,
+    pub scribe: crate::scribe::Scribe,
     /// notifications that went by, the newest last
     pub past: VecDeque<Past>,
     /// what is open in a menu of the bar
@@ -427,6 +428,7 @@ impl Rune {
             question: None,
             player: None,
             methods: Methods::default(),
+            scribe: Default::default(),
             past: VecDeque::new(),
             opened: Opened::default(),
             lock: Lock::default(),

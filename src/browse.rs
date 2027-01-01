@@ -76,7 +76,7 @@ impl Browse {
 }
 
 fn places() -> Vec<(char, String, PathBuf)> {
-    let own = [('\u{f01c4}', "Desktop", "XDG_DESKTOP_DIR"), ('\u{f0219}', "Documents", "XDG_DOCUMENTS_DIR"), ('\u{f01da}', "Downloads", "XDG_DOWNLOAD_DIR"), ('\u{f02e9}', "Pictures", "XDG_PICTURES_DIR")];
+    let own = [('\u{f072c}', "Desktop", "XDG_DESKTOP_DIR"), ('\u{f0219}', "Documents", "XDG_DOCUMENTS_DIR"), ('\u{f01da}', "Downloads", "XDG_DOWNLOAD_DIR"), ('\u{f02e9}', "Pictures", "XDG_PICTURES_DIR")];
     let mut all = vec![('\u{f02dc}', "Home".to_string(), home())];
     all.extend(own.into_iter().map(|(icon, name, which)| (icon, name.to_string(), home_folder(which, name))).filter(|(.., dir)| dir.is_dir()));
     // sticks and other disks

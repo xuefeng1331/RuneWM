@@ -1250,7 +1250,30 @@ impl Panel {
 
     /// What is marked where somebody writes.
     pub fn marked(&self) -> Option<String> {
-        self.edit.as_ref().map_or(&self.query, |e| &e.line).marked()
+        self.line_now().marked()
+    }
+
+    /// The field that somebody writes in, or the search.
+    pub fn line_now(&self) -> &Typed {
+        self.edit.as_ref().map_or(&self.query, |e| &e.line)
+    }
+
+    /// The field that letters go to.
+    pub fn writing(&mut self) -> Option<&mut Typed> {
+        match &mut self.edit {
+            Some(edit) => Some(&mut edit.line),
+            None => (self.pick.is_none() && self.listen.is_none() && self.mixing.is_none()).then_some(&mut self.query),
+        }
+    }
+
+    /// The word an input method is at.
+    pub fn word(&mut self, word: &str, at: usize) {
+        if !self.writing().is_some_and(|line| line.set_word(word, at)) {
+            return;
+        }
+        self.stamp += 1;
+        self.says = None;
+        if self.edit.is_some() { self.wrote() } else { self.sought() }
     }
 
     /// Puts a text where somebody writes, in place of what is marked.

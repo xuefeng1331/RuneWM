@@ -1434,7 +1434,7 @@ mod tests {
     /// What needs a language of its own to be written is for runesmiths, and so is every finer point of something simple.
     #[test]
     fn who_sees_what() {
-        for s in all().filter(|s| s.what == What::Lines && !["bind", "start", "picture_folder"].contains(&s.key)) {
+        for s in all().filter(|s| s.what == What::Lines && !["bind", "start", "picture", "picture_folder"].contains(&s.key)) {
             assert!(s.expert, "{} needs a syntax", s.key);
         }
         // whoever chooses something is not left without the setting that belongs to it

@@ -40,7 +40,7 @@ const ALL: &[(char, &str, &str)] = &[
     ('\u{f056e}', "widgets", "▞"), ('\u{f0a79}', "trash-full", "▓"), ('\u{f0a7a}', "trash", "▒"), ('\u{f0bab}', "menus", "≣"),
     ('\u{f0cf8}', "paste-here", ":="), ('\u{f0d90}', "screen-off", "▬"), ('\u{f0e09}', "wallpaper", "▲•"), ('\u{f0e4c}', "not-on-top", "▿"),
     ('\u{f0ee0}', "cpu", "▦"), ('\u{f1294}', "tray", "▿"), ('\u{f1513}', "bar", "▔"), ('\u{f10a9}', "dock", "▂▂"),
-    ('\u{f0590}', "weather", "☼"), ('\u{f13ab}', "stopwatch", "◶"),
+    ('\u{f0590}', "weather", "☼"), ('\u{f13ab}', "stopwatch", "◶"), ('\u{f01da}', "downloads", "↓_"),
 ];
 
 /// The letters for a symbol.

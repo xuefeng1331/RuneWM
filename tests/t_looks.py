@@ -15,8 +15,9 @@ def buttons(n):
 
 def cards(n):
     """the looks that can be seen, the marked one, and the one that is on"""
-    all = [c for _, _, t in n.menu() if t[:2] in ("- ", "* ") and ", " in t for c in t[2:].split(", ")]
     strip = lambda c: c.strip(">!")
+    there = {b.split("look ", 1)[1] for _, _, b in buttons(n) if b.startswith("look ")}
+    all = [c for _, _, t in n.menu() for c in t[2:].split(", ") if strip(c) in there]
     return [strip(c) for c in all], next((strip(c) for c in all if c.startswith(">")), None), next((strip(c) for c in all if c.endswith("!")), None)
 
 
@@ -178,14 +179,14 @@ def test_at_night(n):
 
 
 def pictures(n):
-    """nine pictures of the user: two that are fine, art in letters, a huge one, a broken one and some more"""
+    """fourteen pictures of the user: two that are fine, art in letters, a huge one, a broken one and some more"""
     folder = n.dir / "home/Pictures/deep"
     folder.mkdir(parents=True)
     make = lambda name, *how: subprocess.run(["magick", *how, str(folder / name)], check=True)
     make("a red one.png", "-size", "400x900", "xc:#c03030"), make("b green.jpg", "-size", "1600x900", "xc:#30a030")
     (folder / "c broken.png").write_text("not a picture"), (folder / "d art.txt").write_text("hello\n wide\n  world")
     make("e big.jpg", "-size", "9000x6000", "xc:#3030c0")
-    for c in "fghi":
+    for c in "fghijklmn":
         make(f"{c}.png", "-size", "64x64", "xc:#808080")
 
 
@@ -205,11 +206,12 @@ def test_paper_cards(n):
     # to the end of what is seen and around, never to a picture that is not
     n.keys("home"), n.still()
     at = cards(n)[0].index(cards(n)[1])
-    for _ in range(11 - at):
+    for _ in range(19 - at):
         n.keys("right")
     assert cards(n)[1] == "mountains", cards(n)
     n.keys("left")
-    assert cards(n)[1] == home + "d art.txt", cards(n)
+    assert cards(n)[1] == home + "l.png", cards(n)
+    n.keys("right")
     # one press puts it on, and the mark says so
     n.click(*place("b green.jpg")), n.still()
     assert n.msg("get", "wallpaper").strip() == home + "b green.jpg" and cards(n)[2] == home + "b green.jpg", cards(n)
@@ -218,18 +220,21 @@ def test_paper_cards(n):
     # all of them; the one that is on is the first now
     do(n, "settings wallpaper"), n.still()
     assert cards(n)[0][7] == home + "b green.jpg", cards(n)
-    x, y = next((x, y) for x, y, t in n.menu() if " pictures" in t and "- All" in t)
-    n.click(x, y), n.still()
+    more = lambda: next(((x, y) for x, y, t in n.menu() if " pictures" in t and "- All" in t), None)
+    n.go(*n.menu()[1][:2])
+    while not more():
+        n.msg("axis", 1), n.still()
+    n.click(*more()), n.still()
     # the mark is on the first new line, and the arrows go through all of them
-    assert cards(n)[1] == home + "e big.jpg", cards(n)
-    for name in "f", "g", "h":
-        n.keys("right")
-    assert cards(n)[1] == home + "h.png", cards(n)
+    assert cards(n)[1] == home + "m.png", cards(n)
+    n.keys("right")
+    assert cards(n)[1] == home + "n.png", cards(n)
+    n.keys("up"), n.keys("up"), n.still()
     x, y = place("e big.jpg")
     n.until(lambda: n.pixel(x, y - 20)[2] > 150, "the big one", 20)
     # a page further and back again starts from the beginning
     do(n, "settings theme"), do(n, "settings wallpaper")
-    assert len(cards(n)[0]) == 11
+    assert cards(n)[0][0] == "mountains" and home + "m.png" not in cards(n)[0], cards(n)
     # the same shortcut again closes it
     do(n, "settings wallpaper"), n.still()
     assert not n.menu(), n.menu()

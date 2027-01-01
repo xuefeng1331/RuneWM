@@ -539,6 +539,7 @@ impl Rune {
             return;
         }
         self.look_below();
+        self.sort_scribe();
         // changes made while drawing ask for another frame
         self.redraw = Redraw::Waiting { again: false };
         match self.render() {
@@ -777,6 +778,7 @@ impl Rune {
         for menu in ui.menu.iter_mut().chain(&mut ui.parked) {
             *moving |= menu.draw(look, fonts, now);
         }
+        let shelf = ui.draw_words(look, screen, fonts);
         match (landing, &mut ui.preview) {
             (Some(place), preview) => {
                 let new = || Preview { picture: Picture::default(), moves: Moves::default(), came: Run::new(now, 300, look), going: None };
@@ -824,6 +826,10 @@ impl Rune {
         for note in &ui.notes_gone {
             let course = pen.course(look.notes_from, note.rect, Some(edge), Some(note.run));
             pen.appear(look.cards().1, course, &note.picture.buffer, note.rect, 1.0 - note.run.at(now), &mut out);
+        }
+        // over the field it is for
+        if shelf {
+            picture(pen.renderer, &ui.shelf.picture.buffer, ui.shelf.rect.loc, None, 1.0, &mut out);
         }
         if ui.menu.is_none() && ui.menu_gone.is_none() {
             ui.shots.clear();

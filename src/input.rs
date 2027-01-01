@@ -43,6 +43,7 @@ use crate::{
     quick::Level,
     motion::Run,
     notes::{Gone, NotePart},
+    scribe::Stroke,
     settings::{self, What},
     shell::{WORKSPACES, fixed_size},
     state::Rune,
@@ -206,6 +207,8 @@ pub enum Area {
 #[derive(Clone)]
 enum Held {
     Menu(Key),
+    /// for the input method first, and then for the menu
+    Write(Stroke, Option<Key>),
     /// keys for a new shortcut
     Heard(ModifiersState, Keysym),
     Action(Action),
@@ -606,7 +609,7 @@ impl Rune {
         self.pointer_moved();
     }
 
-    fn menu_key(&mut self, key: Key) {
+    pub fn menu_key(&mut self, key: Key) {
         let Some(menu) = &mut self.ui.menu else { return };
         match key {
             Key::Copy | Key::Cut => {
@@ -818,6 +821,7 @@ impl Rune {
             }
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
+                Held::Write(stroke, key) => state.dictate(stroke.again(), key),
                 Held::Action(action) => state.run(action),
                 Held::Bar(sym) => state.walk_key(sym),
                 Held::Gate(key) => state.gate_key(key),
@@ -965,7 +969,8 @@ impl Rune {
                     return FilterResult::Intercept(Some(Held::Menu(Key::Choose)));
                 }
                 return if this.held_keys.remove(&code) {
-                    FilterResult::Intercept(None)
+                    // some keys only do something once they are up again, such as Shift for the other input method
+                    FilterResult::Intercept(this.dictates().then(|| Held::Write(Stroke::new(code, key.modified_sym(), *mods, false), None)))
                 } else {
                     FilterResult::Forward
                 };
@@ -1014,7 +1019,8 @@ impl Rune {
             if this.ui.menu.is_some() && !over && !beside && this.picker().is_none() {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
-                return FilterResult::Intercept(Key::from(*mods, key.modified_sym(), sym).map(Held::Menu));
+                let asked = Key::from(*mods, key.modified_sym(), sym);
+                return FilterResult::Intercept(if this.dictates() { Some(Held::Write(Stroke::new(code, key.modified_sym(), *mods, true), asked)) } else { asked.map(Held::Menu) });
             }
             // a film may have started meanwhile
             if this.ui.walk.is_some() && this.bar_covered() {
@@ -1075,6 +1081,12 @@ impl Rune {
                     self.start_repeat(code, Held::Menu(key));
                 }
                 self.menu_key(key);
+            }
+            Some(Held::Write(stroke, key)) => {
+                if key.is_some_and(Key::repeats) {
+                    self.start_repeat(code, Held::Write(stroke, key));
+                }
+                self.dictate(stroke, key);
             }
             Some(Held::Gate(key)) => {
                 if state == KeyState::Pressed && key.repeats() {
@@ -1525,6 +1537,9 @@ impl Rune {
             // nobody else hears of this click, not even an open menu of an app
             self.held_buttons.insert(button);
             return self.end_pick(button == LEFT);
+        } else if self.press_words(pointer.current_location().to_i32_floor(), button == LEFT) {
+            self.held_buttons.insert(button);
+            return;
         } else if !pointer.is_grabbed() {
             let hit = self.hit(pointer.current_location());
             if !matches!(hit, Hit::Icon(_) | Hit::Menu(_)) {

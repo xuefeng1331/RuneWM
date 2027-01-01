@@ -98,6 +98,8 @@ pub struct Ui {
     pub signs: Signs,
     /// what the pointer rests on
     pub tip: Option<crate::tips::Tip>,
+    /// what the input method suggests
+    pub shelf: crate::scribe::Shelf,
     pub mode: String,
     /// the keyboard layout that is on, if there are more
     pub language: String,
@@ -108,7 +110,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), bar_left: None, wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shed: None, gauge: None, caps: false, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, parked: None, put: None, browses: None, browsed: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
+            snow: Snow::default(), menu: None, parked: None, put: None, browses: None, browsed: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None, shelf: Default::default(),
              language: String::new(), mode: String::new(),
         }
     }

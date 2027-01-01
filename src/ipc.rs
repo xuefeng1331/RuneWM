@@ -238,6 +238,12 @@ impl Rune {
                 let _ = writeln!(out, "menu-row{i} {x} {y} {text}");
             }
         }
+        if let Some(menu) = &self.ui.menu {
+            let _ = writeln!(out, "writes {}", menu.typed());
+        }
+        if let Some(words) = self.tell_words() {
+            let _ = writeln!(out, "{words}");
+        }
         if let Some(menu) = self.ui.window() {
             let _ = writeln!(out, "settings {} ws={} keys={}", rect(menu.rect), menu.stand.ws + 1, !menu.stand.parked);
         }

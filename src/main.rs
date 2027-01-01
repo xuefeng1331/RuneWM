@@ -58,6 +58,7 @@ mod render;
 mod resets;
 mod rules;
 mod screencopy;
+mod scribe;
 mod session;
 mod settings;
 mod shapes;

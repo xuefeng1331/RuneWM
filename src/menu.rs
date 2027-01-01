@@ -1043,6 +1043,44 @@ impl Menu {
         }
     }
 
+    /// The field that letters go to, if everybody may see them.
+    pub fn writing(&mut self) -> Option<&mut Typed> {
+        let open = self.writes() && !self.written().is_some_and(|line| self.item(line).is_some_and(|i| i.form == Form::Secret));
+        match &mut self.panel {
+            Some(panel) => panel.writing(),
+            None => open.then_some(&mut self.query),
+        }
+    }
+
+    /// What somebody writes here, for the tests.
+    pub fn typed(&self) -> String {
+        self.panel.as_ref().map_or(&self.query, |p| p.line_now()).text()
+    }
+
+    /// The word an input method is at.
+    pub fn word(&mut self, word: &str, at: usize) {
+        if let Some(panel) = &mut self.panel {
+            panel.word(word, at);
+        } else if self.writing().is_some() {
+            self.write(|line| { line.set_word(word, at); });
+        }
+    }
+
+    /// That word stays as it is.
+    pub fn settle(&mut self) {
+        let word = self.writing().map(|line| line.unsure()).unwrap_or_default();
+        if !word.is_empty() {
+            self.word("", 0);
+            self.put(&word);
+        }
+    }
+
+    /// Where on the screen somebody writes.
+    pub fn caret(&mut self) -> Option<(i32, i32)> {
+        let (left, top) = self.inside();
+        self.writing().map(|line| (left + line.caret().0, top + line.caret().1))
+    }
+
     /// Puts a text where somebody writes, in place of what is marked. It goes nowhere if nobody does.
     pub fn put(&mut self, text: &str) {
         if let Some(panel) = &mut self.panel {

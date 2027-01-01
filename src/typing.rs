@@ -24,6 +24,10 @@ pub struct Typed {
     first: Cell<usize>,
     /// where that was, from the left
     place: Cell<i32>,
+    /// a word that an input method is still at, and where its caret is. It counts as written, but the input method may change all of it
+    word: (Vec<char>, usize),
+    /// where the caret was painted
+    caret: Cell<(i32, i32)>,
 }
 
 /// What there is room for: the letters, and in columns where the caret is and what is marked.
@@ -31,6 +35,7 @@ struct Seen {
     text: String,
     caret: i32,
     marked: Range<i32>,
+    under: Range<i32>,
 }
 
 /// The colors of a text, of what is behind its marked part, and of the caret.
@@ -53,11 +58,48 @@ impl Typed {
     }
 
     pub fn text(&self) -> String {
-        self.text.iter().collect()
+        self.whole().0.text.iter().collect()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty()
+        self.text.is_empty() && self.word.0.is_empty()
+    }
+
+    /// The word of an input method takes the place of the one before, and of what is marked. Tells whether anything is different.
+    pub fn set_word(&mut self, word: &str, at: usize) -> bool {
+        let word: Vec<char> = word.chars().filter(|c| !c.is_control()).take(LONGEST).collect();
+        let new = (at.min(word.len()), word);
+        if (self.word.1, &self.word.0) == (new.0, &new.1) {
+            return false;
+        }
+        if !new.1.is_empty() && !self.range().is_empty() {
+            self.put("");
+        }
+        self.word = (new.1, new.0);
+        true
+    }
+
+    /// As if the word was written already, and where it is.
+    fn whole(&self) -> (Self, Range<usize>) {
+        let mut all = self.clone();
+        let (word, at) = std::mem::take(&mut all.word);
+        if word.is_empty() {
+            return (all, 0..0);
+        }
+        let from = all.at;
+        all.text.splice(from..from, word.iter().copied());
+        (all.at, all.from) = (from + at, from + at);
+        (all, from..from + word.len())
+    }
+
+    /// The word an input method is still at.
+    pub fn unsure(&self) -> String {
+        self.word.0.iter().collect()
+    }
+
+    /// Where the caret was painted.
+    pub fn caret(&self) -> (i32, i32) {
+        self.caret.get()
     }
 
     pub fn clear(&mut self) {
@@ -65,8 +107,8 @@ impl Typed {
     }
 
     /// Everything a picture of it depends on.
-    pub fn state(&self) -> (&[char], usize, usize) {
-        (&self.text, self.at, self.from)
+    pub fn state(&self) -> (&[char], usize, usize, &(Vec<char>, usize)) {
+        (&self.text, self.at, self.from, &self.word)
     }
 
     /// The text before the caret and after it.
@@ -211,7 +253,8 @@ impl Typed {
         self.text[part].iter().map(|c| self.cols(*c)).sum()
     }
 
-    fn seen(&self, cols: i32) -> Seen {
+    /// `under` is what gets a line under it.
+    fn seen(&self, cols: i32, under: Range<usize>) -> Seen {
         let (at, end, room) = (self.at, self.text.len(), (cols - 1).max(1));
         // the letter before the caret stays in sight, and the one after it
         let (mut first, near) = (self.first.get().min(at.saturating_sub(1)), (at + 1).min(end));
@@ -243,18 +286,24 @@ impl Typed {
         }
         let marked = self.range();
         let col = |i: usize| self.wide(first..i.clamp(first, last));
-        Seen { text, caret: col(at), marked: col(marked.start)..col(marked.end) }
+        Seen { text, caret: col(at), marked: col(marked.start)..col(marked.end), under: col(under.start)..col(under.end) }
     }
 
     /// Writes it with its caret. Returns where the caret is.
     pub fn paint(&self, c: &mut Canvas, fonts: &mut Fonts, (x, y): (i32, i32), cols: i32, inks: &Inks, bold: bool) -> i32 {
-        let seen = self.seen(cols);
+        let (whole, under) = self.whole();
+        let seen = whole.seen(cols, under);
+        self.first.set(whole.first.get());
         self.place.set(x);
         if !seen.marked.is_empty() {
             c.round(px(x + seen.marked.start * CW - 1, y, (seen.marked.end - seen.marked.start) * CW + 2, CH), 3, inks.marked);
         }
         c.text(fonts, x, y, &seen.text, inks.text, bold);
+        if !seen.under.is_empty() {
+            c.rect(px(x + seen.under.start * CW, y + CH - 2, (seen.under.end - seen.under.start) * CW, 1), inks.caret);
+        }
         let caret = x + seen.caret * CW;
+        self.caret.set((caret, y));
         c.round(px(caret - 1, y + 1, 2, CH - 2), 1, inks.caret);
         caret
     }
@@ -296,7 +345,7 @@ mod tests {
         t.key(Key::Type('c'));
         assert_eq!((says(&t).as_str(), t.marked()), ("power apps c|", None));
         // a click between two letters, a double click, and pulling
-        t.seen(40);
+        t.seen(40, 0..0);
         t.point(7 * CW + 1, false);
         assert_eq!(says(&t), "power a|pps c");
         t.mark_word();
@@ -320,9 +369,28 @@ mod tests {
     }
 
     #[test]
+    fn a_word_that_is_not_done() {
+        let mut t = Typed::new("xin  nam");
+        t.point(4 * CW, false);
+        assert!(t.set_word("việt", 4) && !t.set_word("việt", 4));
+        assert_eq!((t.text().as_str(), says(&t).as_str()), ("xin việt nam", "xin | nam"));
+        let (whole, under) = t.whole();
+        let seen = whole.seen(40, under);
+        assert_eq!((seen.text.as_str(), seen.caret, seen.under), ("xin việt nam", 8, 4..8));
+        // it goes away as it came, and what was marked is gone once there is one
+        t.set_word("", 0);
+        assert_eq!(t.text(), "xin  nam");
+        t.mark_all();
+        t.set_word("你", 0);
+        assert_eq!((t.text().as_str(), t.is_empty()), ("你", false));
+        t.set_word("", 0);
+        assert!(t.is_empty());
+    }
+
+    #[test]
     fn long_ones_follow_the_caret() {
         let mut t = Typed::new("abcdefghijklmnopqrstuvwxyz");
-        let seen = |t: &Typed| { let s = t.seen(10); (s.text, s.caret) };
+        let seen = |t: &Typed| { let s = t.seen(10, 0..0); (s.text, s.caret) };
         assert_eq!(seen(&t), ("…stuvwxyz".into(), 9));
         // what is there stays where it is until the caret gets to its edge
         t.key(Key::Side(-1));
@@ -332,16 +400,16 @@ mod tests {
         t.key(Key::Home);
         assert_eq!(seen(&t), ("abcdefghi…".into(), 0));
         t.key(Key::Mark(To::End));
-        let s = t.seen(10);
+        let s = t.seen(10, 0..0);
         assert_eq!((s.text.as_str(), s.marked), ("…stuvwxyz", 0..9));
         // wide letters, and ones without any width
         let mut t = Typed::new("雪風e\u{301}x");
-        assert_eq!((t.seen(20).text.as_str(), t.seen(20).caret), ("雪風ex", 6));
+        assert_eq!((t.seen(20, 0..0).text.as_str(), t.seen(20, 0..0).caret), ("雪風ex", 6));
         t.point(2 * CW, false);
         assert_eq!(says(&t), "雪|風e\u{301}x");
         // in no room at all nothing breaks
         for cols in 0..4 {
-            t.seen(cols);
+            t.seen(cols, 0..0);
         }
         assert_eq!(Typed::new(&"x".repeat(9999)).text.len(), LONGEST);
     }
