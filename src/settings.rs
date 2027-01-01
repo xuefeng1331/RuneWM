@@ -629,7 +629,7 @@ pub const PAGES: &[Page] = &[
             s("bar_icon_colors", "Color of the icons", Text, "Two or more run from one end of the bar to the other").empty("the accent color").when("bar!=off").expert(),
             s("bar_bold", "Bold text", ON, "Easier to read from far away").when("bar!=off"),
             s("bar_separator", "Between the parts", Ideas(&["", "|", "·", "᛫", "/", "»", "::", "✦"]), "A letter or a few").empty("nothing").when("bar!=off"),
-            s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "On the rest of the bar. Workspaces, sound and light have their own").when("bar!=off"),
+            s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "On the rest of the bar; workspaces, sound and light have theirs").when("bar!=off"),
         ]),
         g("What the parts show", &[
             s("apps_icon", "Icon of the app menu", Ideas(&["❄", "ᛟ", "ᚱ", "ᛉ", "λ", "◆", "≡", "MENU", "RUNEWM"]), "One letter, or a word").when("bar!=off&part_apps!=off"),

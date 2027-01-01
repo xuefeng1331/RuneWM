@@ -578,7 +578,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `bar_icon_colors` 🔨 | **Color of the icons.** Two or more run from one end of the bar to the other. Only counts while `bar` is not `off`. | text | *the accent color* |
 | `bar_bold` | **Bold text.** Easier to read from far away. Only counts while `bar` is not `off`. | `on` or `off` | `off` |
 | `bar_separator` | **Between the parts.** A letter or a few. Ideas: `\|`, `·`, `᛫`, `/`, `»`, `::`. Only counts while `bar` is not `off`. | anything you type | *nothing* |
-| `bar_wheel` | **Mouse wheel.** On the rest of the bar. Workspaces, sound and light have their own. Only counts while `bar` is not `off`. | `workspaces`, `windows`, `volume`, `off` | `off` |
+| `bar_wheel` | **Mouse wheel.** On the rest of the bar; workspaces, sound and light have theirs. Only counts while `bar` is not `off`. | `workspaces`, `windows`, `volume`, `off` | `off` |
 
 ### What the parts show
 
