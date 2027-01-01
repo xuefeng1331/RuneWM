@@ -13,6 +13,7 @@ Animations never make you wait. You can type into a window while it still appear
 | `open`, `close` | how windows appear and go |
 | `menu_open`, `menu_close` | menus, the settings, the app list |
 | `notes_open`, `notes_close` | notifications |
+| `dock_open`, `dock_close` | the [dock](Dock.md) |
 | `switch` | how workspaces change |
 | `wallpaper_change` | how a new wallpaper comes, see [Wallpaper and Snow](Wallpaper-and-Snow.md) |
 

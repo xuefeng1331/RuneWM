@@ -16,10 +16,26 @@
 | just type | search everything: settings, groups, lists, even your shortcuts. The order of the words doesn't matter |
 | `Delete` | go back to the usual value |
 | `Tab`, `Shift+Tab` | next page, previous page |
-| `Ctrl+U` | empty the search |
 | `Esc` | close an open list, or the settings |
 
 With the mouse, click what you want to change. A click beside an open list closes the list, a click beside a field ends the typing. Sliders can be pulled.
+
+## Typing in a field
+
+A field works the way you'd expect: click between two letters and type there. The search, the app menu and the other menus can do the same.
+
+| | |
+| --- | --- |
+| click | the cursor goes there |
+| pull, or `Shift` with the arrows, `Home` and `End` | mark something |
+| double click, triple click | mark a word, or all of it. `Ctrl+A` marks all, too |
+| `Ctrl+C` `Ctrl+X` `Ctrl+V` | copy, cut and paste, also from and to your apps |
+| `Ctrl+←` `Ctrl+→` | go word by word |
+| `Ctrl+Backspace` | delete a word |
+| `Ctrl+U` | empty the field |
+| `Enter`, `Esc` | keep it, or forget it |
+
+Numbers, colors and fields with a list are marked as a whole when you open them, so you can just type the new value.
 
 ## Reset
 

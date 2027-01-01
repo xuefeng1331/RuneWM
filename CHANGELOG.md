@@ -3,6 +3,19 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.3.1 (2027-01-01)
+
+Found by living in it for one morning.
+
+- Fields are real fields now. Click between two letters and type there, mark with the mouse or `Shift`, copy, cut and paste, also from and to your apps. In the settings, the app menu and all the other menus.
+- The order of the bar is for everybody. You don't have to be a Runesmith to move the clock.
+- The dock comes and goes with an effect, also when you turn it on or off. It does what your menus do, or something of its own: **It appears** and **It disappears** on the page **Dock**.
+- Screenshots work while the settings or a menu are open. So do the keys for the volume, the music and the brightness.
+- Fixed: the dock kept its old look after you changed it in the settings. You picked pictures and got letters.
+- Fixed: the input method in the bar only changed when you let go of `Ctrl`. Now it changes when the input method does.
+- Fixed: desktop icons looked through the letters while one workspace turned into another. The letters bring them and take them now.
+- Fixed: the lock screen and the password window vanished at once. Their effect for leaving was there all the time, and nobody ever saw it.
+
 ## 1.3.0 (2027-01-01)
 
 The first one after somebody moved in for real. You notice a few things then.

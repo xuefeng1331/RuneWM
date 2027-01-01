@@ -104,7 +104,9 @@ Press a volume key, and something shows how loud it is now. Only when the bar ca
 | --- | --- |
 | `Print` or `Super+Shift+S` | draw a box with the mouse. `Esc` if you changed your mind |
 | `Shift+Print` | the whole screen |
-| `Ctrl+Print` | the window, with its frame |
+| `Ctrl+Print` | the window, with its frame. While a menu or the settings are open, it's them |
+
+All of them work while the settings or a menu are open, and those stay open.
 
 The picture is in your pictures folder, under `Screenshots`, with the date as its name. It's also copied, so you can paste it right away.
 

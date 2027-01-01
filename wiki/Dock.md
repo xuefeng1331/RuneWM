@@ -70,11 +70,14 @@ dock_windows = here
 dock_at = left
 dock_align = start
 dock_hide = windows
+dock_open = runes
+dock_close = slide
 ```
 
 - `dock_at` is `bottom`, `left`, `right` or `top`. If the bar is there already, the dock is next to it.
 - `dock_align` is `start`, `middle` or `end`.
 - `dock_hide` is `never`, `windows` or `always`. With `never`, windows leave room for it. With `windows` it goes away when one needs the room. Push the mouse against that side of the screen, and it comes back.
+- `dock_open` and `dock_close` are the [effects](Animations.md) it comes and goes with. `same` is what your menus do, `slide` takes it behind the edge of the screen.
 
 ## How it looks
 

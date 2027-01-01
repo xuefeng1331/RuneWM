@@ -144,7 +144,7 @@ Type anything else and it goes to your window, as if nothing had happened.
 
 ## Which part goes where
 
-Three lists: left, middle, right. On a side of the screen that's top, middle and bottom. The settings have a line for each part that says where it goes. The lists themselves are 🔨, for the exact order.
+Three lists: left, middle, right. On a side of the screen that's top, middle and bottom. The settings have a line for each part that says where it goes, and the three lists for the exact order. Just click into one and type.
 
 ```
 bar_left = apps workspaces title

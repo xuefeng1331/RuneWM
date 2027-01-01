@@ -1,7 +1,7 @@
 # Maintainer: 雪風 <155559136+xuefeng1331@users.noreply.github.com>
 # makepkg -si in this folder builds and installs it. The packages of the releases are made with the same file.
 pkgname=runewm
-pkgver=1.3.0
+pkgver=1.3.1
 pkgrel=1
 pkgdesc="A Wayland window manager with letters in its blood"
 arch=(x86_64)

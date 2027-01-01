@@ -617,9 +617,9 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 
 | Key | What it does | Values | Usual |
 |---|---|---|---|
-| `bar_left` 🔨 | **Left side.** The parts, one after the other. | text | `apps workspaces title` |
-| `bar_center` 🔨 | **Middle.** These stay in the middle of the screen. | text | `clock` |
-| `bar_right` 🔨 | **Right side.** These end at the right edge. | text | `media cpu ram tray ime language volume mic network bluetooth brightness battery notifications control settings power` |
+| `bar_left` | **Left side.** The parts, one after the other. | text | `apps workspaces title` |
+| `bar_center` | **Middle.** These stay in the middle of the screen. | text | `clock` |
+| `bar_right` | **Right side.** These end at the right edge. | text | `media cpu ram tray ime language volume mic network bluetooth brightness battery notifications control settings power` |
 
 ### Single parts
 
@@ -650,6 +650,8 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `dock_at` | **Side of the screen.** The bar can be on the same side. | `bottom`, `left`, `right`, `top` | `bottom` |
 | `dock_align` | **Place on that side.** At one of its ends, or in the middle. | `start`, `middle`, `end` | `middle` |
 | `dock_hide` | **Hide it.** It comes back when the mouse touches that side. | `never`, `windows`, `always` | `never` |
+| `dock_open` | **It appears.** When you turn it on, and when it comes back. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
+| `dock_close` | **It disappears.** Slide takes it behind the edge of the screen. Only counts while `animations` is `on` and `calm` is `off`. | `same`, `runes`, `unroll`, `glitch`, `pop`, `slide`, `fade`, `own`, `off` | `same` |
 | `dock_hide_after` 🔨 | **Hide it after.** How long the mouse may be away. Only counts while `dock_hide` is not `never`. | 0 to 3000 milliseconds; 0 means at once | `300` |
 
 ### Look of the dock
