@@ -159,9 +159,17 @@ def test_the_sigil(n):
     put(n, signature="████", signature_colors="#ff0000", signature_size="4")
     # 160 x 80 on the screen, and the pointer isn't in front of it
     n.go(5, 700)
-    for place, area in [("topleft", (40, 60, 100, 40)), ("middle", (910, 520, 100, 40)), ("bottomright", (1780, 1000, 100, 40)), ("0,50", (40, 520, 100, 40))]:
+    for place, area in [("topleft", (40, 85, 100, 40)), ("middle", (910, 520, 100, 40)), ("bottomright", (1780, 1000, 100, 40)), ("0,50", (40, 520, 100, 40))]:
         put(n, signature_place=place)
         n.until(lambda: ink(*area) > 0.95, f"the sigil at {place}", 4)
+    # as far from the lower edge as from the right one
+    put(n, signature="█", signature_size="1", signature_place="bottomright")
+    red = lambda x, y, w, h: [i for i, p in enumerate(n.pixels(x, y, w, h)) if colour(p) == "r"]
+    n.until(lambda: red(1800, 960, 120, 120), "a small one", 4)
+    all = red(1800, 960, 120, 120)
+    right, below = 119 - max(i % 120 for i in all), 119 - max(i // 120 for i in all)
+    assert abs(right - below) <= 3, (right, below)
+    put(n, signature="████", signature_size="4")
     # the first letter has the first colour, the last one the last
     put(n, signature_place="middle", signature_colors="#ff0000 #0000ff")
     n.until(lambda: colour(n.pixel(885, 540)) == "r" and colour(n.pixel(1035, 540)) == "b", "two colours", 4)

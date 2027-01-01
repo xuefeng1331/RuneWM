@@ -71,8 +71,8 @@ pub struct Signs {
     pub net: Option<(char, String)>,
     /// whether it is on, and what is connected
     pub blue: Option<(bool, String)>,
-    /// whether it plays, and what
-    pub media: Option<(bool, String)>,
+    /// whether it plays, what and by whom, and only what
+    pub media: Option<(bool, String, String)>,
     /// notifications nobody has seen
     pub missed: usize,
     pub quiet: bool,
@@ -203,6 +203,9 @@ struct Ruler {
     /// before and after what is in a part
     pad: i32,
     tight: i32,
+    /// small parts are in one box, but not those with a color of their own behind them
+    join: bool,
+    alone: Vec<Module>,
 }
 
 impl Ruler {
@@ -244,8 +247,28 @@ impl Ruler {
         bits.iter().map(|b| self.bit(b)).sum::<i32>() + 2 * self.pad(*module)
     }
 
+    /// Whether a part is in the same box as the one before it. It says what they are and not how wide, or boxes would come and go.
+    fn joins(&self, parts: &[Part], i: usize) -> bool {
+        use Module as M;
+        let small = |p: &Part| {
+            let sign = matches!(p.0, M::Apps | M::Tray | M::Ime | M::Language | M::Notifications | M::Control | M::Settings | M::Power | M::Overview | M::Tiling | M::WindowMode);
+            (sign || matches!(p.1[..], [Bit::Icon(..)])) && !self.alone.contains(&p.0)
+        };
+        self.join && i > 0 && parts.get(i).is_some_and(small) && small(&parts[i - 1])
+    }
+
+    /// The room before and after what is in a part.
+    fn sides(&self, parts: &[Part], i: usize) -> (i32, i32) {
+        let pad = self.pad(parts[i].0);
+        let side = |joined: bool| if joined { pad / 2 } else { pad };
+        (side(self.joins(parts, i)), side(self.joins(parts, i + 1)))
+    }
+
     fn all(&self, parts: &[Part], apart: i32) -> i32 {
-        (parts.iter().map(|p| self.part(p) + apart).sum::<i32>() - apart).max(0)
+        (0..parts.len()).map(|i| {
+            let (before, after) = self.sides(parts, i);
+            self.part(&parts[i]) - 2 * self.pad(parts[i].0) + before + after + if i > 0 && !self.joins(parts, i) { apart } else { 0 }
+        }).sum()
     }
 }
 
@@ -419,8 +442,11 @@ impl Ui {
                 (sign(icon, name(with), *on), Some(BarPart::Bluetooth))
             }
             Module::Media => {
-                let (plays, what) = self.signs.media.as_ref()?;
-                (sign(if *plays { '\u{f075a}' } else { '\u{f03e4}' }, name(what), *plays), Some(BarPart::Media))
+                let (plays, what, title) = self.signs.media.as_ref()?;
+                // the title of the window says it already, as with films in a browser
+                let twice = !title.is_empty() && set.title != TitleShows::App && look.modules.iter().flatten().any(|m| *m == Module::Title)
+                    && wm.focused().and_then(|id| wm.get(id)).is_some_and(|w| w.title().contains(title.as_str()));
+                (sign(if *plays { '\u{f075a}' } else { '\u{f03e4}' }, if twice { String::new() } else { name(what) }, *plays), Some(BarPart::Media))
             }
             Module::Brightness => (sign('\u{f00df}', format!("{:>3}%", s.light?), true), Some(BarPart::Brightness)),
             Module::Notifications => {
@@ -497,7 +523,9 @@ impl Ui {
         let named = shown.iter().map(|ws| text_cols(&look.workspace_name(*ws)) * CW).max().filter(|w| *w > 2 * CW && !side && set.marker != Marker::Dots);
         let pad = if set.pad > 0 { set.pad } else if side { 8 } else { pad };
         let ruler = Ruler { side, cols: (across - 2) / CW, slots: slots as i32, slot: set.slot.max(named.map_or(0, |w| w + 12)), icon: set.icon.min(across), tray: set.tray.min(across),
-            step: if set.graph == GraphStyle::Letters { CW } else { BARS }, pad, tight: if side { 4 } else { tight } };
+            step: if set.graph == GraphStyle::Letters { CW } else { BARS }, pad, tight: if side { 4 } else { tight },
+            join: set.join && between == 0 && matches!(style, BarStyle::Pills | BarStyle::Boxes),
+            alone: look.modules.iter().flatten().filter(|m| look.part_look(**m).is_some_and(|o| o.colours.len() > 2)).copied().collect() };
 
         let mut groups: Vec<Vec<Part>> = look.modules.iter().map(|group| group.iter().filter_map(|m| self.part(*m, wm, look, slots)).collect()).collect();
         // nobody should miss it because their bar is an older one
@@ -510,7 +538,8 @@ impl Ui {
         if island {
             groups = vec![Vec::new(), groups.into_iter().flatten().collect(), Vec::new()];
         }
-        self.squeeze(&mut groups, &ruler, long - 2 * margin, apart, island);
+        let air = if island || side { 0 } else { long * set.air / 100 };
+        self.squeeze(&mut groups, &ruler, long - 2 * margin, apart, air, island);
 
         let whole: Vec<i32> = groups.iter().map(|g| ruler.all(g, apart)).collect();
         let middle = match set.align {
@@ -524,18 +553,25 @@ impl Ui {
         let starts = [ends[0], middle, ends[1]];
         let place = |along: i32, from: i32, length: i32, wide: i32| if side { px(from, along, wide, length) } else { px(along, from, length, wide) };
         let top = (thick - across) / 2;
-        let (mut spots, mut gaps) = (Vec::new(), Vec::new());
+        // the boxes around them, each with the number of its first part
+        let (mut spots, mut gaps, mut boxes, mut insides) = (Vec::new(), Vec::new(), Vec::<(Px, usize)>::new(), Vec::new());
         for (group, start) in groups.iter().zip(starts) {
             let mut at = start;
             for (i, part) in group.iter().enumerate() {
-                let length = ruler.part(part);
+                let (before, after) = ruler.sides(group, i);
+                let length = ruler.part(part) - 2 * ruler.pad(part.0) + before + after;
                 if i > 0 && between > 0 {
                     gaps.push(at - gap - between);
                 }
                 let spot = place(at, top, length, across);
+                match boxes.last_mut().filter(|_| ruler.joins(group, i)) {
+                    Some((all, _)) => *all = all.merge(spot),
+                    None => boxes.push((spot, spots.len())),
+                }
                 spots.push(spot);
                 self.parts.extend(part.2.map(|p| (spot, p)));
-                let mut inner = at + ruler.pad(part.0);
+                let mut inner = at + before;
+                insides.push(inner);
                 for bit in &part.1 {
                     match bit {
                         Bit::Workspaces => self.parts.extend(shown.iter().enumerate().map(|(i, ws)| (place(inner + i as i32 * ruler.slot, top, ruler.slot, across), BarPart::Workspace(*ws)))),
@@ -544,7 +580,7 @@ impl Ui {
                     }
                     inner += ruler.bit(bit);
                 }
-                at += length + apart;
+                at += length + if ruler.joins(group, i + 1) { 0 } else { apart };
             }
         }
         for (r, _) in &mut self.parts {
@@ -591,8 +627,8 @@ impl Ui {
             };
             match whole_bar {
                 Some((r, radius)) => blend(&mut c, r, radius),
-                None => for (spot, own) in spots.iter().zip(&behind) {
-                    c.round(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), own.unwrap_or(dress(look, along(*spot)).surface));
+                None => for (spot, first) in &boxes {
+                    c.round(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), behind[*first].unwrap_or(dress(look, along(*spot)).surface));
                 }
             }
             c.strength = 1.0;
@@ -608,7 +644,7 @@ impl Ui {
                         let r = match look.bar { Bar::Top => px(-far, -far, w, far + thick), Bar::Bottom => px(-far, 0, w, h), Bar::Left => px(-far, -far, far + thick, h), _ => px(0, -far, w, h) };
                         c.ring(r, 0, set.border, hue);
                     }
-                    None => spots.iter().for_each(|spot| c.ring(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), set.border, hue)),
+                    None => boxes.iter().for_each(|(spot, _)| c.ring(*spot, round.clamp(0, spot.size.w.min(spot.size.h) / 2), set.border, hue)),
                 }
             }
             if whole_bar.is_some() {
@@ -628,7 +664,8 @@ impl Ui {
                 let (x, y) = if side { (axis - text_cols(&set.separator) * CW / 2, at) } else { (at, axis - CH / 2) };
                 c.text(fonts, x, y, &set.separator, t.dim, false);
             }
-            for (((module, bits, part), spot), own) in groups.iter().flatten().zip(&spots).zip(&behind) {
+            let mut lights = None;
+            for ((((module, bits, part), spot), own), inside) in groups.iter().flatten().zip(&spots).zip(&behind).zip(&insides) {
                 let mut t = dress(look, along(*spot));
                 if let Some(own) = own {
                     (t.surface, t.raised) = (*own, mix(*own, t.text, 0.14));
@@ -638,11 +675,9 @@ impl Ui {
                 let lit = hot.is_some_and(|(p, at)| *part == Some(p) && at == spot.loc);
                 if lit {
                     c.round(*spot, radius, t.raised);
+                    lights = Some(spot.loc);
                 }
-                if style == BarStyle::Boxes && *module != Module::Line {
-                    brackets(&mut c, fonts, *spot, side, if lit { t.accent } else { t.line });
-                }
-                let mut at = if side { spot.loc.y } else { spot.loc.x } + ruler.pad(*module);
+                let mut at = *inside;
                 for bit in bits {
                     let length = ruler.bit(bit);
                     let spot = place(at, top, length, across);
@@ -751,6 +786,13 @@ impl Ui {
                     at += length;
                 }
             }
+            if style == BarStyle::Boxes {
+                let lines: Vec<bool> = groups.iter().flatten().map(|p| p.0 == Module::Line).collect();
+                for (r, _) in boxes.iter().filter(|(_, first)| !lines[*first]) {
+                    let t = dress(look, along(*r));
+                    brackets(&mut c, fonts, *r, side, if lights.is_some_and(|at| r.contains(at)) { t.accent } else { t.line });
+                }
+            }
             // where the keys are; it has to be seen on every colour there is
             if let Some(r) = ring {
                 c.ring(r, radius.min(r.size.h / 2), 2, |_, _| dress(look, along(r)).text);
@@ -761,7 +803,7 @@ impl Ui {
     }
 
     /// Makes everything fit: names get shorter first, then parts keep only their icon.
-    fn squeeze(&self, groups: &mut [Vec<Part>], ruler: &Ruler, long: i32, apart: i32, island: bool) {
+    fn squeeze(&self, groups: &mut [Vec<Part>], ruler: &Ruler, long: i32, apart: i32, air: i32, island: bool) {
         // names of windows take what the others leave
         let mut names = Vec::new();
         for (g, group) in groups.iter_mut().enumerate() {
@@ -791,15 +833,25 @@ impl Ui {
             }
             groups.iter_mut().for_each(|g| g.retain(|p| p.0 != module));
         }
+        // what is in the middle stays there, with some room beside it, if names can be shorter
+        let middle = ruler.all(&groups[1], apart);
+        if middle > 0 && air > 0 {
+            for (g, module) in [0, 2].into_iter().flat_map(|g| [(g, M::Media), (g, M::Network), (g, M::Bluetooth)]) {
+                let over = ruler.all(&groups[g], apart) - ((long - middle) / 2 - air);
+                if let Some(Bit::Text(text, ..)) = groups[g].iter_mut().find(|p| p.0 == module && over > 0).and_then(|p| p.1.last_mut()) {
+                    *text = fit(text, (text_cols(text) - (over + CW - 1) / CW).max(8));
+                }
+            }
+        }
         let fixed: Vec<i32> = groups.iter().map(|g| ruler.all(g, apart)).collect();
         for (g, at, mut part) in names.into_iter().rev() {
             let own = ruler.all(&groups[g], apart);
             // the middle moves over if the right side needs a lot
             let middle = ((long - fixed[1]) / 2).min(long - fixed[2] - fixed[1] - apart);
             let room = match g {
-                0 => if fixed[1] == 0 { long - fixed[2] - own } else { middle - own },
+                0 => if fixed[1] == 0 { long - fixed[2] - own } else { middle - own - air },
                 1 if island => long - own,
-                1 => long - 2 * fixed[0].max(fixed[2]) - own,
+                1 => long - 2 * fixed[0].max(fixed[2]) - own - 2 * air,
                 _ => (long / 4).min(long - fixed[0] - fixed[1]) - own,
             } - 2 * ruler.pad(part.0) - 3 * apart;
             match (&mut part.1[..], part.0) {

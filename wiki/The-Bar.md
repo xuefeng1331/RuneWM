@@ -36,9 +36,13 @@ And finer:
 | `bar_colors`, `bar_text_colors` 🔨, `bar_icon_colors` 🔨 | one color, or a few that run from one end to the other |
 | `bar_shows = icons` | only icons. The rest is in their tips |
 | `bar_separator = ᛫` | something between the parts |
-| `bar_wheel` | what the wheel does on the bar: `workspaces`, `windows`, `volume`, `off` |
+| `bar_join = off` | a box for every small part. Usually those side by side share one |
+| `bar_air = 6` 🔨 | how much stays free on both sides of the clock, in percent of the bar. Long names end earlier then |
+| `bar_wheel` | what the wheel does on the rest of the bar: `workspaces`, `windows`, `volume`, `off`. On the workspaces it always goes through them |
 
 Rest the mouse on a part and a **tip** says what it is. `bar_tips = off` if you know them all by now.
+
+A song that is in the title of the window already is only an icon. Nobody has to read it twice.
 
 If the screen is too small for everything, parts first become icons, and then the less important ones leave. Nothing is ever cut in half.
 

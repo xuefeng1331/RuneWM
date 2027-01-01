@@ -64,7 +64,7 @@ pub fn start(state: &Rune) -> Line<Wish> {
         "type='signal',path='/org/mpris/MediaPlayer2',interface='org.freedesktop.DBus.Properties'",
         "type='signal',sender='org.freedesktop.DBus',member='NameOwnerChanged',arg0namespace='org.mpris.MediaPlayer2'",
     ], 3, look, act, |state, player: Option<Player>| {
-        state.ui.signs.media = player.as_ref().map(|p| (p.plays, p.says()));
+        state.ui.signs.media = player.as_ref().map(|p| (p.plays, p.says(), p.title.clone()));
         state.player = player;
         state.queue_redraw();
     })

@@ -589,3 +589,54 @@ test_own_part_wins.nest = dict(config=NEW + "bar_right = disk clock\nmodule = di
 test_hiding.nest = dict(config=NEW + "bar_hide = on\n")
 test_windows_in_the_bar.nest = dict(config=NEW + FULL)
 test_short_bar.nest = test_own_clicks.nest = test_right_click_on_the_bar.nest = dict(config=NEW + FULL)
+
+
+def test_room_on_the_bar(n):
+    """the clock stays in the middle with room beside it, nothing is said twice, and small parts share a box"""
+    spot = lambda what: (n.state(), tuple(map(int, n.raw[f"module-{what}"])) if f"module-{what}" in n.raw else None)[1]
+    n.until(lambda: spot("media"), "the song")
+    other = n.app("something else with a name that is a lot longer than anybody would like to read in a bar, and then some")
+    n.still()
+    clock = spot("clock")
+    assert abs(clock[0] * 2 + clock[2] - 1920) <= 2, clock
+    for what, room in ("title", clock[0] - sum(spot("title")[::2])), ("media", spot("media")[0] - sum(clock[::2])):
+        assert room >= 1920 * .05, (what, room)
+    long = spot("media")[2]
+    # the title of the window says what plays
+    n.app(f"(2) {SONG} - a film"), n.still()
+    assert spot("media")[2] < 60 < long and spot("clock") == clock, (spot("media"), long)
+    # side by side without a gap, and each is still a button of its own
+    touch = lambda a, b: sum(spot(a)[::2]) == spot(b)[0]
+    assert touch("notifications", "control") and touch("control", "settings") and not touch("ram", "notifications")
+    n.click(*n.bar("control")), n.until(lambda: n.menu(), "its menu"), n.keys("esc"), n.until(lambda: not n.menu(), "it to go")
+    n.msg("do", "set bar_join off"), n.still()
+    assert not touch("notifications", "control")
+    with config(n).open("a") as file:
+        file.write("\nbar_join = on\npart_color = control #ffffff #ffffff #204060\n")
+    n.until(lambda: n.msg("get", "part_color").strip(), "the new settings")
+    n.until(lambda: not touch("notifications", "control"), "a box of its own for the one with a color behind it")
+
+
+SONG = "A song with a name that is far too long for any bar there is"
+test_room_on_the_bar.nest = dict(config="start =\nsnow = off\nanimations = off\nbar_style = boxes\nbar_right = media cpu ram notifications control settings\n",
+                                 before=fakes("player"), env={"FAKE_SONG": SONG})
+
+
+def test_wheel_on_the_bar(n):
+    """it goes through the workspaces where the workspaces are, and nowhere else"""
+    at = lambda: (n.state(), n.ws)[1]
+    first = at()
+    x, y, w, h = map(int, n.raw["module-workspaces"])
+    for spot in n.bar("clock"), n.bar("settings"), (700, 20):
+        n.go(*spot), n.msg("axis", "15")
+        time.sleep(.1)
+        assert at() == first, spot
+    # on a number, and on the edge beside them
+    n.go(*n.bar("workspace0")), n.msg("axis", "15"), n.until(lambda: at() == first + 1, "the next one")
+    n.go(x + 2, y + h // 2), n.msg("axis", "15"), n.until(lambda: at() == first + 2, "the one after it")
+    n.msg("axis", "-15"), n.until(lambda: at() == first + 1, "one back")
+    # whoever wants it everywhere can have that
+    n.msg("do", "set bar_wheel workspaces"), n.go(*n.bar("clock")), n.msg("axis", "-15"), n.until(lambda: at() == first, "the first one")
+
+
+test_wheel_on_the_bar.nest = dict(config="start =\nsnow = off\nanimations = off\nbar_style = boxes\n")

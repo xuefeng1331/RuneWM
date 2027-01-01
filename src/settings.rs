@@ -618,6 +618,8 @@ pub const PAGES: &[Page] = &[
             s("bar_tips_after", "Tips come after", n(0.0, 3000.0, 100.0, "ms|at once"), "How long the pointer has to rest first").when("bar!=off&bar_tips=on").expert(),
             s("bar_icon_size", "Size of icons", n(10.0, 40.0, 1.0, "px"), "18 fits the usual bar").when("bar!=off"),
             s("bar_gap", "Space between parts", n(0.0, 40.0, 1.0, "px"), "0 puts them side by side").when("bar!=off&bar_style=pills|boxes|solid"),
+            s("bar_join", "Small parts share a box", ON, "Those that are only an icon or two letters, side by side").when("bar!=off&bar_style=pills|boxes"),
+            s("bar_air", "Free room beside the middle", n(0.0, 20.0, 1.0, "%|none"), "Long names end before they come that close to the clock").when("bar=top|bottom&bar_style!=island").expert(),
             s("bar_pad", "Space inside of parts", n(0.0, 40.0, 1.0, "px|usual"), "Before and after its text; the usual depends on the style").when("bar!=off").expert(),
             s("bar_radius", "Round corners", n(0.0, 40.0, 1.0, "px|square"), "Of the pills, and of what the pointer is on").when("bar!=off&bar_style=pills|solid|island"),
             s("bar_border", "Border", n(0.0, 6.0, 1.0, "px|none"), "A line around the pills or the whole bar").when("bar!=off&bar_style=pills|island|solid"),
@@ -627,7 +629,7 @@ pub const PAGES: &[Page] = &[
             s("bar_icon_colors", "Color of the icons", Text, "Two or more run from one end of the bar to the other").empty("the accent color").when("bar!=off").expert(),
             s("bar_bold", "Bold text", ON, "Easier to read from far away").when("bar!=off"),
             s("bar_separator", "Between the parts", Ideas(&["", "|", "·", "᛫", "/", "»", "::", "✦"]), "A letter or a few").empty("nothing").when("bar!=off"),
-            s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "What it changes on the bar; sound and light have their own").when("bar!=off"),
+            s("bar_wheel", "Mouse wheel", Names(BarWheel::NAMES), "On the rest of the bar. Workspaces, sound and light have their own").when("bar!=off"),
         ]),
         g("What the parts show", &[
             s("apps_icon", "Icon of the app menu", Ideas(&["❄", "ᛟ", "ᚱ", "ᛉ", "λ", "◆", "≡", "MENU", "RUNEWM"]), "One letter, or a word").when("bar!=off&part_apps!=off"),

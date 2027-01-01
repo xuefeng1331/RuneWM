@@ -69,7 +69,7 @@ impl Ui {
                 Some(Module::Battery) => s.battery.map_or(String::new(), |(n, charging)| format!("Battery {n}%{}", if charging { ", charging" } else { "" })),
                 _ => format!("Processor: {}% busy", s.cpu.back().copied().unwrap_or(0)),
             },
-            BarPart::Media => signs.media.as_ref().map_or(String::new(), |(plays, what)| format!("{what}{}", if *plays { "" } else { ", paused" })),
+            BarPart::Media => signs.media.as_ref().map_or(String::new(), |(plays, what, _)| format!("{what}{}", if *plays { "" } else { ", paused" })),
             BarPart::Volume => level("Sound", s.volume()),
             BarPart::Mic => level("Microphone", s.mic()),
             BarPart::Network => match &signs.net { Some((_, name)) if !name.is_empty() => format!("Network: {name}"), _ => "Not connected".into() },

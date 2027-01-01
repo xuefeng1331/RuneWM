@@ -94,7 +94,9 @@ def test_other_ways_out(n):
 def test_keys_and_mouse_at_once(n):
     # the wheel is about what is below the pointer, not about where the ring is
     (n.dir / "bin/wpctl").write_text(WPCTL.format(dir=n.dir)), has(n, "volume")
-    do(n, "set part_click", f"clock down exec touch {n.dir}/wrong"), n.still()
+    with (n.dir / "home/.config/runewm/config").open("a") as file:
+        file.write(f"\npart_click = clock down run touch {n.dir}/wrong\n")
+    n.until(lambda: "wrong" in n.msg("get", "part_click"), "the click")
     n.keys("super", "b")
     while on(n) != "clock":
         n.keys("right")

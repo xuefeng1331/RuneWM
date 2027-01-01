@@ -567,6 +567,8 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `bar_tips_after` 🔨 | **Tips come after.** How long the pointer has to rest first. Only counts while `bar` is not `off` and `bar_tips` is `on`. | 0 to 3000 milliseconds; 0 means at once | `500` |
 | `bar_icon_size` | **Size of icons.** 18 fits the usual bar. Only counts while `bar` is not `off`. | 10 to 40 pixels | `18` |
 | `bar_gap` | **Space between parts.** 0 puts them side by side. Only counts while `bar` is not `off` and `bar_style` is `pills` or `boxes` or `solid`. | 0 to 40 pixels | `6` |
+| `bar_join` | **Small parts share a box.** Those that are only an icon or two letters, side by side. Only counts while `bar` is not `off` and `bar_style` is `pills` or `boxes`. | `on` or `off` | `on` |
+| `bar_air` 🔨 | **Free room beside the middle.** Long names end before they come that close to the clock. Only counts while `bar` is `top` or `bottom` and `bar_style` is not `island`. | 0 to 20 percent; 0 means none | `6` |
 | `bar_pad` 🔨 | **Space inside of parts.** Before and after its text; the usual depends on the style. Only counts while `bar` is not `off`. | 0 to 40 pixels; 0 means usual | `0` |
 | `bar_radius` | **Round corners.** Of the pills, and of what the pointer is on. Only counts while `bar` is not `off` and `bar_style` is `pills` or `solid` or `island`. | 0 to 40 pixels; 0 means square | `8` |
 | `bar_border` | **Border.** A line around the pills or the whole bar. Only counts while `bar` is not `off` and `bar_style` is `pills` or `island` or `solid`. | 0 to 6 pixels; 0 means none | `0` |
@@ -576,7 +578,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `bar_icon_colors` 🔨 | **Color of the icons.** Two or more run from one end of the bar to the other. Only counts while `bar` is not `off`. | text | *the accent color* |
 | `bar_bold` | **Bold text.** Easier to read from far away. Only counts while `bar` is not `off`. | `on` or `off` | `off` |
 | `bar_separator` | **Between the parts.** A letter or a few. Ideas: `\|`, `·`, `᛫`, `/`, `»`, `::`. Only counts while `bar` is not `off`. | anything you type | *nothing* |
-| `bar_wheel` | **Mouse wheel.** What it changes on the bar; sound and light have their own. Only counts while `bar` is not `off`. | `workspaces`, `windows`, `volume`, `off` | `workspaces` |
+| `bar_wheel` | **Mouse wheel.** On the rest of the bar. Workspaces, sound and light have their own. Only counts while `bar` is not `off`. | `workspaces`, `windows`, `volume`, `off` | `off` |
 
 ### What the parts show
 

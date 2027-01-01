@@ -110,18 +110,27 @@ pub fn cell_at(at: Point<f64, Logical>) -> (i32, i32) {
     ((at.x / CW as f64).floor() as i32, (at.y / CH as f64).floor() as i32)
 }
 
+/// From the sigil to the upper or lower edge. Letters have some air of their own above and below, so it looks like the 30 beside it.
+pub const SIGIL: i32 = 32;
+
 impl Ui {
     /// Paints the name on the wallpaper, and tells where it goes in this room.
     pub fn sigil(&mut self, look: &Look, room: Px, fonts: &mut Fonts) -> Point<i32, Logical> {
+        const BESIDE: i32 = 6;
         let size = look.signature_size;
         // never wider than the screen
         let text = crate::text::fit(&crate::stats::filled(&look.signature), (((room.size.w - 60) as f32 / (CW as f32 * size)) as i32).max(1));
         let cols = text_cols(&text).max(1);
         self.sigil.show((look.stamp, &text), || {
-            let mut c = Canvas::zoomed(cols * CW + 1, CH + 1, crate::canvas::zoom() * size);
-            let mut x = 0;
+            let (wide, tall) = (cols * CW + 1 + 2 * BESIDE, CH + 1);
+            let mut c = Canvas::zoomed(wide, tall, crate::canvas::zoom() * size);
+            // no line of the wallpaper goes through it
+            if crate::art::ours(&look.wallpaper) {
+                c.rect(crate::canvas::px(0, 0, wide, tall), look.theme.background);
+            }
+            let mut x = BESIDE;
             for ch in text.chars() {
-                let along = x as f32 / ((cols - 1) * CW).max(1) as f32;
+                let along = (x - BESIDE) as f32 / ((cols - 1) * CW).max(1) as f32;
                 let ink = if look.signature_colors.is_empty() { look.theme.accent } else { look.signature_colors.at(along) };
                 // a dark edge, or it can't be seen on every picture
                 if !crate::art::ours(&look.wallpaper) {
@@ -134,7 +143,7 @@ impl Ui {
         let (w, h) = (((cols * CW + 1) as f32 * size) as i32, ((CH + 1) as f32 * size) as i32);
         let Place::At(x, y) = look.signature_place else { return room.loc };
         let along = |from: i32, room: i32, own: i32, part: f32| from + ((room - own) as f32 * part / 100.0) as i32;
-        (along(room.loc.x + 30, room.size.w - 60, w, x), along(room.loc.y + 14, room.size.h - 28, h, y)).into()
+        (along(room.loc.x + 30, room.size.w - 60, w, x) - (BESIDE as f32 * size) as i32, along(room.loc.y + SIGIL, room.size.h - 2 * SIGIL, h, y)).into()
     }
 
     /// Whether something of ours has the keyboard to itself.

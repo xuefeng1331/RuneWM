@@ -30,7 +30,7 @@ use smithay::{
 
 use crate::{
     apps::installed,
-    config::{BarWheel, Config, Effect, FirstPage, Shots, TitleDoes, TitleWheel},
+    config::{BarWheel, Config, Effect, FirstPage, Module, Shots, TitleDoes, TitleWheel},
     display::RISKY,
     drops::Act,
     frame::{Part, part_at},
@@ -1672,8 +1672,9 @@ impl Rune {
             return;
         }
         if let Some(part) = &part {
-            let by = if notches > 0.0 { -5 } else { 5 };
+            let by: i32 = if notches > 0.0 { -5 } else { 5 };
             match part {
+                BarPart::Workspace(_) => return self.run(Action::Beside(-by.signum())),
                 BarPart::Volume => return self.run(Action::Volume(by)),
                 BarPart::Mic => return self.audio(&["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SOURCE@", &format!("{}%{}", by.abs(), if by < 0 { '-' } else { '+' })]),
                 BarPart::Brightness => return self.act(Act::Light((self.ui.stats.light.unwrap_or(100) + by).clamp(10, 100))),
@@ -1762,7 +1763,10 @@ impl Rune {
         if let Hit::Bar(part) = hit && notches != 0.0 && !self.lock.on {
             // it is about the part below the pointer
             self.leave_bar();
-            return self.wheel_on_bar(part, notches);
+            // beside the numbers it's still the workspaces
+            let at = pointer.current_location().to_i32_floor();
+            let beside = self.ui.spots.iter().any(|(r, module)| *module == Module::Workspaces && r.contains(at));
+            return self.wheel_on_bar(part.or(beside.then_some(BarPart::Workspace(self.wm.ws))), notches);
         }
         if notches != 0.0 && self.mouse_bind(crate::keys::scroll(notches > 0.0)) {
             return;

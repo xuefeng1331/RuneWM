@@ -362,7 +362,12 @@ pub struct BarLook {
     pub icon: i32,
     pub tray: i32,
     pub tips: bool,
+    /// on what has no use of its own for it
     pub wheel: BarWheel,
+    /// small parts side by side are in one box
+    pub join: bool,
+    /// free on both sides of what is in the middle, in percent of the bar
+    pub air: i32,
     pub apps_icon: String,
     pub graph: GraphStyle,
     pub graph_length: i32,
@@ -388,7 +393,7 @@ impl Default for BarLook {
     fn default() -> Self {
         Self {
             length: 100, align: Align::Middle, gap: 6, radius: 8, border: 0, border_colors: Blend::default(), colors: Blend::default(), text: Blend::default(), icons: Blend::default(),
-            shows: Shows::Both, bold: false, separator: String::new(), icon: 18, tray: 18, tips: true, wheel: BarWheel::Workspaces, apps_icon: "❄".into(),
+            shows: Shows::Both, bold: false, separator: String::new(), icon: 18, tray: 18, tips: true, wheel: BarWheel::Off, join: true, air: 6, apps_icon: "❄".into(),
             graph: GraphStyle::Bars, graph_length: 10, cpu: CpuShows::Both, ram: RamShows::Used, title: TitleShows::Title, title_length: 60,
             marker: Marker::Block, empty: Empty::Dot, slot: 26, workspace_colors: Blend::default(), pad: 0, tips_after: 500, hide_after: 0, parts: Vec::new(),
         }
@@ -1542,7 +1547,7 @@ fields! {
     "effect_shader" => look.effect_shader, "screen_shader" => look.screen_shader,
     "ime_shows" => look.ime_shows, "ime_names" => look.ime_names,
     "bar" => look.bar, "bar_style" => look.bar_style, "bar_height" => look.bar_height, "bar_width" => look.bar_width, "bar_hide" => look.bar_hide, "tray_theme" => look.tray_theme, "sunday" => sunday, "clock_side" => look.clock_side, "bar_margin" => look.bar_margin, "bar_opacity" => look.bar_opacity, "bar_workspaces" => look.bar_workspaces,
-    "bar_length" => look.bars.length, "bar_align" => look.bars.align, "bar_gap" => look.bars.gap, "bar_radius" => look.bars.radius,
+    "bar_length" => look.bars.length, "bar_align" => look.bars.align, "bar_gap" => look.bars.gap, "bar_join" => look.bars.join, "bar_air" => look.bars.air, "bar_radius" => look.bars.radius,
     "bar_border" => look.bars.border, "bar_border_colors" => look.bars.border_colors, "bar_colors" => look.bars.colors, "bar_text_colors" => look.bars.text, "bar_icon_colors" => look.bars.icons,
     "bar_shows" => look.bars.shows, "bar_bold" => look.bars.bold, "bar_separator" => look.bars.separator, "bar_icon_size" => look.bars.icon, "tray_size" => look.bars.tray,
     "bar_tips" => look.bars.tips, "bar_wheel" => look.bars.wheel, "apps_icon" => look.bars.apps_icon,

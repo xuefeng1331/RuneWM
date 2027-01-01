@@ -880,7 +880,7 @@ fn widget_room(room: Px, config: &Config) -> Px {
     // a sigil at the top or at the bottom has a line of its own
     let look = &config.look;
     let edge = config.widgets.margin.min(room.size.w / 3).min(room.size.h / 3);
-    let tall = edge + if look.signature.is_empty() { 0 } else { (CH as f32 * look.signature_size) as i32 + 4 };
+    let tall = if look.signature.is_empty() { edge } else { edge.max(crate::ui::SIGIL + (CH as f32 * look.signature_size) as i32 + 12) };
     let (above, below) = match look.signature_place {
         Place::At(_, 100.0) => (edge, tall),
         Place::At(_, 0.0) => (tall, edge),

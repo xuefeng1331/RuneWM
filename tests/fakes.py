@@ -1,6 +1,6 @@
 """Stand-ins for the services behind the bar: networks, Bluetooth, a player, an input method and a program with an icon.
 Everything they are asked goes to the file named first; the rest of the words say which ones to play."""
-import sys, dbus, dbus.service, dbus.mainloop.glib
+import os, sys, dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
 
 LOG, WHICH = sys.argv[1], sys.argv[2:]
@@ -245,7 +245,7 @@ class Player(Thing):
 
 song = lambda title, *artists: dbus.Dictionary({"xesam:title": title, "xesam:artist": dbus.Array(artists, signature="s")}, signature="sv")
 if "player" in WHICH:
-    player = Player("/org/mpris/MediaPlayer2", **{MPRIS: {"Identity": "Fake player"}, f"{MPRIS}.Player": {"PlaybackStatus": "Playing", "Metadata": song("First song", "Somebody")}})
+    player = Player("/org/mpris/MediaPlayer2", **{MPRIS: {"Identity": "Fake player"}, f"{MPRIS}.Player": {"PlaybackStatus": "Playing", "Metadata": song(os.environ.get("FAKE_SONG", "First song"), "Somebody")}})
     player_name = dbus.service.BusName(f"{MPRIS}.fake", BUS)
 
 # ---- an input method

@@ -3,6 +3,16 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.3.2 (2027-01-01)
+
+More room in the bar.
+
+- Small parts side by side share a box, such as the bell, the switches and the settings. **Small parts share a box** on the page **Bar** turns it off.
+- The clock stays in the middle, with free room on both sides. Long titles and songs end before they get there.
+- A song isn't named twice. If the title of the window says it already, as with films in a browser, the bar shows only its icon.
+- The wheel goes through the workspaces where the workspaces are. Before, the whole bar did that, and every touch of the wheel took you somewhere. `bar_wheel = workspaces` brings it back.
+- The sigil is as far from the lower edge as from the right one, and no line of the wallpaper runs through it anymore.
+
 ## 1.3.1 (2027-01-01)
 
 Found by living in it for one morning.
