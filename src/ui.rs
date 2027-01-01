@@ -71,6 +71,10 @@ pub struct Ui {
     pub pane: Id,
     pub snow: Snow,
     pub menu: Option<Menu>,
+    /// the settings while something else has the keyboard
+    pub parked: Option<Menu>,
+    /// where they stood last
+    pub put: Option<(i32, i32)>,
     pub menu_gone: Option<(Menu, Run)>,
     /// the part of the bar that was just pressed
     pub button: Option<Px>,
@@ -100,7 +104,7 @@ impl Default for Ui {
         Self {
             bar: Picture::default(), parts: Vec::new(), landed: None, chip: (0.0, 0, None), bar_shown: (true, None), bar_left: None, wallpaper: Panel::new(), sigil: Picture::default(), paper: None, paper_of: None,
             paper_key: None, intro: None, shed: None, gauge: None, caps: false, dressing: false, over: 0, shade: Id::new(), under: Id::new(), tint: Id::new(), preview: None, shots: Default::default(), map: None, pane: Id::new(),
-            snow: Snow::default(), menu: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
+            snow: Snow::default(), menu: None, parked: None, put: None, menu_gone: None, button: None, notes: Vec::new(), notes_gone: Vec::new(), stats: Stats::default(), says: Vec::new(), spots: Vec::new(), walk: None, wide: Vec::new(), sharing: false, signs: Signs::default(), tip: None,
              language: String::new(), mode: String::new(),
         }
     }

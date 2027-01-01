@@ -185,6 +185,20 @@ impl Pen<'_> {
         way.course(&Place { area, room: Rectangle::from_size(self.screen), button, pointer: self.pointer, dice: run.map_or(0, |run| run.dice()) })
     }
 
+    /// The settings among the windows. Returns whether they are still moving.
+    fn settings(&mut self, menu: &crate::menu::Menu, offset: Point<i32, Logical>, out: &mut Vec<Elem>) -> bool {
+        let (look, now) = (self.look, self.now);
+        let (t, effect, way, run) = match menu.demo.filter(|(.., run)| !run.over(now)) {
+            Some((effect, way, true, run)) => (1.0 - run.at(now), effect, way, run),
+            Some((effect, way, false, run)) => (run.at(now), effect, way, run),
+            None => (menu.open.at(now), look.menus().0, look.menu_from, menu.open),
+        };
+        let area = Px::new(menu.rect.loc + offset, menu.rect.size);
+        let course = self.course(way, area, menu.button, Some(run));
+        self.appear(effect, course, &menu.picture.buffer, area, t, out);
+        t < 1.0
+    }
+
     /// A picture that comes (`t` from 0 to 1) or goes (from 1 to 0).
     pub fn appear(&mut self, effect: Effect, course: Course, buffer: &MemoryRenderBuffer, area: Px, t: f32, out: &mut Vec<Elem>) {
         if t >= 1.0 || effect == Effect::Off {
@@ -742,7 +756,8 @@ impl Rune {
         let landing = self.landing_place();
         let quiet = self.quiet_now();
         let tiling = self.plan(self.wm.ws).kind;
-        let focused = self.wm.focused();
+        // the settings may have the keyboard instead
+        let focused = self.wm.focused().filter(|_| !self.ui.typing_in_settings());
         let (scene, changing) = (self.wm.scene(now, screen, self.config.look.downwards()), self.wm.changing(now));
         let pointer = self.pointer.current_location().to_i32_floor();
         let Self { desk, dock, ui, wm, fonts, fx, config, ghosts, moving, share, modules, mode, .. } = self;
@@ -759,7 +774,7 @@ impl Rune {
         let tip = ui.draw_tip(wm, look, bar, screen, fonts, now);
         let beside = ui.menu.as_ref().filter(|m| matches!(m.kind, crate::menu::Kind::Drop(_))).map(|m| m.rect);
         crate::notes::draw(&mut ui.notes, crate::notes::clear_of(room, beside, config), config, hot_note, fonts, now);
-        if let Some(menu) = &mut ui.menu {
+        for menu in ui.menu.iter_mut().chain(&mut ui.parked) {
             *moving |= menu.draw(look, fonts, now);
         }
         match (landing, &mut ui.preview) {
@@ -815,11 +830,7 @@ impl Rune {
         }
         // the menu, the one that just went, and the shade under them
         let mut shade = 0.0f32;
-        let menus = ui.menu.iter().map(|m| match m.demo.filter(|(.., run)| !run.over(now)) {
-            Some((effect, way, true, run)) => (m, 1.0 - run.at(now), effect, way),
-            Some((effect, way, false, run)) => (m, run.at(now), effect, way),
-            None => (m, m.open.at(now), look.menus().0, look.menu_from),
-        }).chain(ui.menu_gone.iter().map(|(m, run)| (m, 1.0 - run.at(now), look.menus().1, look.menu_from)));
+        let menus = ui.menu.iter().filter(|m| !m.is_window()).map(|m| (m, m.open.at(now), look.menus().0, look.menu_from)).chain(ui.menu_gone.iter().map(|(m, run)| (m, 1.0 - run.at(now), look.menus().1, look.menu_from)));
         for (menu, t, effect, way) in menus {
             *moving |= t < 1.0;
             // small windows, once the menu is there
@@ -829,11 +840,11 @@ impl Rune {
             }
             // it goes back to where it came from
             let area = menu.shown(now);
-            let course = pen.course(way, area, menu.button, Some(menu.demo.map_or(menu.open, |d| d.3)));
+            let course = pen.course(way, area, menu.button, Some(menu.open));
             pen.appear(effect, course, &menu.picture.buffer, area, t, &mut out);
             // switching windows is quick; the screen shouldn't flicker for it
-            if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_)) {
-                shade = shade.max(if menu.demo.is_some() { 1.0 } else { t });
+            if !matches!(menu.kind, MenuKind::Windows | MenuKind::Drop(_) | MenuKind::Settings) {
+                shade = shade.max(t);
             }
         }
         if let Some(gauge) = &ui.gauge {
@@ -904,6 +915,8 @@ impl Rune {
             (true, false) => Way::Right, (false, false) => Way::Left, (true, true) => Way::Bottom, (false, true) => Way::Top,
         };
         let travel = pen.course(travel, Rectangle::from_size(screen), None, None);
+        // the settings stand among the windows
+        let mut own = ui.window().filter(|m| !(m.stand.parked && wm.wins.iter().any(|w| w.ws == m.stand.ws && w.fullscreen && !w.minimized)));
         for (ws, offset, amount) in &scene {
             let (offset, mut here, mut below) = (Point::from(*offset), Vec::new(), Vec::new());
             for ghost in ghosts.iter_mut().filter(|g| g.ws == *ws) {
@@ -914,9 +927,12 @@ impl Rune {
                 here.append(&mut pane);
             }
             let ids: Vec<u64> = wm.stack(*ws, !covered).iter().map(|w| w.id).collect();
-            let tabs = wm.tabs(*ws);
+            let tabs = wm.tabs(*ws, look);
             for id in ids {
                 let Some(win) = wm.get_mut(id) else { continue };
+                if let Some(menu) = own.take_if(|m| m.stand.ws == *ws && !m.stand.is_under(win)) {
+                    *moving |= pen.settings(menu, offset, &mut here);
+                }
                 win.tabs = if tabs.iter().any(|(tab, _)| *tab == id) { tabs.clone() } else { Default::default() };
                 let focus = focused == Some(id);
                 if win.had_focus != focus {
@@ -937,6 +953,9 @@ impl Rune {
                 if carried == Some(id) {
                     here.append(&mut pane);
                 }
+            }
+            if let Some(menu) = own.take_if(|m| m.stand.ws == *ws) {
+                *moving |= pen.settings(menu, offset, &mut here);
             }
             here.append(&mut below);
             if *amount >= 1.0 {
@@ -994,7 +1013,7 @@ impl Rune {
         let turning = pen.turning;
         let snow_at = if self.curtain_elements(renderer, now, &mut out) { self.pointer_parts } else { snow_at };
         self.paper_elements(renderer, now, hidden, snow_at, &mut out);
-        if let Some(files) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
+        if let Some(files) = self.ui.window().and_then(|m| m.panel.as_ref()).map(|p| p.wanted()).filter(|files| !files.is_empty()) {
             self.fetch_papers(files);
         }
         if turning && !self.moving {

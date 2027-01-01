@@ -377,9 +377,10 @@ impl Ui {
             Module::Workspaces => return None,
             // these are cut to size later, when it is known how much room there is
             Module::Title if side => return None,
+            Module::Title if self.typing_in_settings() => (vec![Text("Settings".into(), t.text, false)], None),
             Module::Title => {
                 let win = wm.focused().and_then(|id| wm.get(id))?;
-                let (title, app) = (win.title(), win.app_id());
+                let (title, app) = (win.name(look), win.app_id());
                 // org.kde.dolphin is dolphin
                 let app = app.rsplit('.').next().unwrap_or("").to_string();
                 let text = match set.title { TitleShows::App if !app.is_empty() => app, TitleShows::Both if !app.is_empty() && app != title => format!("{app}  {title}"), _ => title };
@@ -389,7 +390,7 @@ impl Ui {
                 let mut here: Vec<_> = wm.wins.iter().filter(|w| w.ws == wm.ws && w.pocket.is_none()).collect();
                 here.sort_by_key(|w| w.id);
                 let on = wm.focused();
-                (here.iter().map(|w| Button(BarPart::Window(w.id), w.title(), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
+                (here.iter().map(|w| Button(BarPart::Window(w.id), w.name(look), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
             }
             Module::Tray => {
                 // the input method has a part of its own, and two buttons for one thing are one too many

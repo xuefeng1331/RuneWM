@@ -206,7 +206,7 @@ fn names(wm: &Wm, ws: usize, picked: Option<u64>, area: Px, screen: Size<i32, Lo
             c.text(fonts, x, y + row * CH, &line, ink, false);
         }
         if let Some(win) = wm.get(id) {
-            let name = fit(&win.title(), cols - 2);
+            let name = fit(&win.name(look), cols - 2);
             c.text(fonts, x + (cols - text_cols(&name)) / 2 * CW, y + (rows - 1) / 2 * CH, &name, if picked == Some(id) { t.text } else { t.dim }, picked == Some(id));
         }
     }
@@ -227,7 +227,7 @@ impl Pen<'_> {
     fn workspace(&mut self, wm: &mut Wm, ws: usize) -> Option<Shot> {
         let (mut here, mut below) = (Vec::new(), Vec::new());
         let ids: Vec<u64> = wm.stack(ws, false).iter().map(|w| w.id).collect();
-        let tabs = wm.tabs(ws);
+        let tabs = wm.tabs(ws, self.look);
         for id in ids {
             let Some(win) = wm.get_mut(id) else { continue };
             win.tabs = if tabs.iter().any(|(tab, _)| *tab == id) { tabs.clone() } else { Default::default() };
@@ -259,7 +259,7 @@ impl Pen<'_> {
             if own && !moving && map.to > 0.0 && set.shows == OverviewShows::Windows && let Some((id, r)) = windows.iter().find(|(id, _)| Some(*id) == picked.1) && dragged.is_none() {
                 let r = inside(*r);
                 line(r, 2, &mut top);
-                let title = wm.get(*id).map(|w| w.title()).unwrap_or_default();
+                let title = wm.get(*id).map(|w| w.name(look)).unwrap_or_default();
                 let title = fit(&title, (r.size.w / CW - 4).max(12));
                 let wide = (text_cols(&title) + 2) * CW;
                 map.label.show((look.stamp, &title), || {
@@ -346,9 +346,8 @@ impl Rune {
         if self.output.is_none() || self.barred() {
             return;
         }
-        if self.ui.menu.is_some() {
-            self.close_menu();
-        }
+        self.close_menu();
+        self.park(true);
         self.show_desktop(false);
         self.drop_drag();
         self.wm.settle();

@@ -284,7 +284,7 @@ impl Rune {
             News::Made(path) => {
                 self.desk.picked = HashSet::from([path]);
                 // it only waits for a name if nobody is busy with something else
-                if self.ui.menu.is_none() && self.desk.open {
+                if !self.ui.busy() && self.desk.open {
                     self.open_menu(menu::Kind::Drop(BarPart::Icon));
                     self.turn_page(Page::Rename);
                 }

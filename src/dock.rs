@@ -739,7 +739,7 @@ impl Rune {
         let start = room_from as f32 + ends as f32 / 2.0 + match set.align { Align::Start => 0.0, Align::Middle => slack / 2.0, Align::End => slack };
 
         // bigger below the pointer
-        let on = matches!(self.hover, Hit::Dock(_)) && self.ui.menu.is_none() && carried.is_none();
+        let on = matches!(self.hover, Hit::Dock(_)) && !self.ui.busy() && carried.is_none();
         if on != dock.near.0 {
             let run = Run::new(now, 160, look);
             dock.near = (on, Some(dock.near.1.map_or(run, |old| run.after(old.at(now)))), dock.near.2);
@@ -863,7 +863,7 @@ impl Rune {
     fn name_thing(&mut self, dock: &mut Dock, room: Px, carried: Option<u64>, gone: bool) {
         let (look, set) = (&self.config.look, &self.config.dock);
         dock.label_at = None;
-        let hot = match self.hover { _ if carried.is_some() => carried, Hit::Dock(id) if self.ui.menu.is_none() => id, _ => None };
+        let hot = match self.hover { _ if carried.is_some() => carried, Hit::Dock(id) if !self.ui.busy() => id, _ => None };
         let Some(thing) = hot.and_then(|id| dock.get(id)).filter(|_| set.names || carried.is_some()) else { return };
         let says = match thing.want.windows.len() {
             _ if gone && thing.want.word.is_some() => "Let go to take it out".into(),
@@ -1111,7 +1111,7 @@ impl Rune {
         let line = |icon, label: &str, note: &str, act| Item::act(Form::Line, icon, label, note, act);
         let mut out: Vec<Item> = thing.want.windows.iter().filter_map(|w| self.wm.get(*w)).map(|w| {
             let note = if w.minimized { "hidden".into() } else { ((w.ws + 1) % 10).to_string() };
-            line('\u{f08c6}', &fit(&w.title(), 34), &note, Act::Win(w.id, Action::Show(w.id)))
+            line('\u{f08c6}', &fit(&w.name(&self.config.look), 34), &note, Act::Win(w.id, Action::Show(w.id)))
         }).collect();
         let open = out.len();
         if let What::App(app) = &thing.want.what {

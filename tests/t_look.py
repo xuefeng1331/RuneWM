@@ -104,7 +104,6 @@ def test_settings_menu(n):
     # one that opens a file
     n.keys("super", "comma"), n.keys("shift", "tab"), [n.keys("down") for _ in range(3)], n.keys("enter")
     n.until(lambda: (n.dir / "stubs").exists() and "xdg-open" in (n.dir / "stubs").read_text(), "the file to open")
-    assert not n.menu()
 
 
 test_settings_menu.nest = dict(config=NEW)

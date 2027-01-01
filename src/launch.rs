@@ -282,7 +282,7 @@ impl Rune {
         let (out, news) = channel::channel::<(String, (i32, i32), Option<Vec<u8>>)>();
         let added = self.handle.insert_source(news, |event, _, state| {
             // the settings may be closed again
-            if let (channel::Event::Msg((name, size, data)), Some(panel)) = (event, state.ui.menu.as_mut().and_then(|m| m.panel.as_mut())) {
+            if let (channel::Event::Msg((name, size, data)), Some(panel)) = (event, state.ui.panel_mut()) {
                 panel.small_one(name, size, data);
                 state.queue_redraw();
             }

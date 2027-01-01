@@ -70,12 +70,16 @@ pub struct Edges {
 pub enum Drag {
     Move { id: u64, cell: (i32, i32), grab: Point<i32, Logical>, from: Rect, tiled: bool, moved: bool },
     Resize { id: u64, cell: (i32, i32), from: Rect, edges: Edges },
+    /// the settings, held at this pixel
+    Menu { grab: Point<i32, Logical> },
 }
 
 impl Drag {
     pub fn id(&self) -> u64 {
         match self {
             Self::Move { id, .. } | Self::Resize { id, .. } => *id,
+            // no window has that one
+            Self::Menu { .. } => u64::MAX,
         }
     }
 }
@@ -309,6 +313,9 @@ pub enum Hit {
 
 impl Rune {
     pub fn run(&mut self, action: Action) {
+        if self.settings_do(&action) {
+            return;
+        }
         let id = self.wm.focused();
         match (action, id) {
             (Action::Terminal, _) => self.spawn(&self.config.terminal),
@@ -472,10 +479,10 @@ impl Rune {
 
     /// Opens a page of the settings; the same one again closes them.
     pub fn open_page(&mut self, name: &str) {
-        if !self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.page_name() != name) {
+        if !self.ui.typing_in_settings() || self.ui.panel_mut().is_some_and(|p| p.page_name() == name) {
             self.open_menu(Kind::Settings);
         }
-        if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+        if let Some(panel) = self.ui.panel_mut() {
             panel.go_to(name);
         }
         self.queue_redraw();
@@ -483,9 +490,18 @@ impl Rune {
 
     /// Opens a menu; the same one again closes it.
     pub fn open_menu(&mut self, kind: Kind) {
+        if kind != Kind::Settings {
+            self.park(true);
+        }
         let open = self.ui.menu.as_ref().map(|m| m.kind);
         let button = self.ui.button.take();
         self.drop_menu();
+        if kind == Kind::Settings && self.ui.parked.is_some() {
+            if self.ui.map.as_ref().is_some_and(|m| m.open()) {
+                self.leave_map(self.wm.ws);
+            }
+            return self.call_settings();
+        }
         if self.ui.map.as_ref().is_some_and(|m| m.open()) {
             self.leave_map(self.wm.ws);
         }
@@ -514,7 +530,7 @@ impl Rune {
                     if self.config.settings_page == FirstPage::Last {
                         panel.begin_at(self.last_page);
                     }
-                    Menu::settings(panel, look, screen, run)
+                    Menu::settings(panel, crate::own::Stand::new(self.wm.ws, self.ui.put), look, screen, run)
                 }
                 Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
@@ -553,7 +569,7 @@ impl Rune {
     }
 
     /// Takes the menu away; its picture goes slower.
-    fn drop_menu(&mut self) {
+    pub fn drop_menu(&mut self) {
         if self.ui.menu.as_ref().is_some_and(|m| m.kind == Kind::Share) {
             // closing it without an answer is a no
             self.take_ask();
@@ -564,6 +580,7 @@ impl Rune {
         }
         if let Some(panel) = self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()) {
             self.last_page = panel.page();
+            self.ui.put = self.ui.menu.as_ref().and_then(|m| m.stand.put);
         }
         if let Some(menu) = self.ui.menu.take()
             && self.config.look.menus().1 != Effect::Off
@@ -575,7 +592,11 @@ impl Rune {
         }
     }
 
+    /// The settings aren't in the way of anything, and stay.
     pub fn close_menu(&mut self) {
+        if !self.ui.busy() {
+            return;
+        }
         self.stop_repeat();
         self.drop_menu();
         self.refocus();
@@ -604,7 +625,11 @@ impl Rune {
         } else if key == Key::Close && self.opened.back {
             self.act(Act::Into(BarPart::Control));
         } else if key == Key::Close {
-            if !menu.panel.as_mut().is_some_and(|p| p.back()) {
+            if menu.is_window() {
+                if !menu.panel.as_mut().is_some_and(|p| p.back()) {
+                    self.close_settings();
+                }
+            } else {
                 self.close_menu();
             }
         } else if let Some(choice) = menu.key(key) {
@@ -620,14 +645,14 @@ impl Rune {
     pub fn change(&mut self, key: &str, value: &str) {
         // through the file, so what is in it and what is on screen can't be two things
         let saved = self.config.changed(key, value).and_then(|value| {
-            Config::save(key, &value).map_err(|err| format!("{}: {err}", Config::path().display()))
+            self.config.store(key, &value).map_err(|err| format!("{}: {err}", Config::path().display()))
         });
         self.settle(saved);
     }
 
     /// Something in the file was changed, or couldn't be.
     pub fn settle(&mut self, saved: Result<(), String>) {
-        match (saved, self.ui.menu.as_mut().and_then(|m| m.panel.as_mut())) {
+        match (saved, self.ui.panel_mut()) {
             (Ok(()), _) => self.reload(),
             (Err(err), Some(panel)) => panel.wrong(err),
             (Err(err), None) => self.say("The settings stay as they are", &err),
@@ -660,12 +685,12 @@ impl Rune {
         self.ui.dressing = done.is_ok();
         self.settle(done);
         self.ui.dressing = false;
-        if let Some(panel) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+        if let Some(panel) = self.ui.panel_mut() {
             panel.dressed();
         }
     }
 
-    fn choose(&mut self, choice: Choice) {
+    pub fn choose(&mut self, choice: Choice) {
         let place = |err| format!("{}: {err}", Config::path().display());
         match &choice {
             Choice::Set(key, value) => {
@@ -676,7 +701,7 @@ impl Rune {
                 return self.show_off(key);
             }
             Choice::Sound(key, value) => {
-                if let Some(ask) = self.ui.menu.as_mut().and_then(|m| m.panel.as_mut()).and_then(|p| p.sound(key, value)) {
+                if let Some(ask) = self.ui.panel_mut().and_then(|p| p.sound(key, value)) {
                     self.audio(&ask.iter().map(String::as_str).collect::<Vec<_>>());
                 }
                 return self.queue_redraw();
@@ -695,13 +720,18 @@ impl Rune {
                 return self.renew_clips();
             }
             Choice::Act(act) => return self.act(act.clone()),
+            Choice::Close => {
+                // whatever was being typed counts
+                self.park(false);
+                return self.close_settings();
+            }
             _ => {}
         }
         let ask = self.take_ask();
         self.close_menu();
         self.leave_bar();
         match choice {
-            Choice::Set(..) | Choice::Sound(..) | Choice::Account(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Forget(_) | Choice::Remember => {}
+            Choice::Set(..) | Choice::Sound(..) | Choice::Account(..) | Choice::Lines(..) | Choice::SaveTheme(_) | Choice::Look(_) | Choice::Reset(_) | Choice::Act(_) | Choice::Close | Choice::Forget(_) | Choice::Remember => {}
             Choice::Clip(text) => self.copy(text),
             Choice::Share(what) => if let (Some(what), Some(ask)) = (what, ask) { self.share(what, ask) },
             Choice::EditConfig => self.spawn(&format!("xdg-open {}", quoted(&Config::path().display().to_string()))),
@@ -750,7 +780,7 @@ impl Rune {
         };
         let run = Run::new(now, time as u32, look);
         let pulled = matches!(settings::find(key).map(|s| s.what), Some(What::Number(..)));
-        if let Some(menu) = self.ui.menu.as_mut().filter(|m| m.panel.is_some())
+        if let Some(menu) = self.ui.window_mut()
             // while a number is being pulled the one that runs goes on
             && !(pulled && menu.demo.is_some_and(|d| !d.3.over(now)))
         {
@@ -759,7 +789,7 @@ impl Rune {
         self.queue_redraw();
     }
 
-    fn stop_repeat(&mut self) {
+    pub fn stop_repeat(&mut self) {
         if let Some((_, timer)) = self.repeat.take() {
             self.handle.remove(timer);
         }
@@ -908,7 +938,7 @@ impl Rune {
                 if sym.is_some_and(|sym| sym.is_modifier_key()) && let Some(line) = &this.lines.ime {
                     line.look();
                 }
-                if tap == Some(code) && !this.barred() && this.ui.menu.is_none() {
+                if tap == Some(code) && !this.barred() && !this.ui.busy() {
                     // both of a kind are the same here
                     let left = |sym: Keysym| match sym { Keysym::Super_R => Keysym::Super_L, Keysym::Alt_R => Keysym::Alt_L, Keysym::Control_R => Keysym::Control_L, Keysym::Shift_R => Keysym::Shift_L, _ => sym };
                     tapped = sym.and_then(|sym| this.config.binds.find(&mode, ModifiersState::default(), left(sym), true)).map(|b| b.action.clone());
@@ -942,7 +972,7 @@ impl Rune {
             let (locked, repeat) = bind.as_ref().map_or((false, false), |b| (b.locked, b.repeat));
             let mut action = vt.or(bind.map(|b| b.action));
             // there is always a way out of a mode
-            if action.is_none() && !mode.is_empty() && sym == Some(Keysym::Escape) && this.ui.menu.is_none() {
+            if action.is_none() && !mode.is_empty() && sym == Some(Keysym::Escape) && !this.ui.busy() {
                 action = Some(Action::Mode(String::new()));
             }
             if sym.is_some_and(|s| s.is_modifier_key()) {
@@ -968,7 +998,9 @@ impl Rune {
             }
             // the keys of a keyboard that are for sound and light type nothing
             let over = action.as_ref().is_some_and(|a| a.over_menus() || sym.is_some_and(|s| s.raw() >= 0x1008_0000));
-            if this.ui.menu.is_some() && !over && this.picker().is_none() {
+            // beside the settings every shortcut does what it always does
+            let beside = this.ui.typing_in_settings() && (action.is_some() || this.lens.picking.is_some());
+            if this.ui.menu.is_some() && !over && !beside && this.picker().is_none() {
                 // everything typed is for the menu
                 this.held_keys.insert(code);
                 return FilterResult::Intercept(Key::from(*mods, key.modified_sym(), sym).map(Held::Menu));
@@ -1149,11 +1181,19 @@ impl Rune {
     }
 
     fn mouse_bind(&mut self, sym: Keysym) -> bool {
-        if self.ui.menu.is_some() || self.barred() {
+        if self.ui.busy() || self.barred() {
             return false;
         }
         let mods = self.mods(self.keyboard.modifier_state());
         let Some(action) = self.config.binds.find(&self.mode, mods, sym, false).map(|b| b.action.clone()) else { return false };
+        if matches!(action, Action::Drag | Action::Stretch) && matches!(self.hit(self.pointer.current_location()), Hit::Menu(_)) {
+            self.unpark();
+            self.refocus();
+            if action == Action::Drag {
+                self.start_settings();
+            }
+            return true;
+        }
         // taking a window along only makes sense where there is one
         if matches!(action, Action::Drag | Action::Stretch) && self.under_mouse().is_none() {
             return false;
@@ -1194,7 +1234,7 @@ impl Rune {
         if let Some(hit) = self.ui.notes.iter().find_map(|n| Some(Hit::Note(n.id(), n.part_at(x, y)?))) {
             return hit;
         }
-        if let Some(menu) = &self.ui.menu {
+        if let Some(menu) = self.ui.menu.as_ref().filter(|m| !m.is_window() || m.holds()) {
             return Hit::Menu(menu.line_at(x, y));
         }
         if self.ui.map.as_ref().is_some_and(|m| m.open()) {
@@ -1240,7 +1280,11 @@ impl Rune {
                 return Hit::Dock(thing);
             }
         }
+        let own = self.settings_at((x, y));
         for win in windows {
+            if let Some(own) = own.filter(|own| !own.stand.is_under(win)) {
+                return Hit::Menu(own.line_at(x, y));
+            }
             if win.fullscreen {
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return in_window(win, main).unwrap_or(Hit::Frame(win.id, None));
@@ -1251,6 +1295,9 @@ impl Rune {
                 let main = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
                 return part.is_none().then(|| in_window(win, main)).flatten().unwrap_or(Hit::Frame(win.id, part));
             }
+        }
+        if let Some(own) = own {
+            return Hit::Menu(own.line_at(x, y));
         }
         on_layer(Layer::Bottom).or_else(|| self.desk_hit((x, y).into())).or_else(|| on_layer(Layer::Background)).unwrap_or(Hit::Nothing)
     }
@@ -1349,10 +1396,14 @@ impl Rune {
         {
             self.focus(id);
         }
+        if self.config.follow_mouse && self.drag.is_none() && self.ui.parked.is_some() && matches!(hit, Hit::Menu(_)) && !self.ui.busy() {
+            self.unpark();
+            self.refocus();
+        }
         if focus.is_none() && !pointer.is_grabbed() {
             self.cursor_status = CursorImageStatus::Named(self.frame_cursor(&hit));
         }
-        if hit != self.hover && let Some(menu) = &mut self.ui.menu {
+        if hit != self.hover && let Some(menu) = self.ui.pointed() {
             menu.point_at(if let Hit::Menu(line) = &hit { *line } else { None });
         }
         if self.barred() {
@@ -1360,6 +1411,10 @@ impl Rune {
         }
         self.hover = hit;
         pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
+        if pointer.current_location() != at && !pointer.is_grabbed() {
+            // the menu of an app was gone already, and only noticed it now
+            pointer.motion(self, focus.clone(), &MotionEvent { location: at, serial, time });
+        }
         pointer.frame(self);
         if let Some((surface, origin)) = focus {
             with_pointer_constraint(&surface, &pointer, |constraint| {
@@ -1398,13 +1453,13 @@ impl Rune {
 
     fn frame_cursor(&self, hit: &Hit) -> CursorIcon {
         let edges = match (&self.drag, hit) {
-            (Some(Drag::Move { .. }), _) => return CursorIcon::Grabbing,
+            (Some(Drag::Move { .. } | Drag::Menu { .. }), _) => return CursorIcon::Grabbing,
             (Some(Drag::Resize { edges, .. }), _) => *edges,
             (None, Hit::Frame(_, Some(Part::Edge { left, right, bottom }))) => {
                 Edges { left: *left, right: *right, top: false, bottom: *bottom }
             }
             (None, Hit::Frame(_, Some(Part::Close | Part::Maximize | Part::Minimize | Part::Tab(_)))) => return CursorIcon::Pointer,
-            (None, Hit::Menu(_)) if self.ui.menu.as_ref().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.on_text()) => return CursorIcon::Text,
+            (None, Hit::Menu(_)) if !self.ui.busy() && self.ui.window().and_then(|m| m.panel.as_ref()).is_some_and(|p| p.on_text()) => return CursorIcon::Text,
             (None, Hit::Bar(Some(_)) | Hit::Dock(Some(_)) | Hit::Menu(Some(_)) | Hit::Note(..) | Hit::Icon(_) | Hit::Widget(_, Some(_)) | Hit::Gate(Some(_))) => return CursorIcon::Pointer,
             _ => return CursorIcon::Default,
         };
@@ -1463,6 +1518,19 @@ impl Rune {
             let hit = self.hit(pointer.current_location());
             if !matches!(hit, Hit::Icon(_) | Hit::Menu(_)) {
                 self.leave_icons();
+            }
+            match hit {
+                // a menu on top of them is the one that is clicked
+                _ if self.ui.busy() => {}
+                Hit::Menu(_) => {
+                    self.unpark();
+                    self.refocus();
+                }
+                Hit::Bar(_) | Hit::Dock(_) | Hit::Note(..) | Hit::Gate(_) | Hit::Map => {}
+                _ => {
+                    self.park(false);
+                    self.refocus();
+                }
             }
             if self.window_at(&hit).is_some() || matches!(hit, Hit::Icon(_) | Hit::Widget(..) | Hit::Nothing) {
                 self.put_back_pockets(self.window_at(&hit));
@@ -1555,6 +1623,10 @@ impl Rune {
                 if let Some(done) = menu.panel.as_mut().and_then(|p| p.leave()) {
                     if let Some(choice) = done {
                         self.choose(choice);
+                    }
+                } else if menu.is_window() {
+                    if button == LEFT {
+                        self.start_settings();
                     }
                 } else if !menu.rect.contains(at) {
                     let was = menu.kind;
@@ -1716,7 +1788,7 @@ impl Rune {
         // fine wheels report parts of a notch; an app gets all of them, but one notch does one thing here
         if whole == 0 && notches != 0.0 {
             let mods = self.mods(self.keyboard.modifier_state());
-            let ours = !matches!(hit, Hit::App(..)) || self.ui.menu.is_some() || self.lens.picking.is_some()
+            let ours = !matches!(hit, Hit::App(..)) || self.ui.busy() || self.lens.picking.is_some()
                 || self.config.binds.find(&self.mode, mods, crate::keys::scroll(notches > 0.0), false).is_some();
             if ours && !self.lock.on {
                 return;
@@ -1726,7 +1798,7 @@ impl Rune {
         if notches != 0.0 && self.wheel_zooms(notches) {
             return;
         }
-        if let Some(menu) = &mut self.ui.menu {
+        if let Some(menu) = self.ui.pointed().filter(|m| !m.is_window() || matches!(hit, Hit::Menu(_))) {
             menu.wheel(notches.signum() as i32 * (notches != 0.0) as i32);
             self.queue_redraw();
             return;
@@ -1778,7 +1850,7 @@ impl Rune {
     // ---- dragging
 
     /// The app under the pointer loses it for the length of the drag.
-    fn begin(&mut self, drag: Drag) {
+    pub fn begin(&mut self, drag: Drag) {
         let pointer = self.pointer.clone();
         let (serial, time) = (SERIAL_COUNTER.next_serial(), self.time().as_millis() as u32);
         pointer.unset_grab(self, serial, time);
@@ -1812,6 +1884,10 @@ impl Rune {
         let carried = self.config.look.animations;
         match &mut self.drag {
             None => {}
+            Some(Drag::Menu { grab }) => {
+                let to = at - *grab;
+                self.drag_settings(to);
+            }
             Some(Drag::Move { id, cell, grab, from, tiled, moved }) => {
                 if (x, y) == *cell && !*moved {
                     return;

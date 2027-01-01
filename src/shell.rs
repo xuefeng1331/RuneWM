@@ -105,6 +105,11 @@ impl Win {
         [title(&self.window), self.app_id()].into_iter().find(|s| !s.trim().is_empty()).unwrap_or_else(|| "untitled".into())
     }
 
+    /// What everybody calls it.
+    pub fn name(&self, look: &Look) -> String {
+        if look.title_short { crate::text::brief(&self.title(), &self.app_id()) } else { self.title() }
+    }
+
     pub fn app_id(&self) -> String {
         app_id(&self.window)
     }
@@ -117,11 +122,11 @@ impl Win {
     /// What its frame says.
     pub fn headline(&self, look: &Look) -> String {
         if look.title_text == "{title}" {
-            return self.title();
+            return self.name(look);
         }
         // the title last: what an app calls itself is not ours to fill in
         let ws = (self.ws + 1).to_string();
-        look.title_text.replace("{ws}", &ws).replace("{app}", &self.app_id()).replace("{title}", &self.title())
+        look.title_text.replace("{ws}", &ws).replace("{app}", &self.app_id()).replace("{title}", &self.name(look))
     }
 
     /// The app's own area, in pixels.
@@ -278,12 +283,12 @@ impl Wm {
     }
 
     /// Their titles, if there is more than one.
-    pub fn tabs(&self, ws: usize) -> Rc<[(u64, String)]> {
+    pub fn tabs(&self, ws: usize, look: &Look) -> Rc<[(u64, String)]> {
         if self.trees[ws].kind() != Tiling::Tabs {
             return Default::default();
         }
         let ids = self.trees[ws].ids();
-        ids.iter().filter(|_| ids.len() > 1).filter_map(|id| self.get(*id).map(|w| (w.id, w.title()))).collect()
+        ids.iter().filter(|_| ids.len() > 1).filter_map(|id| self.get(*id).map(|w| (w.id, w.name(look)))).collect()
     }
 
     pub fn parent_of(&self, window: &Window) -> Option<u64> {
@@ -994,6 +999,7 @@ impl Rune {
     }
 
     pub fn refocus(&mut self) {
+        self.sort_settings();
         let layer = self.output.as_ref().and_then(|output| {
             let map = layer_map_for_output(output);
             let current = self.keyboard.current_focus();
@@ -1065,6 +1071,7 @@ impl Rune {
         if self.wm.get(id).is_none() {
             return;
         }
+        self.park_for(id);
         let change = self.wm.focused() != Some(id);
         self.wm.bare = false;
         self.wm.recent.retain(|r| *r != id);

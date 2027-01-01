@@ -158,7 +158,7 @@ def test_pick_anywhere(n):
     n.keys("esc"), n.hears("two", "menu closed"), n.still()
     was = n.state() and n.focus
     n.keys("super", "shift", "c"), n.click(a[0] + 60, a[1] + 100), n.still()
-    assert n.state() and n.focus == was and "#804040" in str(n.raw)
+    assert n.state() and n.focus == was and "#804040" in str(n.raw), (n.focus, was, n.raw)
 
 
 def test_pick(n):

@@ -118,6 +118,8 @@ enum Spot {
     /// one of the looks
     Look(usize),
     Search,
+    /// closes the window
+    Close,
 }
 
 /// How pictures look and where they are stands beside them in the gallery, not further down.
@@ -846,7 +848,11 @@ impl Panel {
 
     /// The switches at the top: what they are called and where they are. They go before the search gets too small.
     fn reset_at(&self) -> Px {
-        px(self.size.0 - PAD - 8 - 100, (HEAD - 10 - 28) / 2, 100, 28)
+        px(self.close_at().loc.x - 8 - 100, (HEAD - 10 - 28) / 2, 100, 28)
+    }
+
+    fn close_at(&self) -> Px {
+        px(self.size.0 - PAD - 8 - 28, (HEAD - 10 - 28) / 2, 28, 28)
     }
 
     fn tops(&self) -> Vec<(&'static Setting, Px)> {
@@ -903,7 +909,7 @@ impl Panel {
     fn lay(&mut self) {
         let mut spots: Vec<(Px, Spot)> = (0..PAGES.len()).map(|i| (self.tab(i), Spot::Page(i))).collect();
         spots.extend(self.tops().into_iter().map(|(s, r)| (r, Spot::Top(s.key))));
-        spots.push((self.reset_at(), Spot::Reset));
+        spots.extend([(self.reset_at(), Spot::Reset), (self.close_at(), Spot::Close)]);
         spots.extend(self.search_at().map(|r| (r, Spot::Search)));
         for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let r = self.line(i);
@@ -1064,7 +1070,7 @@ impl Panel {
         self.mixing.is_none() && match key {
             Key::Type(c) => c != ' ' || !empty,
             Key::Erase | Key::EraseWord | Key::Clear | Key::All => !empty,
-            Key::Side(_) | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End | Key::Delete => self.seeks && !empty,
+            Key::Side(_) | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End | Key::Delete | Key::DeleteWord => self.seeks && !empty,
             _ => false,
         }
     }
@@ -1606,6 +1612,9 @@ impl Panel {
 
     pub fn click(&mut self, x: i32) -> Option<Choice> {
         let Some(spot) = self.hot else { return self.leave().flatten() };
+        if spot == Spot::Close {
+            return Some(Choice::Close);
+        }
         self.stamp += 1;
         self.says = None;
         if let (Spot::Pick(n), Some(pick)) = (spot, &mut self.pick) {
@@ -1645,7 +1654,7 @@ impl Panel {
                     _ if self.edit.is_some() => {}
                     Spot::Page(i) => self.go(i),
                     Spot::Look(n) => self.mark_look(n),
-                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset | Spot::Search => {}
+                    Spot::Pick(_) | Spot::Top(_) | Spot::Reset | Spot::Search | Spot::Close => {}
                     Spot::Row(i) | Spot::Less(i) | Spot::More(i) | Spot::Track(i) | Spot::Field(i) | Spot::Press(i) | Spot::Remove(i) | Spot::What(i) => self.mark(i, 1),
                 }
                 return done;
@@ -1695,7 +1704,7 @@ impl Panel {
                 self.mark(i, 1);
                 return self.undo(i);
             }
-            Spot::Pick(_) => {}
+            Spot::Pick(_) | Spot::Close => {}
         }
         None
     }
@@ -1723,6 +1732,10 @@ impl Panel {
             }
             _ => None,
         }
+    }
+
+    pub fn holds(&self) -> bool {
+        self.pulls.is_some() || self.marks
     }
 
     pub fn release(&mut self) {
@@ -1867,6 +1880,7 @@ impl Panel {
             pen.c.text(pen.fonts, r.loc.x + 48, y, s.name, if is || hot { t.text } else { quiet(&t) }, false);
         }
         let (reset, open) = (self.reset_at(), self.resetting());
+        pen.cross(self.close_at(), self.hot == Some(Spot::Close), false);
         let lit = open || self.hot == Some(Spot::Reset);
         pen.c.round(reset, 8, if lit { t.raised } else { mix(t.surface, t.raised, 0.6) });
         pen.c.text(pen.fonts, reset.loc.x + 15, y, "↺ Reset", if lit { t.accent } else { t.text }, open);
@@ -2167,6 +2181,7 @@ impl Panel {
                 Spot::Remove(i) if mark(*i) => "remove".into(),
                 Spot::What(i) if mark(*i) => "what".into(),
                 Spot::Reset => "reset".into(),
+                Spot::Close => "close".into(),
                 Spot::Search => "search".into(),
                 _ => return None,
             };

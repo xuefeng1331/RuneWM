@@ -137,12 +137,13 @@ impl Typed {
                 self.put(c.encode_utf8(&mut [0; 4]));
                 return Some(true);
             }
-            Key::Erase | Key::EraseWord | Key::Delete | Key::Clear => {
+            Key::Erase | Key::EraseWord | Key::Delete | Key::DeleteWord | Key::Clear => {
                 if marked.is_empty() {
                     self.from = match key {
                         Key::Erase => self.at.saturating_sub(1),
                         Key::EraseWord => self.word(-1),
                         Key::Delete => (self.at + 1).min(end),
+                        Key::DeleteWord => self.word(1),
                         _ => 0,
                     };
                 }
@@ -281,6 +282,10 @@ mod tests {
             assert_eq!(says(&t), then, "after {key:?}");
         }
         assert_eq!(t.key(Key::Move(1)), None);
+        let mut t = Typed::new("power apps");
+        t.key(Key::Home);
+        t.key(Key::DeleteWord);
+        assert_eq!(says(&t), "| apps");
     }
 
     #[test]

@@ -90,6 +90,7 @@ impl Rune {
         self.put_back();
         self.desk.takes = None;
         self.lens.picking = None;
+        self.park(true);
         (self.ui.menu, self.ui.menu_gone, self.ui.map) = (None, None, None);
         self.end_drag();
     }

@@ -238,6 +238,9 @@ impl Rune {
                 let _ = writeln!(out, "menu-row{i} {x} {y} {text}");
             }
         }
+        if let Some(menu) = self.ui.window() {
+            let _ = writeln!(out, "settings {} ws={} keys={}", rect(menu.rect), menu.stand.ws + 1, !menu.stand.parked);
+        }
         if let Some((menu, panel)) = self.ui.menu.as_ref().and_then(|m| Some((m, m.panel.as_ref()?))) {
             for (i, (x, y, name)) in panel.buttons().into_iter().enumerate() {
                 let _ = writeln!(out, "button{i} {} {} {name}", menu.inside().0 + x, menu.inside().1 + y);

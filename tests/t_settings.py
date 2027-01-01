@@ -88,7 +88,10 @@ def test_panel_by_mouse(n):
     mark(n, "Mouse picks")
     press(n, "press")
     assert "follow_mouse = off" in saved(n)
+    close = spot(n, "close")[:2]
     n.click(20, 1000)
+    assert "keys=false" in n.raw_line("settings")
+    n.click(*close)
     assert not n.menu()
     n.settle()
 
@@ -267,8 +270,9 @@ def test_click_away(n):
     press(n, "field"), write(n, "abc")
     n.click(5, 700)
     assert "clock = abc" in saved(n) and n.menu(), saved(n)
+    # they are a window, and stay
     n.click(5, 700)
-    assert not n.menu()
+    assert n.menu()
 
 
 def test_pick_from_a_list(n):
@@ -704,3 +708,23 @@ def test_writing_by_hand(n):
 
 
 test_writing_by_hand.nest = dict(config=NEW + "bar_left = apps workspaces title\n")
+
+
+def test_one_order_of_the_bar(n):
+    """A place that was picked from a list once doesn't undo what is typed later."""
+    order = lambda: [l.split()[0][7:] for l in n.msg("state").splitlines() if l.startswith("module-")]
+    assert order() == ["power", "apps", "workspaces", "clock", "settings"], order()
+    n.keys("super", "comma"), n.until(n.menu, "the settings")
+    press(n, "page Bar")
+    mark(n, "Right side"), n.keys("enter"), n.keys("home"), write(n, "overview "), n.keys("enter")
+    n.until(lambda: order() == ["power", "apps", "workspaces", "clock", "overview", "settings"], "what was typed")
+    mark(n, "Left side"), n.keys("enter"), n.keys("home"), n.keys("ctrl", "delete"), n.keys("delete"), n.keys("end"), write(n, " power"), n.keys("enter")
+    n.until(lambda: order() == ["apps", "workspaces", "power", "clock", "overview", "settings"], "the other order")
+    assert not any(l.startswith("part_") for l in saved(n)), saved(n)
+    # and the list still does what it says
+    n.msg("do", "set part_power right")
+    n.until(lambda: order() == ["apps", "workspaces", "clock", "power", "overview", "settings"], "the button on the other side")
+    assert "bar_left = apps workspaces" in saved(n) and not any(l.startswith("part_") for l in saved(n)), saved(n)
+
+
+test_one_order_of_the_bar.nest = dict(config=NEW + "bar_left = power apps workspaces\nbar_right = settings\npart_power = left\npart_overview = off\n")

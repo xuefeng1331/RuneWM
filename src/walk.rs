@@ -53,6 +53,7 @@ impl Rune {
             return self.leave_bar();
         }
         self.close_menu();
+        self.park(true);
         self.walk_to(self.ui.along(on_side(&self.config.look)), 0);
     }
 
@@ -61,6 +62,8 @@ impl Rune {
             self.watch_bar();
             self.rest_on_bar();
             self.queue_redraw();
+            // later, as this may be in the middle of a key
+            self.handle.insert_idle(|state| state.refocus());
         }
     }
 
@@ -95,7 +98,7 @@ impl Rune {
                 let button = match sym { K::Menu => RIGHT, K::Delete => MIDDLE, _ if shift => RIGHT, _ => LEFT };
                 self.press(button, &Hit::Bar(Some(on)));
                 // off to somewhere else, so the keys go along
-                if self.ui.menu.is_none() && matches!(on, BarPart::Workspace(_) | BarPart::Window(_) | BarPart::Overview | BarPart::Own(_) | BarPart::Tray(_)) {
+                if !self.ui.busy() && matches!(on, BarPart::Workspace(_) | BarPart::Window(_) | BarPart::Overview | BarPart::Own(_) | BarPart::Tray(_)) {
                     self.leave_bar();
                 }
                 self.watch_bar();

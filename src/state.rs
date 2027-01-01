@@ -568,7 +568,7 @@ impl Rune {
         // nearly everything there has a say in how it looks
         self.start_desk();
         let room = self.menu_room();
-        if let Some(menu) = &mut self.ui.menu {
+        for menu in self.ui.menu.iter_mut().chain(&mut self.ui.parked) {
             menu.refresh(&self.config, room);
         }
         self.load_paper();

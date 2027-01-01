@@ -64,6 +64,31 @@ pub fn text_cols(s: &str) -> i32 {
 }
 
 /// Cut to at most `max` columns, ending in '…' when something was cut.
+/// Programs whose titles are written for search engines.
+const BROWSERS: [&str; 16] = ["chrom", "firefox", "brave", "vivaldi", "librewolf", "zen", "edge", "opera", "thorium", "floorp", "waterfox", "helium",
+    "epiphany", "falkon", "qutebrowser", "mullvad"];
+
+/// The title of a page without the sentence about it: the page, its site and the browser.
+pub fn brief(title: &str, app: &str) -> String {
+    let app = app.to_lowercase();
+    if !BROWSERS.iter().any(|b| app.contains(b)) {
+        return title.into();
+    }
+    let even = [" \u{2014} ", " \u{2013} ", " | ", " \u{b7} ", " \u{2022} "].iter().fold(title.to_string(), |t, line| t.replace(line, " - "));
+    let mut parts: Vec<&str> = even.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    let browser = parts.pop().unwrap_or_default();
+    // GitHub: "owner/name: what it is about", and its own name only for those who aren't logged in
+    let repo = |page: &str| page.split(": ").next().filter(|r| r.split('/').count() == 2 && !r.contains(' ') && !r.starts_with('/') && !r.ends_with('/')).map(String::from);
+    let page = match parts.as_slice() {
+        [] => return title.into(),
+        ["GitHub", page, ..] => format!("{} GitHub", repo(page).unwrap_or_else(|| fit(page, 40))),
+        [page] if page.contains(": ") && let Some(repo) = repo(page) => format!("{repo} GitHub"),
+        [page] => fit(page, 40),
+        [page, .., site] => format!("{} - {}", fit(page, 40), fit(site, 24)),
+    };
+    format!("{page} - {browser}")
+}
+
 pub fn fit(s: &str, max: i32) -> String {
     if text_cols(s) <= max {
         return s.chars().filter(|c| char_cols(*c) > 0).collect();
@@ -647,6 +672,23 @@ mod tests {
         let mut a = vec![0; (CW * CH) as usize];
         assert!(draw_box(ch, CW, CH, &mut a), "{ch} isn't drawn by hand");
         a
+    }
+
+    #[test]
+    fn pages_have_short_titles() {
+        let long = "xuefeng1331/RuneWM: A Wayland window manager made of letters: windows are written in runes, and yes, it snows. - Chromium";
+        for (title, app, is) in [
+            (long, "chromium", "xuefeng1331/RuneWM GitHub - Chromium"),
+            (&format!("GitHub - {long}"), "chromium", "xuefeng1331/RuneWM GitHub - Chromium"),
+            ("New Tab - Chromium", "chromium", "New Tab - Chromium"),
+            ("owner/model \u{b7} Hugging Face \u{2014} Mozilla Firefox", "firefox", "owner/model - Hugging Face - Mozilla Firefox"),
+            ("Official Video: a film with a very long name and even more words | Season 2 | Part 4 - YouTube - Brave", "brave-browser",
+                "Official Video: a film with a very long\u{2026} - YouTube - Brave"),
+            ("Chromium", "chromium", "Chromium"), ("", "chromium", ""),
+            ("src/main.rs: a file - Kate", "org.kde.kate", "src/main.rs: a file - Kate"),
+        ] {
+            assert_eq!(brief(title, app), is);
+        }
     }
 
     #[test]

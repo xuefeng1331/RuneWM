@@ -992,7 +992,7 @@ impl Rune {
 
     pub fn gate_key(&mut self, key: Key) {
         // half a password that nobody sees helps nobody
-        let key = match key { Key::More => Key::Choose, Key::EraseWord => Key::Clear, key => key.plain() };
+        let key = match key { Key::More => Key::Choose, Key::EraseWord | Key::DeleteWord => Key::Clear, key => key.plain() };
         let (now, look, door) = (self.time(), self.config.look.clone(), self.front());
         let Some(gate) = self.gate_at(door) else { return };
         if gate.state == State::Open {

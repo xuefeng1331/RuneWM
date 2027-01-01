@@ -196,7 +196,7 @@ impl Rune {
 
     fn start_me(&self) -> Line<Wish> {
         listen(&self.handle, Place::System, "Nothing was changed", &[], 60, look, act, |state, me: Me| {
-            if let Some(panel) = state.ui.menu.as_mut().and_then(|m| m.panel.as_mut()) {
+            if let Some(panel) = state.ui.panel_mut() {
                 panel.meet(me);
                 state.queue_redraw();
             }

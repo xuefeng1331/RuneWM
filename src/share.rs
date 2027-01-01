@@ -418,7 +418,7 @@ impl Rune {
 
     /// Asks the user about the next app that wants a picture. Runs every loop.
     pub fn ask_next(&mut self) {
-        if self.share.asking.is_none() && self.ui.menu.is_none() && !self.lock.on
+        if self.share.asking.is_none() && !self.ui.busy() && !self.lock.on
             && let Some(ask) = self.share.asks.pop_front()
         {
             self.share.asking = Some(ask);

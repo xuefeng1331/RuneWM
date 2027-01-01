@@ -51,7 +51,7 @@ impl Ui {
         match part {
             BarPart::Apps => "All apps".into(),
             BarPart::Workspace(ws) => {
-                let here: Vec<String> = wm.wins.iter().filter(|w| w.ws == ws && w.pocket.is_none()).map(|w| fit(&w.title(), 24)).collect();
+                let here: Vec<String> = wm.wins.iter().filter(|w| w.ws == ws && w.pocket.is_none()).map(|w| fit(&w.name(look), 24)).collect();
                 match here.len() {
                     0 => format!("Workspace {}, empty", ws + 1),
                     1..4 => format!("Workspace {}: {}", ws + 1, here.join(", ")),
@@ -126,7 +126,7 @@ impl Rune {
     pub fn rest_on_bar(&mut self) {
         let (at, walking) = (self.bar_point(), self.walking());
         let on = match walking.map_or(self.hover.clone(), |(_, part)| Hit::Bar(Some(part))) {
-            Hit::Bar(Some(part)) if self.config.look.bars.tips && self.drag.is_none() && self.ui.menu.is_none() && !self.lock.on => {
+            Hit::Bar(Some(part)) if self.config.look.bars.tips && self.drag.is_none() && !self.ui.busy() && !self.lock.on => {
                 Some((part, self.ui.spots.iter().find(|(r, _)| r.contains(at)).map(|(_, m)| *m)))
             }
             _ => None,

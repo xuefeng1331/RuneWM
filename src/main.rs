@@ -47,6 +47,7 @@ mod overview;
 mod pam;
 #[allow(dead_code)]
 mod people;
+mod own;
 mod panel;
 mod players;
 mod places;

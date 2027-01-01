@@ -146,6 +146,8 @@ pub enum Choice {
     Share(Option<What>),
     /// something in a menu of the bar, which stays open
     Act(Act),
+    /// the settings aren't needed any more
+    Close,
 }
 
 /// What a line looks like, and what it is good for.
@@ -312,6 +314,7 @@ pub enum Key {
     Home,
     End,
     Delete,
+    DeleteWord,
     Choose,
     /// what else there is about it
     More,
@@ -362,6 +365,7 @@ impl Key {
             Keysym::Home => caret(To::Home),
             Keysym::End => caret(To::End),
             Keysym::Insert if mods.shift => Self::Paste,
+            Keysym::Delete if mods.ctrl => Self::DeleteWord,
             Keysym::Delete => Self::Delete,
             Keysym::Page_Up => Self::Page(-1),
             Keysym::Page_Down => Self::Page(1),
@@ -382,6 +386,7 @@ impl Key {
             Self::Word(by) | Self::Mark(To::Side(by) | To::Word(by)) => Self::Side(by),
             Self::Mark(To::Home) => Self::Home,
             Self::Mark(To::End) => Self::End,
+            Self::DeleteWord => Self::Delete,
             key => key,
         }
     }
@@ -443,6 +448,8 @@ pub struct Menu {
     pub held: (bool, bool, bool),
     /// the settings are more than a list
     pub panel: Option<Box<Panel>>,
+    /// where they stand, as they are a window
+    pub stand: crate::own::Stand,
 }
 
 impl Menu {
@@ -453,7 +460,7 @@ impl Menu {
             kind, title: title.into(), query: Typed::default(), items, shown: Vec::new(), at: 0, top: 0, rows: 1, cells: (1, 1, 1), places: Vec::new(), wide: Self::DROP, set: look.lists.clone(),
             sure: None, base, icons: HashMap::new(),
             rect: px(0, 0, width, 0), rim, head: HEAD, anchor: None, button: None, pulls: None, marks: false, before: Default::default(), flow: None,
-            picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None,
+            picture: Picture::default(), open, demo: None, glide: (Px::default(), 0, None), held: Default::default(), panel: None, stand: Default::default(),
         };
         menu.search();
         menu.lay(width, screen);
@@ -628,7 +635,7 @@ impl Menu {
     pub fn windows(wm: &Wm, look: &Look, screen: Px, open: Run) -> Self {
         let note = |w: &crate::shell::Win| if w.minimized { "hidden".into() } else { ((w.ws + 1) % 10).to_string() };
         let here = |w: &&crate::shell::Win| look.lists.windows_of == WindowsOf::All || w.ws == wm.ws;
-        let items = wm.by_last_use().filter(here).map(|w| Item::new(w.title(), note(w), Choice::Window(w.id)));
+        let items = wm.by_last_use().filter(here).map(|w| Item::new(w.name(look), note(w), Choice::Window(w.id)));
         let mut menu = Self::new(Kind::Windows, "Windows", items.collect(), look.lists.windows_width, look, screen, open);
         if wm.focused().is_some() {
             menu.step(1);
@@ -673,10 +680,11 @@ impl Menu {
         Self::new(Kind::Power, &title, items, POWER, look, screen, open)
     }
 
-    pub fn settings(panel: Panel, look: &Look, screen: Px, open: Run) -> Self {
+    pub fn settings(panel: Panel, stand: crate::own::Stand, look: &Look, screen: Px, open: Run) -> Self {
         let mut menu = Self::new(Kind::Settings, "Settings", Vec::new(), 0, look, screen, open);
-        menu.panel = Some(Box::new(panel));
+        (menu.panel, menu.stand) = (Some(Box::new(panel)), stand);
         menu.lay(0, screen);
+        menu.keep_in(screen);
         menu
     }
 
@@ -816,12 +824,26 @@ impl Menu {
         self.rect.size.w - 2 * self.rim.0
     }
 
+    /// Whether the mouse pulls or marks something in it, wherever it goes.
+    pub fn holds(&self) -> bool {
+        self.pulls.is_some() || self.marks || self.panel.as_ref().is_some_and(|p| p.holds())
+    }
+
+    /// No part of a window that was dragged is out of reach.
+    pub fn keep_in(&mut self, room: Px) {
+        if let Some((x, y)) = self.stand.put {
+            let most = (room.loc.x + room.size.w - self.rect.size.w, room.loc.y + room.size.h - self.rect.size.h);
+            self.rect.loc = (x.min(most.0).max(room.loc.x), y.min(most.1).max(room.loc.y)).into();
+        }
+    }
+
     /// Shows the settings as they are now.
     pub fn refresh(&mut self, config: &Config, room: Px) {
         self.rim = frame::rim(&config.look);
         if let Some(panel) = &mut self.panel {
             panel.refresh(config, Self::less(room, self.rim));
             self.lay(0, room);
+            self.keep_in(room);
         }
     }
 
@@ -943,7 +965,7 @@ impl Menu {
         let writes = self.writes();
         let key = if writes { key } else { key.plain() };
         match key {
-            Key::Type(_) | Key::Erase | Key::EraseWord | Key::Clear | Key::All | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End if writes => self.write(|line| { line.key(key); }),
+            Key::Type(_) | Key::Erase | Key::EraseWord | Key::DeleteWord | Key::Clear | Key::All | Key::Word(_) | Key::Mark(_) | Key::Home | Key::End if writes => self.write(|line| { line.key(key); }),
             // the first letter of a choice, and again for the next one with it
             Key::Type(c) if self.kind == Kind::Power => {
                 let begins = |line: &usize| self.item(*line).is_some_and(|i| i.label.to_lowercase().starts_with(c.to_ascii_lowercase()));
@@ -1157,9 +1179,10 @@ impl Menu {
     pub fn draw(&mut self, look: &Look, fonts: &mut Fonts, now: Duration) -> bool {
         if let Some(panel) = &mut self.panel {
             let (moving, what) = panel.prepare(look, now);
-            self.picture.show((look.stamp, what), || {
+            let quiet = self.stand.parked.then_some(look.theme.line);
+            self.picture.show((look.stamp, what, quiet), || {
                 let inside = panel.paint(look, fonts, now);
-                frame::framed(inside, &self.title, None, look, fonts)
+                frame::framed(inside, &self.title, quiet, look, fonts)
             });
             return moving;
         }

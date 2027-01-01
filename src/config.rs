@@ -529,6 +529,7 @@ pub struct Look {
     pub title_bold: TitleBold,
     /// letters; 0 is as long as it needs
     pub title_most: i32,
+    pub title_short: bool,
     /// some of `minimize maximize close`, from left to right; empty is all of them in the usual order
     pub buttons_shown: String,
     pub buttons_when: ButtonsWhen,
@@ -1184,7 +1185,7 @@ impl Default for Look {
             theme_name: "yuki".into(), theme_hue: 0, theme_strength: 100, theme_contrast: 0, theme_match: false,
             theme: theme::THEMES[0].1,
             font: String::new(),
-            title_colors: Blend::default(), title_colors_inactive: Blend::default(), title_bold: TitleBold::Active, title_most: 0,
+            title_colors: Blend::default(), title_colors_inactive: Blend::default(), title_bold: TitleBold::Active, title_most: 0, title_short: true,
             buttons_shown: String::new(), buttons_when: ButtonsWhen::Always, buttons_width: 26, buttons_colors: Blend::default(),
             shadow_right: 0, shadow_down: 20, shadow_of: ShadowOf::All,
             panel_frame: PanelFrame::Same, panel_border: 2, panel_radius: 10, panel_colors: Blend::default(),
@@ -1523,7 +1524,7 @@ fields! {
     "shadow" => look.shadow, "shadow_strength" => look.shadow_strength, "shadow_color" => look.shadow_color,
     "theme_hue" => look.theme_hue, "theme_strength" => look.theme_strength, "theme_contrast" => look.theme_contrast, "theme_match" => look.theme_match,
     "shadow_right" => look.shadow_right, "shadow_down" => look.shadow_down, "shadow_of" => look.shadow_of,
-    "title_colors" => look.title_colors, "title_colors_inactive" => look.title_colors_inactive, "title_bold" => look.title_bold, "title_most" => look.title_most,
+    "title_colors" => look.title_colors, "title_colors_inactive" => look.title_colors_inactive, "title_bold" => look.title_bold, "title_most" => look.title_most, "title_short" => look.title_short,
     "buttons_shown" => look.buttons_shown, "buttons_when" => look.buttons_when, "buttons_width" => look.buttons_width, "buttons_colors" => look.buttons_colors,
     "menu_frame" => look.panel_frame, "menu_border" => look.panel_border, "menu_radius" => look.panel_radius, "menu_frame_colors" => look.panel_colors,
     "behind" => look.behind,
@@ -1882,8 +1883,13 @@ impl Config {
             return Ok(());
         }
         if let Some(part) = part_of(key) {
+            let place = PLACES.iter().position(|p| *p == value);
+            // where on that side is what `bar_left` and the others say
+            if place.and_then(|side| self.look.modules.get(side)).is_some_and(|side| side.contains(&part)) {
+                return Ok(());
+            }
             self.look.modules.iter_mut().for_each(|side| side.retain(|m| *m != part));
-            match PLACES.iter().position(|p| *p == value) {
+            match place {
                 // there it stands with the others of its kind, before the settings and the power button
                 Some(2) => self.look.modules[2].insert(0, part),
                 Some(side @ 0..2) => self.look.modules[side].push(part),
@@ -2281,11 +2287,31 @@ impl Config {
 
     /// Changes one setting in the file and leaves everything else in it alone.
     pub fn save(key: &str, value: &str) -> std::io::Result<()> {
+        Self::rewrite(|text| Self::put(text, key, value))
+    }
+
+    fn put(text: &str, key: &str, value: &str) -> String {
+        let new = with(text, key, value);
+        let counts = |k: &str| k == key || SIDES.contains(&key) && part_of(k).is_some();
+        // an included file that comes later has the last word, so it has to come after that
+        let theirs = source::read(&new, &Self::dir()).lines.iter().rfind(|l| counts(&l.key)).is_some_and(|l| !l.own);
+        if theirs { with(&(with_all(text, key, &[]) + &format!("{key} =\n")), key, value) } else { new }
+    }
+
+    /// Saves a value that was checked. The places in the bar are written down only once, as its three sides:
+    /// with a `part_power = left` further down the button would go back to its old place again and again.
+    pub fn store(&self, key: &str, value: &str) -> std::io::Result<()> {
+        if !SIDES.contains(&key) && part_of(key).is_none() {
+            return Self::save(key, value);
+        }
+        let mut then = self.clone();
+        then.set(key, value, true).map_err(std::io::Error::other)?;
         Self::rewrite(|text| {
-            let new = with(text, key, value);
-            // an included file that comes later has the last word, so it has to come after that
-            let theirs = source::read(&new, &Self::dir()).lines.iter().rfind(|l| l.key == key).is_some_and(|l| !l.own);
-            if theirs { with(&(with_all(text, key, &[]) + &format!("{key} =\n")), key, value) } else { new }
+            let text = MODULES.iter().fold(text.to_string(), |text, (name, _)| with_all(&text, &format!("part_{name}"), &[]));
+            SIDES.iter().fold(text, |text, side| {
+                let new = then.value(side);
+                if Self::parse(&text).0.value(side) == new { text } else { Self::put(&text, side, &new) }
+            })
         })
     }
 

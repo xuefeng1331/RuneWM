@@ -456,6 +456,7 @@ pub const PAGES: &[Page] = &[
         ]),
         g("Title and buttons", &[
             s("title", "Title", Names(Title::NAMES), "Where the name of the window stands"),
+            s("title_short", "Short titles", ON, "The page, its site and the browser, without the rest"),
             s("title_text", "Title text", Ideas(&["{title}", "{app}", "« {title} »", "{app} ᛫ {title}", "{ws}:{title}"]),
                 "{title}, {app} and {ws} (its workspace) are filled in").when("title!=off").expert(),
             s("title_most", "Longest title", n(0.0, 200.0, 5.0, "|no limit"), "In letters, the rest is cut off").when("title!=off").expert(),

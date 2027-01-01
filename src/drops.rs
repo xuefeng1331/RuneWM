@@ -241,7 +241,7 @@ impl Rune {
     fn window_items(&self, id: u64) -> (String, Vec<Item>) {
         let Some(win) = self.wm.get(id) else { return Default::default() };
         let does = |icon, label: &str, note: &str, action| line(icon, label, note, Act::Win(id, action));
-        let title = crate::text::fit(&win.title(), 34);
+        let title = crate::text::fit(&win.name(&self.config.look), 34);
         if self.opened.page == Page::Send {
             let mut out: Vec<Item> = (0..WORKSPACES).map(|ws| {
                 let many = self.wm.wins.iter().filter(|w| w.ws == ws).count();
@@ -300,7 +300,7 @@ impl Rune {
         for (app, what, _) in &all {
             let what = match what {
                 What::Screen => "the whole screen".into(),
-                What::Window(id) => self.wm.get(*id).map_or("a window".into(), |w| w.title()),
+                What::Window(id) => self.wm.get(*id).map_or("a window".into(), |w| w.name(&self.config.look)),
             };
             out.push(Item::text('\u{f0118}', app.clone(), what));
         }
@@ -673,9 +673,7 @@ impl Rune {
             _ => {}
         }
         let app = if let Do::With(i) = what { self.opened.apps.get(i).cloned() } else { None };
-        if self.ui.menu.is_some() {
-            self.close_menu();
-        }
+        self.close_menu();
         let files: Vec<File> = self.picked().into_iter().cloned().collect();
         let real: Vec<_> = files.iter().filter(|f| f.real()).map(|f| f.path.clone()).collect();
         let first = files.first().map(|f| f.path.clone());

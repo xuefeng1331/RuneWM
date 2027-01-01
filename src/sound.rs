@@ -184,7 +184,7 @@ impl Rune {
         let (out, incoming) = channel::channel();
         let added = self.handle.insert_source(incoming, |event, _, state| {
             if let channel::Event::Msg(sound) = event
-                && let Some(panel) = state.ui.menu.as_mut().and_then(|m| m.panel.as_mut())
+                && let Some(panel) = state.ui.panel_mut()
             {
                 panel.hear(sound);
                 state.queue_redraw();
