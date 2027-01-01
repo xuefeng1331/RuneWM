@@ -3,6 +3,19 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.4.0 (2027-01-01)
+
+Mostly the settings. They got shorter words and better manners.
+
+- The settings are a window now. Drag them, leave them open while you work, go to another workspace and come back.
+- Your input method works in RuneWM's own fields: Telex, pinyin, and whatever else Fcitx knows. Only passwords stay private.
+- RuneWM doesn't look for pictures on your PC anymore. The page **Wallpaper** starts empty, and you add pictures or folders yourself.
+- Pictures are chosen in a window with folders and small pictures. Your profile picture, too.
+- Web pages have short titles: `xuefeng1331/RuneWM GitHub - Chromium` and not the whole story. `title_short = off` brings the story back.
+- The same thing has the same name on every page, in fewer words. What is RuneWM's own style says `ᚱᚢᚾᛖᛋ`. Your file stays as it is, only the words in the window are new.
+- Fixed: the order of the bar snapped back after you typed in it, if the settings had moved a part before.
+- Long values, such as the order of the bar, get the room they need.
+
 ## 1.3.2 (2027-01-01)
 
 More room in the bar.

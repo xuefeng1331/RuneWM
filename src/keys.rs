@@ -229,9 +229,9 @@ pub fn words(action: &str) -> String {
         "pocket" => format!("Take out the pocket {}", rest.split(' ').next().unwrap_or("")),
         "mode" => format!("Shortcuts of the mode {rest}"),
         "set" => match rest.split_once(' ').or(Some((rest, ""))).and_then(|(key, value)| Some((crate::settings::find(key)?, value.trim()))) {
-            Some((s, "")) => format!("{}: as usual", s.name),
-            Some((s, "toggle")) => format!("{}: on or off", s.name),
-            Some((s, value)) => format!("{}: {value}", s.name),
+            Some((s, "")) => format!("{}: as usual", crate::settings::full_name(s)),
+            Some((s, "toggle")) => format!("{}: on or off", crate::settings::full_name(s)),
+            Some((s, value)) => format!("{}: {value}", crate::settings::full_name(s)),
             None => action.into(),
         },
         _ => action.into(),
@@ -704,7 +704,7 @@ mod tests {
             assert!(words(what) != what, "{keys} = {what}");
         }
         assert_eq!(words("snap topleft"), "Snap the window to the top left");
-        assert_eq!(words("float then run a b then set snow toggle"), "Float the window, or tile it again, then: Start a b, then: Falling snow: on or off");
+        assert_eq!(words("float then run a b then set snow toggle"), "Float the window, or tile it again, then: Start a b, then: Snow: on or off");
     }
 
     #[test]

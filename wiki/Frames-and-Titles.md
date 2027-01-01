@@ -69,6 +69,7 @@ buttons_side = left
 ```
 
 - `title` is `left`, `center` or `off`.
+- Web pages like to put whole sentences in there. RuneWM keeps the page, the site and the browser: `xuefeng1331/RuneWM GitHub - Chromium`. `title_short = off` shows all of it.
 - In `title_text` 🔨, `{title}`, `{app}` and `{ws}` (the workspace) are filled in.
 - `buttons` are `icons`, `dots`, `text` or `off`.
 - `button_text` is for `text`: three words for hide, make big, and close.

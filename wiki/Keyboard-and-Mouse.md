@@ -46,7 +46,7 @@ sudo pacman -S fcitx5 fcitx5-configtool fcitx5-gtk fcitx5-qt fcitx5-chinese-addo
 RuneWM sees that Fcitx is installed, starts it, and sets the variables apps need. You don't have to put anything into `/etc/environment`. If you did that for
 another desktop, it doesn't hurt.
 
-Open `fcitx5-configtool`, add your language, and switch with `Ctrl+Space`. The list of words appears right below the text you type.
+Open `fcitx5-configtool`, add your language, and switch with `Ctrl+Space`. The list of words appears right below the text you type. That also works in RuneWM's own fields: the settings, the search of the app menu, the new name of a file.
 
 If you have your own `start =` lines in the file, Fcitx has to be one of them: `start = fcitx5 -d`. Your lines replace the usual ones.
 

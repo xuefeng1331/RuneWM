@@ -42,7 +42,7 @@ fn look(list: List, own: &[PathBuf]) -> Choices {
         List::Terminals => programs(TERMINALS),
         List::Files => programs(FILES),
         List::Browsers => programs(BROWSERS),
-        List::Locks => std::iter::once(("own".into(), "RuneWM's own".into())).chain(programs(&LOCKS[1..])).collect(),
+        List::Locks => std::iter::once(("own".into(), "RuneWM".into())).chain(programs(&LOCKS[1..])).collect(),
         List::KeyOptions => OPTIONS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect(),
         List::Layouts => layouts(&std::fs::read_to_string("/usr/share/X11/xkb/rules/evdev.lst").unwrap_or_default()),
         List::Cursors => {
@@ -80,7 +80,7 @@ fn look(list: List, own: &[PathBuf]) -> Choices {
             }
             count.into_iter().map(|(f, n)| { let path = tidy(&f, &home); (path.clone(), format!("{path}  ({n} {})", if n == 1 { "picture" } else { "pictures" })) }).collect()
         }
-        List::Locked => std::iter::once(("same".to_string(), "the one you have".to_string())).chain(look(List::Pictures, own)).collect(),
+        List::Locked => std::iter::once(("same".to_string(), "as the desktop".to_string())).chain(look(List::Pictures, own)).collect(),
         List::Shaders => {
             let found = files(&[Config::dir()], |p| p.extension().is_some_and(|e| e == "frag" || e == "glsl"), 3);
             std::iter::once((String::new(), "none".into())).chain(found.into_iter().map(|p| (tidy(&p, &home), name(&p).unwrap_or_default()))).collect()

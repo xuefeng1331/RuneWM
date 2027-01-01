@@ -65,7 +65,7 @@ A lonely window doesn't need a frame, does it? `alone = close` takes away its ga
 | swap with a neighbor | `Super+Shift+arrows` |
 | turn a split around | `Super+J`: from beside each other to below each other |
 
-Want new tiles always on the right, or always below? That's **New tiles open** on the page **Windows** (`new_tiles = right`).
+Want new tiles always on the right, or always below? That's **New windows open** on the page **Windows** (`new_tiles = right`).
 
 When there is no room left to split, a new window floats. Nothing gets squeezed until you can't use it.
 
@@ -75,7 +75,7 @@ When there is no room left to split, a new window floats. Nothing gets squeezed 
 
 Move them by the title, or with `Super` + left mouse button anywhere. Resize them at the edges, or with `Super` + right mouse button.
 
-- They **stick** to the edges of the screen and to each other when they get close. How strong that is: **Pull of edges** on the page **Snapping**.
+- They **stick** to the edges of the screen and to each other when they get close. How strong that is: **Snap distance** on the page **Snapping**.
 - `Super+C` puts one in the middle.
 - `float_place` says where new ones open: in the `middle`, at the `mouse`, or where there is `room`.
 - `float_size = 60` makes new ones as big as 60% of the screen. `0` is as big as the app wants.

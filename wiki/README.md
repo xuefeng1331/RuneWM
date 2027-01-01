@@ -38,7 +38,7 @@ It isn't a fork. The tiling, the bar, the menus, the settings and the notificati
 | [Dock](Dock.md) | your apps along one side of the screen, with typed icons |
 | [Control Center](Control-Center.md) | tiles, sliders, music and notifications in one menu, and your own tiles |
 | [Desktop Icons and Widgets](Desktop-Icons-and-Widgets.md) | files on the wallpaper, a clock, a to-do list, the weather, your own widgets, screen corners |
-| [The Settings Window](The-Settings-Window.md) | twenty-one pages, search, descriptions, one Reset button, Runesmith |
+| [The Settings Window](The-Settings-Window.md) | every page, search, descriptions, one Reset button, Runesmith |
 | [Lock screen](Lock-Screen.md) | how it looks, when it locks, who checks the password |
 | [Login screen](Login-Screen.md) | instead of the text console or another login screen, and how to go back |
 | [Screen and Power](Screen-and-Power.md) | resolution, scale, night light, sleep, laptops |

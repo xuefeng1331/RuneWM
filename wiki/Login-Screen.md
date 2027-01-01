@@ -68,9 +68,9 @@ farewell = same
 It's the [lock screen](Lock-Screen.md) with more to choose, so everything with `lock_` works here, too. The simplest way:
 
 1. Make your desktop look the way you like.
-2. Settings, page **Account**, **Look of the login screen**: `mine`.
+2. Settings, page **Account**, **Look**: **yours**. In the file that's `login_look = mine`.
 
-That copies your colors, wallpaper, snow, clock and frame. If you change your desktop later, it says `older`, and you can choose `mine` again.
+That copies your colors, wallpaper, snow, clock and frame. If you change your desktop later, it says **yours, older**, and you can choose **yours** again.
 
 By hand it's the file `/etc/runewm/login.conf`, with the same words as your own settings:
 

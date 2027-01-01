@@ -276,7 +276,7 @@ impl Rune {
             "animations" => set("animations", c.look.animations, '\u{f070e}', "Animations"),
             "windows" => {
                 let free = c.window_mode == WindowMode::Free;
-                tile(Form::Tile(None), if free { '\u{f05b2}' } else { '\u{f0574}' }, "Windows", if free { "free" } else { "tiles" }, Act::Set("window_mode", if free { "tiles" } else { "free" }.into()))
+                tile(Form::Tile(None), if free { '\u{f05b2}' } else { '\u{f0574}' }, "Window mode", if free { "free" } else { "tiles" }, Act::Set("window_mode", if free { "tiles" } else { "free" }.into()))
             }
             "sound" => {
                 let (now, muted) = stats.volume()?;
@@ -293,7 +293,7 @@ impl Rune {
                 let next = if now == SavePower::Always { SavePower::Battery } else { SavePower::Always };
                 tile(Form::Tile(Some(now == SavePower::Always)), '\u{f0079}', "Save power", if now == SavePower::Battery { "on battery" } else { now.name() }, Act::Set("save_power", next.text()))
             }
-            "language" if c.keyboard.contains(',') => does('\u{f030c}', "Keyboard", &self.ui.language, "language next"),
+            "language" if c.keyboard.contains(',') => does('\u{f030c}', "Keyboard layout", &self.ui.language, "language next"),
             "ime" => {
                 let now = self.methods.all.iter().find(|m| m.id == self.methods.now).filter(|_| self.methods.all.len() > 1)?;
                 tile(Form::Tile(None), '\u{f05ca}', "Input method", &now.name, Act::Into(BarPart::Ime))
@@ -301,8 +301,8 @@ impl Rune {
             "look" => does('\u{f0068}', "Next look", "", "look next"),
             "wallpaper" if !c.paper_folder.is_empty() => does('\u{f0e09}', "Next wallpaper", "", "wallpaper"),
             "screenshot" => does('\u{f02e9}', "Screenshot", "", "screenshot"),
-            "color" => does('\u{f03d8}', "Pick a color", "", "pick color"),
-            "overview" => does('\u{f0570}', "Workspaces", "", "overview"),
+            "color" => does('\u{f03d8}', "Color picker", "", "pick color"),
+            "overview" => does('\u{f0570}', "Overview", "", "overview"),
             "clipboard" if c.look.lists.clips > 0 => does('\u{f014c}', "Clipboard", "", "clipboard"),
             "screen" => does('\u{f0d90}', "Screen off", "", "screen off"),
             "settings" => does('\u{f0493}', "Settings", "", "settings"),

@@ -23,14 +23,19 @@ They stop while nobody can see them. `wallpaper_size = 2` draws with bigger lett
 
 ## Your own picture
 
-The page **Wallpaper** shows all pictures it finds in your folder Pictures, as small ones. Click one.
+At first there are none on the page **Wallpaper**, and that's on purpose: RuneWM doesn't go through your files. You say what it may show.
 
-They live somewhere else? Press **Add a folder** below the pictures and type where, or pick one from the list. You can add as many as you like, and the folders inside them count as well.
+- **Add pictures** opens a window where you pick some. Click as many as you like, then press the button at the top.
+- **Add a folder** takes all pictures in one, also the ones in the folders inside it. You can add as many as you like.
+
+They show up as small ones, and a click puts one on. The cross takes one out of the list. The file itself stays where it is.
 
 Or in the file:
 
 ```
 wallpaper = ~/Pictures/cat.jpg
+picture = ~/Pictures/cat.jpg
+picture = ~/Downloads/moon.png
 picture_folder = ~/Wallpapers
 picture_folder = /mnt/photos
 ```

@@ -48,7 +48,7 @@ There is a whole [Ricing Guide](Ricing-Guide.md) when you're ready.
 | your keyboard layout | **Keyboard**, *Layout* |
 | your terminal, browser and file manager | **Programs** |
 | how big things are | **Screen**, *Scale* |
-| what starts with RuneWM | **Programs**, *Started with the desktop* |
+| what starts with RuneWM | **Programs**, *Start with the desktop* |
 
 ## How to leave
 

@@ -51,7 +51,7 @@ def test_tiles(n):
     n.click(*n.bar("control")), n.until(lambda: kind(n) == "Drop(Control)", "the button to open it")
     says(n, "Wi-Fi not connected [on]"), says(n, "Power mode Balanced"), n.still()
     # a press switches, and it stays open
-    for name, key, on, off in ("Do not disturb", "quiet", "on", "off"), ("Snow", "snow", "on", "off"), ("Night light", "night", "on", "off"), ("Windows", "window_mode", "free", "tiles"):
+    for name, key, on, off in ("Do not disturb", "quiet", "on", "off"), ("Snow", "snow", "on", "off"), ("Night light", "night", "on", "off"), ("Window mode", "window_mode", "free", "tiles"):
         for want in on, off:
             n.click(*spot(n, name)), n.until(lambda: get(n, key) == want, f"{key} {want}")
             says(n, f"{name} {want}" + ("" if key == "window_mode" else f" [{want}]"))

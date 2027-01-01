@@ -21,7 +21,7 @@ And these are the ways:
 
 | | |
 | --- | --- |
-| `runes` | **Runecast**. The one RuneWM is named after: written into place letter by letter |
+| `runes` | `ᚱᚢᚾᛖᛋ` in the settings. The one RuneWM is named after: written into place letter by letter |
 | `unroll` | rolled out like a scroll |
 | `glitch` | torn stripes that find together, like a bad TV signal |
 | `pop` | grows to its size |
@@ -51,7 +51,7 @@ close = runes
 close_to = pointer
 ```
 
-## Runecast
+## ᚱᚢᚾᛖᛋ
 
 The letters come in a pattern: `runes_pattern` is `wave`, `streaks`, `blinds`, `spiral`, `chess` or `scatter`. `runes_colors = #ff5f9e #ffd75f` gives them colors, `runes_size = 2` makes them big.
 Under Runesmith there's more: how long letters stay, how torn the edge is, and how often each letter turns into another one 🔨.

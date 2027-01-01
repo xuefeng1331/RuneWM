@@ -30,11 +30,11 @@ const GROUPS: &[(&str, &[&str], &str)] = &[
     ("Wallpaper", &["Wallpaper", "Taking turns", "When it changes"], "look_wallpaper"),
     ("Wallpaper", &["Sigil"], "look_sigil"),
     ("Wallpaper", &["Snow"], "look_snow"),
-    ("Desktop", &["Icons", "Look of the widgets"], "look_desktop"),
-    ("Windows", &["Frame", "Space", "Title and buttons", "Shadow", "See-through windows"], "look_windows"),
-    ("Animations", &["Windows", "Menus and notifications", "Workspaces", "Runecast", "Timing", "Pop and slide"], "look_animations"),
-    ("Bar", &["Bar", "Look of the bar", "What the parts show", "Workspaces and clock"], "look_bar"),
-    ("Menus", &["All menus", "App menu", "Power menu", "Icons of the power menu", "List of windows"], "look_menus"),
+    ("Desktop", &["Icons", "Widget look"], "look_desktop"),
+    ("Windows", &["Frame", "Gaps", "Title and buttons", "Shadow", "See-through windows"], "look_windows"),
+    ("Animations", &["Windows", "Menus and notifications", "Workspaces", "ᚱᚢᚾᛖᛋ", "Timing", "Pop and slide"], "look_animations"),
+    ("Bar", &["Bar", "Look", "Inside the parts", "Workspaces and clock"], "look_bar"),
+    ("Menus", &["All menus", "App menu", "Power menu", "Power menu icons", "Window list"], "look_menus"),
 ];
 
 /// What is in those groups, but a habit or a matter of the eyes, not of the look.

@@ -18,6 +18,8 @@
 | `Tab`, `Shift+Tab` | next page, previous page |
 | `Esc` | close an open list, or the settings |
 
+It is a window like any other. Drag it at the top, or with `Super` + left mouse button anywhere. Leave it open while you work. If you go to another workspace, it stays on the one where you opened it, and `Super+Shift+3` takes it along to the third. Only its size is fixed.
+
 With the mouse, click what you want to change. A click beside an open list closes the list, a click beside a field ends the typing. Sliders can be pulled.
 
 ## Typing in a field
@@ -34,6 +36,8 @@ A field works the way you'd expect: click between two letters and type there. Th
 | `Ctrl+Backspace` | delete a word |
 | `Ctrl+U` | empty the field |
 | `Enter`, `Esc` | keep it, or forget it |
+
+Your input method works in here, too. Switch to Telex, pinyin or whatever you have in Fcitx, and type. The word you're at is underlined, and the suggestions show up right below it: click one, or press its number. Passwords are the exception: nobody listens to those.
 
 Numbers, colors and fields with a list are marked as a whole when you open them, so you can just type the new value.
 
@@ -59,6 +63,25 @@ snowflakes, you can type something of your own.
 Nothing you type can break the desktop. If a value makes no sense, a message says what it should look like, and the old one stays.
 
 ![Searching the settings for a clock](images/settings-search.webp)
+
+## Choosing a picture
+
+Your profile picture, the picture of the letterscape and the ones for your wallpaper are chosen in a window of their own. The folders are at the left, small pictures at the right. Click one to see it bigger, and press the button at the top or click twice to take it. Typing looks for a name in the folder you're in.
+
+RuneWM only looks into the folder that is open in front of you. It never goes through your files to find pictures by itself.
+
+## The words
+
+The same thing has the same name on every page. Here are the ones you'll meet all the time:
+
+| Says | Means |
+| --- | --- |
+| `ᚱᚢᚾᛖᛋ` | RuneWM's own way to do it, with runes. In the file it's `runes` for effects and icons, and `own` for frames |
+| as windows, as menus, as Curve | the same as over there. Change it there and it changes here |
+| from the theme | the color your theme has for it |
+| auto | RuneWM picks what fits. The line below tells you how |
+| usual | what it is when you don't touch it |
+| none, off | not there, or not happening |
 
 ## Descriptions
 
@@ -89,7 +112,7 @@ Settings that depend on another one are hidden while they'd do nothing. The snow
 A new resolution, refresh rate, scale or rotation asks **"Keep the screen like this?"** No answer in 12 seconds means no, and the old one comes
 back. So you can't lock yourself out with a black screen.
 
-## The twenty pages
+## The pages
 
 | Page | About |
 | --- | --- |
@@ -101,9 +124,11 @@ back. So you can't lock yourself out with a black screen.
 | **Snapping** | where windows land when you throw them at an edge |
 | **Animations** | which, how fast, which curve |
 | **Bar** | where, how, what's on it |
-| **Menus** | app menu, power menu, list of windows, clipboard. See [Menus](Menus.md) |
+| **Menus** | app menu, power menu, window list, clipboard. See [Menus](Menus.md) |
+| **Dock** | what's in it, where, how it looks. See [Dock](Dock.md) |
+| **Control center** | its tiles and sliders. See [Control center](Control-Center.md) |
 | **Screen** | resolution, scale, rotation, light, magnifier, screenshots, what happens when you're away |
-| **Sound** | speakers, microphone, and the [sounds of the desktop](Notifications-and-Screenshots.md#sounds) |
+| **Sound** | speakers, microphone, and the [desktop sounds](Notifications-and-Screenshots.md#sounds) |
 | **Notifications** | which corner, how long, do not disturb, the quick display |
 | **Mouse** | speed, scrolling, touchpad, swipes, pointer |
 | **Keyboard** | layouts, special keys, repeat |

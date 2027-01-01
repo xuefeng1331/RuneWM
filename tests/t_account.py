@@ -13,15 +13,15 @@ def account(n):
 
 def test_name_and_picture(n):
     account(n)
-    n.until(lambda: value(n, "Your name") == "Tess Ter", "the name from the service")
+    n.until(lambda: value(n, "Name") == "Tess Ter", "the name from the service")
     assert not any("login" in r or "Log in" in r for r in rows(n)), "there is no login screen of ours here"
-    mark(n, "Your name")
+    mark(n, "Name")
     n.keys("enter"), n.keys("ctrl", "a"), [n.keys(c) for c in "ann"], n.keys("enter")
     n.until(lambda: "name ann" in n.asked(), "the service to hear it")
-    n.until(lambda: value(n, "Your name") == "ann", "the new name")
+    n.until(lambda: value(n, "Name") == "ann", "the new name")
     # a picture of any size and kind becomes a small square one
     subprocess.run(["magick", "-size", "900x300", "gradient:red-blue", n.dir / "home/w.webp"], check=True)
-    choose(n, "Your picture")
+    choose(n, "Picture")
     press(n, "place Home"), n.still()
     press(n, "look ~/w.webp")
     n.until(lambda: any(l.startswith("picture /") for l in n.asked()), "the picture")

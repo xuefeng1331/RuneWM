@@ -145,7 +145,7 @@ def test_menu(n):
     a, b = things(n)[0], things(n)[1]
     n.click((a.x + a.w + b.x) // 2, a.middle[1], RIGHT)
     n.until(lambda: "button0" in n.msg("state"), "the settings")
-    n.until(lambda: any("Side of the screen" in l for l in n.msg("state").splitlines()), "the page of the dock")
+    n.until(lambda: any("Grow under the mouse" in l for l in n.msg("state").splitlines()), "the page of the dock")
 
 
 test_menu.nest = dict(config=ON, before=apps)

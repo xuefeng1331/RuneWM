@@ -159,23 +159,24 @@ def test_the_settings_show_it(n):
     n.still()
     press(n, "page Animations")
     n.still()
-    mark(n, "Windows appear")
+    mark(n, "Open with")
     n.still()
     x, y, w, h = place(n)
-    look = lambda: share(n, x + w // 2 - 100, y + h // 2, 200, 60, (0x13, 0x1a, 0x27))
+    # a corner, because it grows out of the middle like a window
+    look = lambda: share(n, x + 20, y + h - 34, 200, 24, (0x13, 0x1a, 0x27))
     assert look() > 0.6
     n.msg("do", "set", "speed", "0.1")
     press(n, "more")
     # it is gone for a moment and comes again, and nobody has to wait for it
     assert look() < 0.4
-    before = value(n, "Windows appear")
+    before = value(n, "Open with")
     press(n, "more")
-    assert before != value(n, "Windows appear"), before
+    assert before != value(n, "Open with"), before
     n.msg("do", "set", "speed", "10")
     n.still()
     assert look() > 0.6
     # a notification for the ones of notifications
-    mark(n, "Notifications appear")
+    mark(n, "Notifications open with")
     press(n, "more")
     n.until(lambda: "A notification" in n.msg("state"), "the example")
 

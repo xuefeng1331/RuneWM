@@ -498,7 +498,7 @@ impl Panel {
         };
         let mut all = Vec::new();
         if let Some(s) = marked.filter(|s| self.changed(s)) {
-            all.push((format!("Only {}", s.name), Reset::Of(vec![s.key])));
+            all.push((format!("Only {}", settings::full_name(s)), Reset::Of(vec![s.key])));
         }
         let page = &PAGES[self.page];
         let here = if self.query.is_empty() && self.mixing.is_none() { changed(page) } else { Vec::new() };
@@ -658,21 +658,23 @@ impl Panel {
                     let all = format!("{} {words}", s.name.to_lowercase());
                     query.split_whitespace().all(|w| all.contains(w)).then_some(4)
                 };
-                let Some(rank) = apps::rank(s.name, &words, &query).or_else(every) else { continue };
+                // "pointer size" is the size in the group of the pointer
+                let whole = || format!("{} {}", g.name, s.name).to_lowercase().starts_with(query.trim()).then_some(0);
+                let Some(rank) = whole().or_else(|| apps::rank(s.name, &words, &query)).or_else(every) else { continue };
                 match s.what {
                     _ if !smith(s) => hidden += 1,
                     // with a name of their own, and not among the others, which would seem to belong to them
                     What::Lines => {
-                        let rank = if rank < 2 { 0 } else { 8 };
+                        let rank = if rank < 2 { 0 } else { 16 };
                         found.push((rank, Row::Head(s.name, "")));
                         found.extend((0..c.values(s.key).len()).map(|i| (rank, Row::Line(s, i))));
                         found.push((rank, Row::Add(s)));
                     }
-                    _ => found.push((rank + 1, Row::One(s))),
+                    _ => found.push((2 * rank + 1 + settings::minor(s.key) as u8, Row::One(s))),
                 }
             }
             found.extend(c.binds.list().filter(|(keys, what)| keys.contains(&query) || what.contains(&query) || keys::words(what).to_lowercase().contains(&query))
-                .map(|(keys, what)| (7, Row::Bind(keys, what.into()))));
+                .map(|(keys, what)| (14, Row::Bind(keys, what.into()))));
             found.sort_by_key(|(rank, _)| *rank);
             if let Some(n) = found.iter().position(|(rank, _)| *rank > 0).filter(|n| *n > 0) {
                 found.insert(n, (0, Row::Head("Also found", "")));
@@ -923,8 +925,14 @@ impl Panel {
     /// Where the value of a setting is. A long text has all the room beside its name.
     fn place(&self, s: &Setting, r: Px) -> Px {
         let c = Self::control(r);
-        let needs = (text_cols(&self.value(s)) + 2) * CW + 18;
-        if !matches!(s.what, What::Text | What::Lines) || needs <= c.size.w {
+        let needs = match s.what {
+            What::Text | What::Lines => (text_cols(&self.value(s)) + 2) * CW + 18,
+            // these have a sign and two arrows, too
+            What::Pick(List::Photo) => 0,
+            What::Ideas(_) | What::Pick(_) => (text_cols(&self.says_of(s, &self.value(s))) + 6) * CW + 2 * BUTTON,
+            _ => 0,
+        };
+        if needs <= c.size.w {
             return c;
         }
         let end = c.loc.x + c.size.w;
@@ -933,8 +941,7 @@ impl Panel {
     }
 
     /// what is picked, between its two arrows
-    fn between(r: Px) -> Px {
-        let c = Self::control(r);
+    fn between(c: Px) -> Px {
         px(c.loc.x + BUTTON, c.loc.y, (c.size.w - 2 * BUTTON).max(1), c.size.h)
     }
 
@@ -1003,7 +1010,7 @@ impl Panel {
         match &self.rows[self.at] {
             Row::One(Setting { what: What::Number(..), .. }) => Self::number(self.line(self.at))[3],
             Row::One(Setting { what: What::Text | What::Lines | What::Colour, .. }) => self.typing_at(),
-            Row::One(_) => Self::between(self.line(self.at)),
+            Row::One(s) => Self::between(self.place(s, self.line(self.at))),
             _ => self.typing_at(),
         }
     }
@@ -1035,7 +1042,7 @@ impl Panel {
         spots.extend(self.search_at().map(|r| (r, Spot::Search)));
         for i in (self.top..self.rows.len()).take(self.shown_from(self.top)) {
             let r = self.line(i);
-            let c = Self::control(r);
+            let c = if let Row::One(s) = &self.rows[i] { self.place(s, r) } else { Self::control(r) };
             let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
             if self.rows[i].can_be_marked() {
                 spots.push((r, Spot::Row(i)));
@@ -1045,7 +1052,7 @@ impl Panel {
                 Row::One(s) => {
                     match s.what {
                         What::Pick(List::Photo) => {
-                            spots.push((self.place(s, r), Spot::Press(i)));
+                            spots.push((c, Spot::Press(i)));
                             if !self.value(s).is_empty() {
                                 spots.push((end(true), Spot::Remove(i)));
                             }
@@ -1055,8 +1062,8 @@ impl Panel {
                             let [less, track, more, count] = Self::number(r);
                             spots.extend([(less, Spot::Less(i)), (track, Spot::Track(i)), (more, Spot::More(i)), (count, Spot::Field(i))]);
                         }
-                        What::Text | What::Colour | What::Lines => spots.push((self.place(s, r), Spot::Field(i))),
-                        _ => spots.extend([(Self::between(r), Spot::Field(i)), (end(false), Spot::Less(i)), (end(true), Spot::More(i))]),
+                        What::Text | What::Colour | What::Lines => spots.push((c, Spot::Field(i))),
+                        _ => spots.extend([(Self::between(c), Spot::Field(i)), (end(false), Spot::Less(i)), (end(true), Spot::More(i))]),
                     }
                 }
                 Row::Line(..) => spots.extend([(self.wide_field(i, r), Spot::Field(i)), (Self::remove(r), Spot::Remove(i))]),
@@ -1516,9 +1523,10 @@ impl Panel {
                 if value == "0" && !zero.is_empty() && from <= 0.0 {
                     return zero.into();
                 }
-                format!("{value}{}{unit}", if unit.len() > 1 && !unit.starts_with('/') { " " } else { "" })
+                format!("{value}{}{unit}", settings::space(unit))
             }
-            What::Pick(List::Locked) if value == "same" => "the one you have".into(),
+            What::Pick(List::Locks) if value == "own" => "RuneWM".into(),
+            What::Pick(List::Locked) if value == "same" => "as the desktop".into(),
             What::Pick(List::Pictures | List::Locked | List::Photo | List::Shaders) => value.rsplit('/').next().unwrap_or(value).into(),
             What::Pick(List::Layouts) => {
                 let all = self.choices(s);
@@ -2373,7 +2381,7 @@ impl Panel {
                 let end = |right: bool| px(if right { c.loc.x + c.size.w - BUTTON } else { c.loc.x }, c.loc.y, BUTTON, c.size.h);
                 pen.sign(end(false), "‹", hot(Spot::Less(i)), on);
                 pen.sign(end(true), "›", hot(Spot::More(i)), on);
-                let field = Self::between(r);
+                let field = Self::between(c);
                 let arrow = |pen: &mut Pen| pen.c.text(pen.fonts, field.loc.x + field.size.w - 2 * CW, y, "▾", quiet(&t), false);
                 if s.what.can_be_written() {
                     // the sign says that there are ideas, too
@@ -2653,7 +2661,7 @@ mod tests {
         p.go_to("Theme");
         assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("theme", "mocha"), set("theme", "paper")));
         // what is typed looks for a setting, wherever it is
-        let mut p = panel("gap between");
+        let mut p = panel("gap between windows");
         assert_eq!((p.key(Key::Side(1)), p.key(Key::Side(-1))), (set("gaps", "10"), set("gaps", "6")));
         assert_eq!((p.key(Key::Choose), write(&mut p, "17")), (None, set("gaps", "17")));
         // a mistake stays there to be corrected
@@ -2672,7 +2680,7 @@ mod tests {
         p.config.screen.resolution = None;
         assert_eq!(p.choices(refresh).iter().map(|c| c.1.as_str()).collect::<Vec<_>>(), ["100 Hz  (best)", "60 Hz"]);
         assert_eq!(p.says_of(refresh, "100"), "100 Hz  (best)");
-        let mut p = panel("falling");
+        let mut p = panel("snow");
         assert_eq!(p.key(Key::Choose), set("snow", "off"));
         // letters of your own
         let mut p = panel("runeframe");
@@ -2742,7 +2750,7 @@ mod tests {
 
     #[test]
     fn the_mouse_reaches_everything() {
-        let mut p = panel("gap between");
+        let mut p = panel("gap between windows");
         let at = |p: &mut Panel, what: Spot, dx: i32| {
             let (r, _) = *p.spots.iter().find(|(_, s)| *s == what).unwrap();
             let (x, y) = (r.loc.x + dx, r.loc.y + r.size.h / 2);
@@ -2765,7 +2773,7 @@ mod tests {
         assert_eq!(at(&mut p, Spot::Page(3), 3), set("gaps", "5"));
         assert!(p.page == 3 && p.query.is_empty());
         // back to what it was at first, and the switches at the top
-        let mut p = panel("gap between");
+        let mut p = panel("gap between windows");
         assert_eq!(at(&mut p, Spot::Reset, 3), None);
         assert!(p.pick.is_none() && p.says.as_ref().is_some_and(|(_, wrong)| !wrong), "there is nothing to do");
         p.config.look.gaps = 3;
@@ -2791,7 +2799,7 @@ mod tests {
 
     #[test]
     fn lists_to_pick_from() {
-        let mut p = panel("windows appear");
+        let mut p = panel("open with");
         p.key(Key::Choose);
         assert!(p.edit.is_none() && p.pick.as_ref().is_some_and(|l| l.at == Some(0) && l.shown.len() == Effect::NAMES.len()));
         assert_eq!((p.key(Key::Move(1)), p.key(Key::Choose)), (None, set("open", "unroll")));
@@ -2848,18 +2856,18 @@ mod tests {
         p.go(PAGES.iter().position(|p| p.name == "Rules").unwrap());
         assert_eq!(p.rows, [Row::Nothing("Everything here is for runesmiths"), Row::Hidden(1)]);
         // by the name of their group, in any order, and lists too
-        for (query, first) in [("pockets", "pocket_at"), ("width pocket", "pocket_wide"), ("float remember", "float_remember")] {
+        for (query, first) in [("pockets", "pocket_at"), ("width pocket", "pocket_wide"), ("pointer size", "cursor_size"), ("do not disturb", "quiet"), ("windows open", "open"), ("float remember", "float_remember")] {
             assert!(matches!(panel(query).rows[0], Row::One(s) if s.key == first), "{query}: {:?}", panel(query).rows);
         }
         let rows = panel("start").rows;
         let add = rows.iter().position(|r| matches!(r, Row::Add(s) if s.key == "start")).unwrap();
-        assert!(matches!((&rows[0], &rows[add + 1], &rows[add + 2]), (Row::Head("Started with the desktop", _), Row::Head("Also found", _), Row::One(_))), "{rows:?}");
+        assert!(matches!((&rows[0], &rows[add + 1], &rows[add + 2]), (Row::Head("Own programs", _), Row::Head("Also found", _), Row::One(_))), "{rows:?}");
         // looking for one tells that there is more
-        let mut p = panel("length of the graph");
+        let mut p = panel("graph length");
         assert_eq!(p.rows, [Row::Nothing("Nothing here has a name like that"), Row::Hidden(1)]);
         assert_eq!((p.at, p.key(Key::Choose)), (1, set("runesmith", "on")));
         // lines get lower without their descriptions
-        let mut p = panel("gap between");
+        let mut p = panel("gap between windows");
         let tall = p.tall(0);
         p.config.descriptions = false;
         assert!(p.tall(0) == ROW && tall > ROW);

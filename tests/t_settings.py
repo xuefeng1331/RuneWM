@@ -119,7 +119,7 @@ def test_panel_by_keyboard(n):
         n.keys("shift", "tab")
     assert "- Open the file" in rows(n) and any(r.startswith("- RuneWM: ") for r in rows(n)), rows(n)
     # what is typed looks for it on every page
-    write(n, "gap between")
+    write(n, "gap between windows")
     assert rows(n)[1] == "* Gap between windows 8", rows(n)
     n.keys("enter"), n.keys("ctrl", "u"), write(n, "17"), n.keys("enter")
     assert "gaps = 17" in saved(n)
@@ -271,7 +271,7 @@ def test_click_away(n):
     x, y, w, h = [int(v) for v in n.raw_line("menu")[2:]]
     # a free place in the window, one outside of it, and the field itself once more
     for away in [(x + w - 14, y + h - 14), (5, 700), None]:
-        mark(n, "Windows appear")
+        mark(n, "Open with")
         press(n, "field")
         assert open_lists(), rows(n)
         n.still()
@@ -293,9 +293,9 @@ def test_pick_from_a_list(n):
     n.keys("super", "comma")
     press(n, "page Animations")
     n.msg("do", "set", "animations", "on")
-    mark(n, "Windows appear")
+    mark(n, "Open with")
     press(n, "field")
-    assert [b for b in buttons(n) if b.startswith("pick")] == ["pick Runecast", "pick unroll", "pick glitch", "pick pop", "pick slide", "pick fade", "pick own shader", "pick off"], buttons(n)
+    assert [b for b in buttons(n) if b.startswith("pick")] == ["pick ᚱᚢᚾᛖᛋ", "pick unroll", "pick glitch", "pick pop", "pick slide", "pick fade", "pick shader", "pick off"], buttons(n)
     n.still()
     press(n, "pick fade")
     assert "open = fade" in saved(n) and not any(r.startswith("list") for r in rows(n)), rows(n)
@@ -305,7 +305,7 @@ def test_pick_from_a_list(n):
     press(n, "page Bar")
     assert "open = fade" in saved(n) and value(n, "Place") == "top", rows(n)
     press(n, "page Animations")
-    mark(n, "Windows appear")
+    mark(n, "Open with")
     n.keys("enter"), write(n, "sl"), n.keys("enter")
     assert "open = slide" in saved(n), saved(n)
     n.keys("enter"), n.keys("esc")

@@ -23,7 +23,7 @@ wouldn't be winter.
 - Habits are always yours: the clock, what's in the bar, which side the buttons are on, shortcuts, programs, keyboard, sound, rules.
 - Take a look off with **The one before**, and everything is as you had it.
 
-Want to be stricter? **What a look may change** has a switch for each kind of thing:
+Want to be stricter? **Putting on a look** has a switch for each kind of thing:
 
 ```
 look_wallpaper = off

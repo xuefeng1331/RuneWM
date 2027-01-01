@@ -49,7 +49,7 @@ impl Ui {
         let (s, signs) = (&self.stats, &self.signs);
         let level = |what: &str, at: Option<(u32, bool)>| at.map_or(what.into(), |(n, muted)| format!("{what} {n}%{}", if muted { ", muted" } else { "" }));
         match part {
-            BarPart::Apps => "All apps".into(),
+            BarPart::Apps => "App menu".into(),
             BarPart::Workspace(ws) => {
                 let here: Vec<String> = wm.wins.iter().filter(|w| w.ws == ws && w.pocket.is_none()).map(|w| fit(&w.name(look), 24)).collect();
                 match here.len() {
@@ -80,11 +80,11 @@ impl Ui {
             },
             BarPart::Brightness => s.light.map_or(String::new(), |n| format!("Brightness {n}%")),
             BarPart::Notifications => match signs.missed { _ if signs.quiet => "Do not disturb".into(), 0 => "No new notifications".into(), 1 => "1 new notification".into(), n => format!("{n} new notifications") },
-            BarPart::Overview => "All workspaces".into(),
+            BarPart::Overview => "Overview".into(),
             BarPart::Tiling => format!("Layout: {}", signs.tiling.1),
-            BarPart::WindowMode => if signs.free { "Free windows" } else { "Tiles" }.into(),
+            BarPart::WindowMode => format!("Window mode: {}", if signs.free { "free" } else { "tiles" }),
             BarPart::Ime => format!("Input method: {}", signs.ime),
-            BarPart::Language => format!("Keyboard: {}", self.language),
+            BarPart::Language => format!("Keyboard layout: {}", self.language),
             BarPart::Control => "Control center".into(),
             BarPart::Settings => "Settings".into(),
             BarPart::Power => "Power".into(),

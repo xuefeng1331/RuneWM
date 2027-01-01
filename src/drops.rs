@@ -498,8 +498,8 @@ impl Rune {
             Page::Order => {
                 let now = c.value("icons_order");
                 let one = |(value, says): (&str, &str)| line(' ', says, if now == value { "now" } else { "" }, Act::Set("icons_order", value.into()));
-                let all = [("own", "Where I put them"), ("name", "By name"), ("kind", "By kind"), ("date", "Newest first"), ("size", "Biggest first")];
-                ("Order of the icons".into(), all.into_iter().map(one).chain([back()]).collect())
+                let all = [("own", "Own order"), ("name", "Name"), ("kind", "Kind"), ("date", "Date"), ("size", "Size")];
+                ("Sort icons by".into(), all.into_iter().map(one).chain([back()]).collect())
             }
             Page::Widgets => {
                 let own = c.widgets.own.iter().enumerate().map(|(i, o)| (Which::Own(i), o.name.as_str(), o.place));
@@ -508,7 +508,7 @@ impl Rune {
                     let on = place != Place::Off;
                     switch(widget_icon(which), name, on, Act::Desk(Do::Widget(which, !on)))
                 }).collect();
-                out.push(switch('\u{f033e}', "Lock their places", c.widgets.fixed, Act::Set("widget_fixed", (!c.widgets.fixed).to_word())));
+                out.push(switch('\u{f033e}', "Lock places", c.widgets.fixed, Act::Set("widget_fixed", (!c.widgets.fixed).to_word())));
                 out.push(back());
                 ("Widgets".into(), out)
             }
@@ -520,7 +520,7 @@ impl Rune {
                     if in_path("wl-paste") {
                         out.push(act('\u{f0192}', "Paste files", Do::Paste));
                     }
-                    out.push(line('\u{f04ba}', "Order of the icons", "more", Act::Desk(Do::Page(Page::Order))));
+                    out.push(line('\u{f04ba}', "Sort icons by", "more", Act::Desk(Do::Page(Page::Order))));
                 }
                 out.push(switch('\u{f003b}', "Icons", c.icons.on, Act::Set("icons", (!c.icons.on).to_word())));
                 out.push(line('\u{f056e}', "Widgets", "more", Act::Desk(Do::Page(Page::Widgets))));
@@ -614,7 +614,7 @@ impl Rune {
         };
         out.extend([
             line('\u{f0156}', "Take it away", "", Act::Desk(Do::Widget(which, false))),
-            switch('\u{f033e}', "Lock their places", fixed, Act::Set("widget_fixed", (!fixed).to_word())),
+            switch('\u{f033e}', "Lock places", fixed, Act::Set("widget_fixed", (!fixed).to_word())),
             line('\u{f056e}', "All widgets", "more", Act::Desk(Do::Page(Page::Widgets))),
             line('\u{f0493}', "Widget settings", "", Act::Page("Desktop")),
         ]);
