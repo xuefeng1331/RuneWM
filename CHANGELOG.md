@@ -14,6 +14,7 @@ Found by living in it for one morning.
 - Fixed: the dock kept its old look after you changed it in the settings. You picked pictures and got letters.
 - Fixed: the input method in the bar only changed when you let go of `Ctrl`. Now it changes when the input method does.
 - Fixed: desktop icons looked through the letters while one workspace turned into another. The letters bring them and take them now.
+- Fixed: a letter could come twice when the PC was busy for a moment.
 - Fixed: the lock screen and the password window vanished at once. Their effect for leaving was there all the time, and nobody ever saw it.
 
 ## 1.3.0 (2027-01-01)

@@ -768,7 +768,13 @@ impl Rune {
     fn start_repeat(&mut self, code: Keycode, held: Held) {
         self.stop_repeat();
         let timer = Timer::from_duration(Duration::from_millis(self.config.repeat_delay as u64));
-        let added = self.handle.insert_source(timer, move |_, _, state| {
+        let mut waited = false;
+        let added = self.handle.insert_source(timer, move |due, _, state| {
+            // after a hiccup the key may be up already, and the news of it is still behind us
+            waited = !waited && due.elapsed() > Duration::from_millis(50);
+            if waited {
+                return TimeoutAction::ToDuration(Duration::from_millis(1));
+            }
             match held.clone() {
                 Held::Menu(key) => state.menu_key(key),
                 Held::Action(action) => state.run(action),
