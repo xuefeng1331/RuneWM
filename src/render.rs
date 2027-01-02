@@ -762,6 +762,7 @@ impl Rune {
         // a screen that shows nothing at all hides everything too
         self.confirm_lock();
         if drew {
+            self.frames += 1;
             self.finish_copies();
         }
         outcome

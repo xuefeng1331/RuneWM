@@ -220,6 +220,8 @@ pub struct Rune {
     /// when the frame left that the monitor hasn't shown yet, and whether somebody looks after it
     pub sent: Option<Duration>,
     pub expects: bool,
+    /// how many were drawn so far
+    pub frames: u64,
     /// when the graphics were started again
     pub renewed: Duration,
     /// Everything in front of the wallpaper is on its way in, or out for good.
@@ -486,7 +488,7 @@ impl Rune {
             login: None,
             seamless: crate::login::handed_over(),
             patience,
-            sent: None,
+            sent: None, frames: 0,
             expects: false,
             renewed: Duration::ZERO,
             curtain: None,

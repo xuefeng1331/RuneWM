@@ -272,6 +272,7 @@ impl Rune {
         // a frame still to come may be the first of an animation
         let more = matches!(self.redraw, crate::render::Redraw::Queued | crate::render::Redraw::Waiting { again: true });
         let _ = writeln!(out, "moving {}", self.moving || more);
+        let _ = writeln!(out, "frames {}", self.frames);
         if !self.mode.is_empty() {
             let _ = writeln!(out, "mode {}", self.mode);
         }
