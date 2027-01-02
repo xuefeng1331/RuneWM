@@ -209,7 +209,7 @@ def test_events(n):
     time.sleep(.3)
     # a title is only text, whatever is in it
     evil = '"$(touch ~/evil)`touch ~/evil`\\'
-    n.app("x", "--rename", evil)
+    n.app("x", "--rename", evil, wait=False)
     n.until(lambda: "title" in names(), "the new title")
     first = next(e for e in events() if e["event"] == "title")
     assert first["window"]["title"] == evil and first["window"]["workspace"] == 1, first
