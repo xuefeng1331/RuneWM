@@ -3,6 +3,15 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.5.2 (2027-01-02)
+
+Apps in a box stay in their box.
+
+- Flatpak apps can't take pictures of the screen, read what you copy elsewhere, type for you, lock the screen or lie on top of everything anymore. They can still ask, as OBS does.
+- `trusted_apps` is the list of Flatpaks that may do it anyway. Fcitx is on it, because somebody has to type your Vietnamese.
+- `runewm msg key` and its friends are for my tests. In a real session they say no now.
+- Fixed: on systems that allow few open files, too many apps at once could end RuneWM. Now only the ones that don't fit are sent away.
+
 ## 1.5.1 (2027-01-02)
 
 Stop means stop.
