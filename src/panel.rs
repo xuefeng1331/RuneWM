@@ -1301,7 +1301,7 @@ impl Panel {
         let field = self.edit.as_ref().map(|e| (self.field_at(), e.lists));
         // its list may lie over something else, but never over the field
         let line = match (&mut self.edit, field) {
-            (Some(edit), Some((r, lists))) => Some(&mut edit.line).filter(|_| r.contains(at) && !(lists && at.0 >= r.loc.x + r.size.w - 3 * CW)),
+            (Some(edit), Some((r, lists))) => (r.contains(at) && !(lists && at.0 >= r.loc.x + r.size.w - 3 * CW)).then_some(&mut edit.line),
             _ if self.pick.is_none() && self.hot == Some(Spot::Search) => {
                 (self.seeks, self.listen) = (true, None);
                 Some(&mut self.query)

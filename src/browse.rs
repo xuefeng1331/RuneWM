@@ -150,7 +150,7 @@ mod tests {
         let mut b = Browse::new("picture", Some(dir.clone()));
         assert_eq!(b.inside, (vec![dir.join("Inside")], vec![dir.join("a.png")]), "nothing from further down, and no other files");
         assert_eq!(b.button(), Some(("+ Add".into(), false)));
-        ["x.png", "y.png", "x.png"].map(|f| b.turn(f));
+        ["x.png", "y.png", "x.png"].iter().for_each(|f| b.turn(f));
         assert_eq!((b.taken.len(), b.button()), (1, Some(("+ Add 1".into(), true))));
         b.go(dir.join("not there"));
         assert!(b.silent && b.inside.1.is_empty());

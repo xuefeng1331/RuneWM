@@ -798,7 +798,7 @@ mod tests {
         // the last row may end early, nothing else may
         assert!(argb(&raw(1, 2, 8, false, vec![0; 11])).is_some());
         for bad in [raw(1, 2, 8, false, vec![0; 10]), raw(-1, 2, 8, false, vec![0; 99]), raw(4, 1, 3, false, vec![0; 99]), raw(9999, 9999, 99999, true, vec![0; 99]), (1, 1, 4, true, 16, 4, vec![0; 99]), (1, 1, i32::MIN, true, 8, 4, vec![0; 99])] {
-            assert!(argb(&bad).is_none(), "{:?}", &bad.0);
+            assert!(argb(&bad).is_none(), "{:?}", bad.0);
         }
         // from the bus to the card
         let value = zbus::Variant::new(raw(2, 1, 6, false, vec![255, 0, 0, 0, 0, 255])).try_to_owned().unwrap();

@@ -62,6 +62,8 @@ tests/run.py settings       # everything with that word in its name
 tests/vm/run.py             # a virtual PC with a monitor of its own, needs QEMU
 ```
 
+GitHub runs the small tests and clippy on every push and pull request. The big ones need a graphics card, so they run on my PC before every version.
+
 A hidden session is a whole RuneWM without a screen. The tests move its mouse, press its keys, open windows and look at the pictures. It has its own home, its own message bus and a few harmless apps, so it can't reach your desktop.
 
 Most of them need `gtk4` with `python-gobject`, and the X11 ones `python-xlib`.

@@ -436,7 +436,7 @@ mod tests {
         // a month of 31 days that begins on a Friday
         let all = weeks(4, 31, Some(3), false);
         assert_eq!(all.len(), 7);
-        assert_eq!(all[1], ("                 1   2   3".trim_end().replacen("                 1", "                 1", 1), Some(6)));
+        assert_eq!(all[1], ("                 1   2   3".into(), Some(6)));
         assert_eq!(all[2], (" 4   5   6   7   8   9  10".into(), None));
         assert_eq!(all[5].0, "25  26  27  28  29  30  31");
         assert!(all[6].0.trim().is_empty());

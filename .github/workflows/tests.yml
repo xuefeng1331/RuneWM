@@ -1,0 +1,31 @@
+# The small tests, and clippy. The big ones need a graphics card and a virtual PC, so they run on mine before every version.
+name: tests
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["wiki/**", "**.md"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  small:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    timeout-minutes: 40
+    steps:
+      - name: what it needs
+        run: pacman -Syu --noconfirm git clang rust pipewire libinput libxkbcommon mesa pam seatd ttf-dejavu ttf-jetbrains-mono-nerd imagemagick librsvg
+      - uses: actions/checkout@v7
+      - name: tests
+        run: |
+          useradd -m builder && chown -R builder: .
+          runuser -u builder -- env HOME=/home/builder cargo test --locked
+      - name: clippy
+        run: runuser -u builder -- env HOME=/home/builder cargo clippy --locked --all-targets -- -D warnings
