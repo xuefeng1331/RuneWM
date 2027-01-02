@@ -151,11 +151,17 @@ There are ten. The bar shows the first five, and more when there are windows on 
 When you click a link in a chat, the browser comes to you or you go to the browser: a window that another app asks for is brought to the front, wherever it is. An app
 can't do that out of nowhere, only right after you clicked or pressed something.
 
+All others have to wait for you. A chat with a new message gets a `!` in its title and a mark in the dock, and the number of its workspace changes color in the bar. `Super+U` takes you there.
+`urgent = off` if you'd rather have your peace.
+
 ## Apps that hang
 
 `Super+Q` asks an app to close. `Super+Shift+Q` doesn't ask. Whatever you typed in there and didn't save is gone, so try the first one first.
 
 A hanging app can't slow down the rest. The desktop doesn't wait for it, and you can still move it, hide it and close it.
+
+If you use a window and its app doesn't react for ten seconds, its title says **Doesn't answer**. Try to close it then, and RuneWM asks whether you want to wait or force it to quit.
+If the app comes back in the meantime, the question goes away by itself. `hang_after = 30` has more patience, and `hang_after = 0` never asks. Big games can take a long nap while they load.
 
 ## With the mouse, in short
 

@@ -210,7 +210,7 @@ workspace_letters = ●●●●●●●●●●
 workspace_letters = web chat code music
 ```
 
-`workspace_colors = #ff9ec4 #ffffff #5a3a4c` 🔨 is the current one, those in use, and the empty ones.
+`workspace_colors = #ff9ec4 #ffffff #5a3a4c` 🔨 is the current one, those in use, and the empty ones. A fourth color is for workspaces where a window wants you.
 
 `workspace_marker` is how the current one is marked: `block`, `line`, `frame`, `letter` or `dots`. It slides over when you go somewhere else. `workspace_empty` is for those without windows: a `dot`, their `letter`, or `hidden`. Whole words are always there, since a name you can't read is no name.
 

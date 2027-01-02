@@ -310,6 +310,8 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | Key | What it does | Values | Usual |
 |---|---|---|---|
 | `window_mode` | **Window mode.** Tiles share the screen as in Hyprland, free ones as in Windows. | `tiles`, `free` | `tiles` |
+| `urgent` | **Mark windows that want you.** In their title, in the bar and in the dock. | `on` or `off` | `on` |
+| `hang_after` 🔨 | **Doesn't answer after.** Then closing a window asks whether to force it. | 0 to 60 seconds; 0 means never | `10` |
 
 ### Tiles
 
@@ -601,7 +603,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 |---|---|---|---|
 | `bar_workspaces` | **Workspaces shown.** The others join when a window is on them. Only counts while `bar` is not `off` and `workspace_empty` is not `hidden`. | 1 to 10 | `5` |
 | `workspace_marker` | **Mark.** For the current workspace; it slides over to the next one. Only counts while `bar` is not `off`. | `block`, `line`, `frame`, `letter`, `dots` | `block` |
-| `workspace_colors` 🔨 | **Workspace colors.** The current one, those in use, and the empty ones. #ff9ec4 #ffffff #5a3a4c. Only counts while `bar` is not `off`. | text | *from the theme* |
+| `workspace_colors` 🔨 | **Workspace colors.** The current one, in use, empty, and those that want you. #ff9ec4 #ffffff #5a3a4c. Only counts while `bar` is not `off`. | text | *from the theme* |
 | `workspace_empty` | **Empty workspaces.** A dot, their letter, or not there; whole words always show. Only counts while `bar` is not `off` and `workspace_marker` is not `dots` or `bar` is not `off` and `workspace_empty` is `hidden`. | `dot`, `letter`, `hidden` | `dot` |
 | `workspace_size` 🔨 | **Workspace width.** More is easier to click on. Only counts while `bar` is not `off`. | 16 to 80 pixels | `26` |
 | `workspace_letters` | **Workspace names.** Ten letters, or names with spaces between. Ideas: `1234567890`, `ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ`, `一二三四五六七八九十`, `ABCDEFGHIJ`, `●●●●●●●●●●`, `web chat code music`. Only counts while `bar` is not `off`. | anything you type | `1234567890` |

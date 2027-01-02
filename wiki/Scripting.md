@@ -44,7 +44,7 @@ WAYLAND_DISPLAY=wayland-1 runewm msg json
   "theme": "yuki",
   "windows": [
     {"id": 1, "app": "kitty", "title": "~", "workspace": 1,
-     "floating": true, "maximized": false, "fullscreen": false, "minimized": false, "top": false,
+     "floating": true, "maximized": false, "fullscreen": false, "minimized": false, "top": false, "urgent": false, "stuck": false,
      "x": 240, "y": 160, "width": 1440, "height": 780, "visible": true, "focused": true, "pocket": null}
   ]
 }
@@ -74,7 +74,8 @@ $ runewm msg events
 | `open`, `close` | a window opens or closes |
 | `focus` | another window is active, or none |
 | `title` | a title changes |
-| `state` | a window floats, is maximized, full screen, hidden or on top, or stops being that |
+| `state` | a window floats, is maximized, full screen, hidden or on top, wants you or doesn't answer, or stops being that |
+| `urgent` | a window wants you to look at it |
 | `move` | a window goes to another workspace |
 | `workspace` | you go to another workspace |
 | `mode` | a [mode](Modes-and-Pockets.md) starts or ends |

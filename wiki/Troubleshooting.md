@@ -119,7 +119,7 @@ RuneWM does that itself, as long as `polkit` is installed and `ask` is `own`, wh
 
 ### A window is stuck
 
-`Super+Q` asks it nicely. If it doesn't answer, `pkill` its name.
+`Super+Q` asks it nicely. If it doesn't answer, RuneWM asks you ten seconds later whether to force it. `Super+Shift+Q` forces it right away.
 
 ## Sharing the screen
 

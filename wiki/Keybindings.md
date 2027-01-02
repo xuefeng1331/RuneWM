@@ -58,6 +58,7 @@ Every shortcut can be changed, on the page **Shortcuts** of the settings or in t
 | Press | To |
 |---|---|
 | `Super+Tab` | back to the workspace you came from |
+| `Super+U` | to the window that wants you |
 | `Super+Shift+PageUp`, `Super+Shift+PageDown` | take the window to the previous or next one |
 | `Super+wheel up`, `Super+wheel down` | previous or next workspace |
 | `Super+1` to `0` | go to that workspace. `0` is the tenth |
@@ -210,6 +211,7 @@ The first line makes the Super key open the app menu, like on other desktops.
 | `taller`, `taller 10` | Make the window taller, by 4 letters or by as many as you say (1 to 100) |
 | `shorter`, `shorter 10` | Make the window shorter, by 4 letters or by as many as you say (1 to 100) |
 | `workspace back` | Go to the workspace before this one |
+| `workspace urgent` | Go to the window that wants you |
 | `workspace next` | Next workspace |
 | `workspace previous` | Previous workspace |
 | `take next` | Take the window to the next workspace |
