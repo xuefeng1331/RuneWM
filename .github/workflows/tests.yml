@@ -42,8 +42,8 @@ jobs:
       - name: what it needs
         run: >
           pacman -Syu --noconfirm git clang rust pipewire libinput libxkbcommon mesa pam seatd ttf-dejavu ttf-jetbrains-mono-nerd noto-fonts-cjk imagemagick librsvg
-          dbus ffmpeg gnome-keyring gst-plugin-pipewire gst-plugins-base gtk3 gtk4 kitty libnotify mpv python-gobject python-xlib wireplumber wl-clipboard
-          xorg-xprop xorg-xwayland
+          dbus fcitx5 fcitx5-bamboo fcitx5-chinese-addons fcitx5-gtk ffmpeg gnome-keyring grim gst-plugin-pipewire gst-plugins-base gtk3 gtk4 kitty libheif libnotify
+          libraw mpv openexr python-cairo python-dbus python-gobject python-xlib slurp wayland-protocols wireplumber wl-clipboard xdg-user-dirs xorg-xprop xorg-xwayland zenity
       - uses: actions/checkout@v7
       - name: build
         run: |
