@@ -87,7 +87,7 @@ mod xwayland;
 use std::{
     error::Error,
     fs::File,
-    os::{fd::IntoRawFd, unix::net::UnixStream},
+    os::{fd::IntoRawFd, unix::{fs::PermissionsExt, net::UnixStream}},
     path::PathBuf,
     process::ExitCode,
     sync::{Mutex, atomic::{AtomicI32, Ordering}},
@@ -176,7 +176,12 @@ pub fn log_path() -> PathBuf {
 /// On the real screen nobody can read what is printed, so it goes to a file. The one before is kept.
 fn log_file() -> Result<File, Box<dyn Error>> {
     let log = log_path();
-    std::fs::create_dir_all(log.parent().unwrap())?;
+    let folder = log.parent().unwrap();
+    std::fs::create_dir_all(folder)?;
+    // it knows the names of windows and programs, and that is nobody else's business
+    if let Err(err) = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)) {
+        eprintln!("runewm: others may look into {}: {err}", folder.display());
+    }
     let _ = std::fs::rename(&log, log.with_extension("old"));
     eprintln!("runewm: writing to {}", log.display());
     Ok(File::create(log)?)
@@ -212,6 +217,12 @@ fn run(place: Place, session: Session) -> Result<(), Box<dyn Error>> {
     // what the login screen says goes to the journal
     if place == Place::Screen && !login {
         log.with_ansi(false).with_writer(Mutex::new(log_file()?)).init();
+        // the reason of a crash belongs there as well, or nobody ever reads it
+        let usual = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |why| {
+            tracing::error!("{why}");
+            usual(why);
+        }));
     } else {
         log.with_writer(std::io::stderr).init();
     }

@@ -157,7 +157,7 @@ impl Rune {
             self.news.started.1 += 1;
             match self.news.started.1 {
                 n if n <= MOST => { self.start(&command, &vars); }
-                n if n == MOST + 1 => warn!("too much happens at once, {command:?} and others are left out"),
+                n if n == MOST + 1 => warn!("too much happens at once, {} and others are left out", crate::state::program(&command)),
                 _ => {}
             }
         }

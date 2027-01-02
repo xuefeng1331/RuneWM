@@ -61,6 +61,11 @@ def test_mouse_and_keys(v):
     until("typing", lambda: typed(v) == ["one"])
     v.key("caps_lock")
     until("the light", lambda: "1" in v.run("cat /sys/class/leds/*capslock/brightness"))
+    # what it writes down is for one person, and not too much of it
+    assert v.run("stat -c %a /run/state/runewm") == "700", v.run("ls -la /run/state")
+    v.msg("exec", "'true very-private'")
+    until("the log", lambda: "starting true" in v.log())
+    assert "very-private" not in v.log(), v.log()
 
 
 def test_other_console(v):

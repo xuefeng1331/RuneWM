@@ -140,4 +140,4 @@ coredumpctl list runewm
 coredumpctl info runewm | head -60
 ```
 
-Look through it before you post it. It can contain names of files and programs.
+Look through it before you post it. It can contain names of files and programs. Since 1.6.0, what a program was started with stays out of it.

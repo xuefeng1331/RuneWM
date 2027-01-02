@@ -112,7 +112,7 @@ impl Rune {
         for command in self.config.start.clone() {
             // only one can do it, and that is us
             if own && crate::config::AGENTS.iter().any(|a| command.contains(a)) {
-                tracing::info!("RuneWM asks for passwords itself, so this doesn't start: {command}");
+                tracing::info!("RuneWM asks for passwords itself, so this doesn't start: {}", crate::state::program(&command));
                 continue;
             }
             self.spawn(&command);

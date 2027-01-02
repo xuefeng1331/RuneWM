@@ -293,6 +293,15 @@ pub fn raise_file_limit() {
     }
 }
 
+/// The program in a shell command, for the log. The rest may be a password or an address, and people send their logs around.
+pub fn program(command: &str) -> &str {
+    let first = command.split_whitespace().next().unwrap_or_default();
+    if first.contains('=') {
+        return "a program with variables of its own";
+    }
+    first.rsplit('/').next().unwrap_or_default().trim_matches(|c: char| !c.is_alphanumeric())
+}
+
 impl Rune {
     pub fn new(
         handle: LoopHandle<'static, Rune>,
@@ -688,7 +697,7 @@ impl Rune {
 
     /// Starts a command with some variables of its own. Tells its number.
     pub fn start(&self, command: &str, vars: &[(&str, String)]) -> Option<i32> {
-        info!("starting {command:?}");
+        info!("starting {}", program(command));
         match self.command("sh").args(["-c", command]).envs(vars.iter().map(|(k, v)| (k, v))).spawn() {
             Ok(mut child) => {
                 let id = child.id() as i32;
@@ -696,7 +705,24 @@ impl Rune {
                 std::thread::spawn(move || child.wait());
                 Some(id)
             }
-            Err(err) => { error!("could not start {command:?}: {err}"); None }
+            Err(err) => { error!("could not start {}: {err}", program(command)); None }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::program;
+
+    #[test]
+    fn only_the_program_gets_into_the_log() {
+        for (command, name) in [
+            ("kitty", "kitty"), ("\"/home/me/.local/bin/g502\" --watch", "g502"), ("curl -u me:secret https://a.b/?token=secret", "curl"),
+            ("systemctl --user start a; echo secret", "systemctl"), ("(sleep 1; secret)", "sleep"), ("", ""), ("  '/opt/my app/run' secret", "my"),
+            ("KEY=\"a secret\" program", "a program with variables of its own"),
+        ] {
+            assert_eq!(program(command), name);
+            assert!(!program(command).contains("secret"));
         }
     }
 }
