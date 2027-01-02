@@ -426,6 +426,8 @@ pub const PAGES: &[Page] = &[
     Page { name: "Windows", icon: '\u{f05b2}', groups: &[
         g("Windows", &[
             s("window_mode", "Window mode", Names(WindowMode::NAMES), "Tiles share the screen as in Hyprland, free ones as in Windows"),
+            s("urgent", "Mark windows that want you", ON, "In their title, in the bar and in the dock"),
+            s("hang_after", "Doesn't answer after", n(0.0, 60.0, 1.0, "s|never"), "Then closing a window asks whether to force it").expert(),
         ]),
         g("Tiles", &[
             s("tiling", "Layout", Names(Tiling::NAMES), "How windows share the screen").when("window_mode=tiles"),
@@ -648,7 +650,7 @@ pub const PAGES: &[Page] = &[
         g("Workspaces and clock", &[
             s("bar_workspaces", "Workspaces shown", n(1.0, 10.0, 1.0, ""), "The others join when a window is on them").when("bar!=off&workspace_empty!=hidden"),
             s("workspace_marker", "Mark", Names(Marker::NAMES), "For the current workspace; it slides over to the next one").when("bar!=off"),
-            s("workspace_colors", "Workspace colors", Text, "The current one, those in use, and the empty ones").empty("from the theme").when("bar!=off").note("#ff9ec4 #ffffff #5a3a4c").expert(),
+            s("workspace_colors", "Workspace colors", Text, "The current one, in use, empty, and those that want you").empty("from the theme").when("bar!=off").note("#ff9ec4 #ffffff #5a3a4c").expert(),
             s("workspace_empty", "Empty workspaces", Names(Empty::NAMES), "A dot, their letter, or not there; whole words always show").when("bar!=off&workspace_marker!=dots||bar!=off&workspace_empty=hidden"),
             s("workspace_size", "Workspace width", n(16.0, 80.0, 2.0, "px"), "More is easier to click on").when("bar!=off").expert(),
             s("workspace_letters", "Workspace names", Ideas(&["1234567890", "ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾ", "一二三四五六七八九十", "ABCDEFGHIJ", "●●●●●●●●●●", "web chat code music"]), "Ten letters, or names with spaces between").when("bar!=off"),

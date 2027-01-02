@@ -71,6 +71,7 @@ super+8 = workspace 8
 super+9 = workspace 9
 super+0 = workspace 10
 super+tab = workspace back
+super+u = workspace urgent
 super+ctrl+1 = dock 1
 super+ctrl+2 = dock 2
 super+ctrl+3 = dock 3
@@ -173,6 +174,7 @@ const WORDS: &[(&str, &str)] = &[
     ("taller", "Make the window taller"),
     ("shorter", "Make the window shorter"),
     ("workspace back", "Go to the workspace before this one"),
+    ("workspace urgent", "Go to the window that wants you"),
     ("workspace next", "Next workspace"),
     ("workspace previous", "Previous workspace"),
     ("take next", "Take the window to the next workspace"),
@@ -523,6 +525,7 @@ pub fn action(text: &str) -> Result<Action, String> {
             .ok_or(format!("snap needs one of {}, got {rest:?}", EDGES.join(", "))),
         "screen" if rest == "off" => return Ok(A::ScreenOff),
         "workspace" if rest == "back" => return Ok(A::Back),
+        "workspace" if rest == "urgent" => return Ok(A::Urgent),
         "workspace" if rest == "next" => return Ok(A::Beside(1)),
         "workspace" if rest == "previous" => return Ok(A::Beside(-1)),
         "wider" => return cells().map(|n| A::Grow(n, 0)),

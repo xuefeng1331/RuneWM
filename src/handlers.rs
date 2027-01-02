@@ -65,7 +65,7 @@ use smithay::{
             kde::decoration::{KdeDecorationHandler, KdeDecorationState},
             wlr_layer::{Layer, LayerSurface as WlrLayerSurface, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState},
             xdg::{
-                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
+                PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData,
                 decoration::XdgDecorationHandler,
                 dialog::XdgDialogHandler,
             },
@@ -537,6 +537,10 @@ impl XdgShellHandler for Rune {
         &mut self.proto.xdg_shell
     }
 
+    fn client_pong(&mut self, client: ShellClient) {
+        self.answered(|w| w.toplevel().is_some_and(|t| t.client() == client));
+    }
+
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         // it gets its size at its first commit, once it has said what it is
         self.wm.waiting.push(Waiting::new(Window::new_wayland_window(surface)));
@@ -722,22 +726,34 @@ impl KdeDecorationHandler for Rune {
 }
 delegate_kde_decoration!(Rune);
 
+/// How long an app may use a token.
+const TOKEN: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A token that nobody clicked for. Its window gets a mark, and nothing else.
+struct OnlyCalls;
+
 impl XdgActivationHandler for Rune {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.proto.activation
     }
     fn token_created(&mut self, _: XdgActivationToken, data: XdgActivationTokenData) -> bool {
-        // only tokens made from a real click or key press count
-        data.serial.is_some_and(|(serial, seat)| {
-            Seat::from_resource(&seat).as_ref() == Some(&self.seat)
+        // only tokens made from a real click or key press bring a window to the front
+        let clicked = data.serial.as_ref().is_some_and(|(serial, seat)| {
+            Seat::from_resource(seat).as_ref() == Some(&self.seat)
                 && self.keyboard.last_enter().is_some_and(|enter| serial.is_no_older_than(&enter))
-        })
+        });
+        if !clicked {
+            data.user_data.insert_if_missing_threadsafe(|| OnlyCalls);
+        }
+        // nobody needs them for longer, or so many of them
+        self.proto.activation.retain_tokens(|_, data| data.timestamp.elapsed() < TOKEN);
+        self.proto.activation.tokens().count() < 200
     }
     fn request_activation(&mut self, _: XdgActivationToken, data: XdgActivationTokenData, surface: WlSurface) {
-        if data.timestamp.elapsed().as_secs() < 10
+        if data.timestamp.elapsed() < TOKEN
             && let Some(id) = self.wm.id_of(&root_of(&surface))
         {
-            self.show(id);
+            if data.user_data.get::<OnlyCalls>().is_some() { self.call(id, true) } else { self.show(id) }
         }
     }
 }

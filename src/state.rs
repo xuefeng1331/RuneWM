@@ -208,6 +208,8 @@ pub struct Rune {
     pub sentry: Option<std::process::ChildStdin>,
     /// programs that need a password
     pub asks: crate::asks::Asks,
+    /// windows that want something, and those that don't answer
+    pub calls: crate::calls::Calls,
     pub logind: Option<crate::logind::Logind>,
     /// only in the login screen
     pub login: Option<crate::login::Login>,
@@ -474,6 +476,7 @@ impl Rune {
             lock: Lock::default(),
             sentry: None,
             asks: Default::default(),
+            calls: Default::default(),
             logind: None,
             login: None,
             seamless: crate::login::handed_over(),

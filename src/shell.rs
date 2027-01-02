@@ -53,6 +53,10 @@ pub struct Win {
     pub used: bool,
     /// the user wants it over everything else, whatever it is
     pub top: bool,
+    /// its app wants the user to look at it, since then
+    pub calls: Option<Duration>,
+    /// its app doesn't answer
+    pub hangs: bool,
     /// percent, if a rule has its own idea of it
     pub opacity: Option<i32>,
     /// Where it is, frame included. Set by `arrange`.
@@ -126,12 +130,13 @@ impl Win {
 
     /// What its frame says.
     pub fn headline(&self, look: &Look) -> String {
+        let sign = if self.hangs { "Doesn't answer: " } else if self.calls.is_some() { "! " } else { "" };
         if look.title_text == "{title}" {
-            return self.name(look);
+            return sign.to_string() + &self.name(look);
         }
         // the title last: what an app calls itself is not ours to fill in
         let ws = (self.ws + 1).to_string();
-        look.title_text.replace("{ws}", &ws).replace("{app}", &self.app_id()).replace("{title}", &self.name(look))
+        sign.to_string() + &look.title_text.replace("{ws}", &ws).replace("{app}", &self.app_id()).replace("{title}", &self.name(look))
     }
 
     /// The app's own area, in pixels.
@@ -765,7 +770,7 @@ impl Rune {
         let look = own.as_deref().unwrap_or(&self.config.look);
         let geo = Geo::of(look);
         let mut win = Win {
-            above: self.stays_above(&window), used: false, top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
+            above: self.stays_above(&window), used: false, calls: None, hangs: false, top: rule.top && floating, opacity: rule.opacity, id, window, ws, floating, maximized: false, fullscreen: false, minimized: false,
             rect: area, place: None, float_rect: None, unsnapped: None, drawn, slack: (0, 0), geo,
             frame: Default::default(), places: Default::default(), trim: Trim::default(), moves: Moves::default(), stretch: false,
             bare, small: Vec::new(), open: (look.opens() != Effect::Off && bare.is_none()).then(|| Run::new(now, look.open_time as u32, look).along(look.open_curve)),
@@ -1143,6 +1148,9 @@ impl Rune {
             if let Some(id) = front.filter(|id| self.wm.recent.last() != Some(id)) {
                 self.wm.recent.retain(|r| *r != id);
                 self.wm.recent.push(id);
+            }
+            if let Some(win) = front.map(|id| self.wm.holder(id)).and_then(|id| self.wm.get_mut(id)) {
+                win.calls = None;
             }
             front.and_then(|id| self.wm.get(id)).filter(ready).map(|w| KeyFocus::Window(w.window.clone()))
         };
@@ -1636,6 +1644,7 @@ impl Rune {
             Some(WindowSurface::X11(x)) => { let _ = x.close(); }
             None => {}
         }
+        self.knock(id, true);
     }
 
     /// The program a window belongs to.
@@ -1803,6 +1812,7 @@ impl Rune {
         self.watch_bar();
         self.watch_dock();
         self.ask_next();
+        self.ask_stuck();
         self.space.refresh();
         self.popups.cleanup();
     }

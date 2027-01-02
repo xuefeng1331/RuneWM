@@ -390,7 +390,7 @@ impl Ui {
                 let mut here: Vec<_> = wm.wins.iter().filter(|w| w.ws == wm.ws && w.listed()).collect();
                 here.sort_by_key(|w| w.id);
                 let on = wm.front();
-                (here.iter().map(|w| Button(BarPart::Window(w.id), w.name(look), if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
+                (here.iter().map(|w| Button(BarPart::Window(w.id), w.name(look), if w.calls.is_some() { t.alert } else if w.minimized { t.dim } else { t.text }, on == Some(w.id))).collect(), None)
             }
             Module::Tray => {
                 // the input method has a part of its own, and two buttons for one thing are one too many
@@ -593,7 +593,8 @@ impl Ui {
         let on_screen = |r: &Px| Px::new(r.loc + strip.loc, r.size);
         self.spots = spots.iter().map(on_screen).zip(groups.iter().flatten().map(|p| p.0)).collect();
 
-        let used: Vec<(usize, bool)> = shown.iter().map(|ws| (*ws, wm.occupied(*ws))).collect();
+        let calls = |ws: usize| wm.wins.iter().any(|w| w.ws == ws && w.calls.is_some());
+        let used: Vec<(usize, bool, bool)> = shown.iter().map(|ws| (*ws, wm.occupied(*ws), calls(*ws))).collect();
         let says: Vec<String> = groups.iter().flatten().flat_map(|p| &p.1).map(|bit| match bit {
             Bit::Text(s, c, _) => format!("{s}{c}"),
             Bit::Icon(ch, c) => format!("{ch}{c}"),
@@ -735,7 +736,7 @@ impl Ui {
                             c.paste(icon, centre.0 - icon.w / 2, centre.1 - icon.h / 2);
                         }
                         Bit::Workspaces => {
-                            for (i, (ws, _)) in used.iter().enumerate() {
+                            for (i, (ws, ..)) in used.iter().enumerate() {
                                 let (r, ws) = (slot(at + i as i32 * ruler.slot, ruler.slot), *ws);
                                 if over == Some(BarPart::Workspace(ws)) {
                                     c.round(r, round, t.raised);
@@ -745,7 +746,7 @@ impl Ui {
                                 }
                             }
                             let own = |n: usize| set.workspace_colors.colours.get(n).map(|_| set.workspace_colors.nth(n));
-                            let (current, busy, empty) = (own(0).unwrap_or(t.accent), own(1).unwrap_or(t.text), own(2).unwrap_or(t.dim));
+                            let (current, busy, empty, wants) = (own(0).unwrap_or(t.accent), own(1).unwrap_or(t.text), own(2).unwrap_or(t.dim), own(3).unwrap_or(t.alert));
                             let chip = slot(at + (chip * ruler.slot as f32).round() as i32, ruler.slot);
                             let (mid, dots) = ((chip.loc.x + chip.size.w / 2, chip.loc.y + chip.size.h / 2), set.marker == Marker::Dots);
                             match set.marker {
@@ -760,7 +761,8 @@ impl Ui {
                                 }
                                 Marker::Letter => {}
                             }
-                            for (i, (ws, used)) in used.iter().enumerate() {
+                            for (i, (ws, used, calls)) in used.iter().enumerate() {
+                                let busy = if *calls { wants } else { busy };
                                 let (r, ws) = (slot(at + i as i32 * ruler.slot, ruler.slot), *ws);
                                 let (x, y) = (r.loc.x + r.size.w / 2, r.loc.y + r.size.h / 2);
                                 let number = look.workspace_name(ws);
@@ -774,7 +776,7 @@ impl Ui {
                                 } else if ws == wm.ws {
                                     c.text(fonts, from.0, from.1, &number, if set.marker == Marker::Block { ink(current) } else { current }, true);
                                 } else if *used {
-                                    c.text(fonts, from.0, from.1, &number, busy, false);
+                                    c.text(fonts, from.0, from.1, &number, busy, *calls);
                                 // a dot in the room for a whole word looks lost
                                 } else if set.empty == Empty::Letter || text_cols(&number) > 2 {
                                     c.text(fonts, from.0, from.1, &number, empty, false);

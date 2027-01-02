@@ -1012,6 +1012,10 @@ pub struct Config {
     pub cursor_hide: f32,
     pub window_mode: WindowMode,
     pub new_tiles: NewTiles,
+    /// whether windows that want the user get a mark
+    pub urgent: bool,
+    /// seconds until an app counts as stuck, 0 for never
+    pub hang_after: i32,
     pub new_place: NewPlace,
     pub plan: Plan,
     /// workspaces that have another one, and which
@@ -1374,6 +1378,8 @@ impl Default for Config {
             cursor_hide: 0.0,
             window_mode: WindowMode::Tiles,
             new_tiles: NewTiles::Auto,
+            urgent: true,
+            hang_after: 10,
             new_place: NewPlace::After,
             plan: Plan::default(),
             plans: Vec::new(),
@@ -1548,7 +1554,7 @@ fields! {
     "title" => look.title, "title_text" => look.title_text,
     "buttons" => look.buttons, "button_text" => look.button_text, "buttons_side" => look.buttons_side,
     "opacity" => look.opacity, "opacity_inactive" => look.opacity_inactive, "darken" => look.dim,
-    "window_mode" => window_mode, "new_tiles" => new_tiles, "tiling" => plan.kind, "main_side" => plan.side, "main_size" => plan.main, "main_count" => plan.count,
+    "window_mode" => window_mode, "urgent" => urgent, "hang_after" => hang_after, "new_tiles" => new_tiles, "tiling" => plan.kind, "main_side" => plan.side, "main_size" => plan.main, "main_count" => plan.count,
     "new_place" => new_place, "alone" => alone, "overview_shows" => overview.shows, "overview_empty" => overview.empty, "overview_paper" => overview.paper, "overview_gap" => overview.gap,
     "overview_columns" => overview.columns, "overview_dim" => overview.dim, "overview_time" => overview.time, "focus_edge" => edge, "mouse_along" => mouse_along, "new_focus" => new_focus, "follow_mouse" => follow_mouse,
     "snap" => snap.on, "snap_distance" => snap.reach,

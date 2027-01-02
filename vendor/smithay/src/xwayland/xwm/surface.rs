@@ -88,6 +88,7 @@ pub(super) type Protocols = Vec<WMProtocol>;
 pub(super) enum WMProtocol {
     TakeFocus,
     DeleteWindow,
+    Ping,
 }
 
 /// https://x.org/releases/X11R7.6/doc/xorg-docs/specs/ICCCM/icccm.html#input_focus
@@ -849,6 +850,7 @@ impl X11Surface {
             .filter_map(|atom| match atom {
                 x if x == self.atoms.WM_TAKE_FOCUS => Some(WMProtocol::TakeFocus),
                 x if x == self.atoms.WM_DELETE_WINDOW => Some(WMProtocol::DeleteWindow),
+                x if x == self.atoms._NET_WM_PING => Some(WMProtocol::Ping),
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -983,6 +985,19 @@ impl X11Surface {
             conn.destroy_window(self.window)?;
         }
         conn.flush()
+    }
+
+    /// runewm: asks the app whether it is still there. Tells whether it knows how to answer.
+    pub fn ping(&self, time: u32) -> Result<bool, ConnectionError> {
+        if !self.state.lock().unwrap().protocols.contains(&WMProtocol::Ping) {
+            return Ok(false);
+        }
+        let conn = self.conn.upgrade().ok_or(ConnectionError::UnknownError)?;
+        let data = [self.atoms._NET_WM_PING, time, self.window, 0, 0];
+        let event = ClientMessageEvent::new(32, self.window, self.atoms.WM_PROTOCOLS, data);
+        conn.send_event(false, self.window, EventMask::NO_EVENT, event)?;
+        conn.flush()?;
+        Ok(true)
     }
 
     /// Get the client PID associated with the X11 window.

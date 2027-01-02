@@ -463,6 +463,8 @@ struct Face<'a> {
     icon_is: i32,
     /// it is open, and has the keyboard
     front: bool,
+    /// one of its windows wants the user
+    calls: bool,
     count: usize,
     /// a rune instead of the icon, while it starts
     rune: Option<char>,
@@ -533,7 +535,7 @@ impl Face<'_> {
             badge(self.count, 0, t.alert, ink(t.alert));
         }
         if set.marks == DockMarks::Number && open > 0 {
-            let (back, front) = if self.front { (t.accent, ink(t.accent)) } else { (t.line, t.text) };
+            let (back, front) = if self.calls { (t.alert, ink(t.alert)) } else if self.front { (t.accent, ink(t.accent)) } else { (t.line, t.text) };
             badge(open, size - 16, back, front);
         }
         c
@@ -545,7 +547,7 @@ impl Face<'_> {
         if open == 0 {
             return;
         }
-        let hue = if self.front { t.accent } else { t.dim };
+        let hue = if self.calls { t.alert } else if self.front { t.accent } else { t.dim };
         // a rectangle in the strip for marks: from where along the icon, how far off it, how long and how thick
         let strip = |along: i32, off: i32, long: i32, thick: i32| match set.at {
             DockAt::Bottom => px(along, size + off, long, thick),
@@ -812,9 +814,10 @@ impl Rune {
             let face = Face {
                 set, look, size, icon, icon_is: dock.icons_are, rune,
                 front: focused.is_some_and(|id| thing.want.windows.contains(&id)),
+                calls: thing.want.windows.iter().any(|id| self.wm.get(*id).is_some_and(|w| w.calls.is_some())),
                 count: if set.counts { said(&self.past, &thing.want) } else { 0 },
             };
-            let key = (look.stamp, size, thing.want.windows.len(), face.front, face.count, rune, icon.map(<[u8]>::len), tile);
+            let key = (look.stamp, size, thing.want.windows.len(), (face.front, face.calls), face.count, rune, icon.map(<[u8]>::len), tile);
             thing.small.show(key, || face.paint(&thing.want, zoom(), &mut self.fonts));
             if grown > 1.0 {
                 thing.big.show(key, || face.paint(&thing.want, real, &mut self.fonts));

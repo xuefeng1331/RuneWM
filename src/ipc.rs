@@ -296,7 +296,7 @@ impl Rune {
             let title: String = w.title().chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
             let flags: Vec<_> = [
                 (w.floating, "floating"), (w.maximized, "maximized"), (w.fullscreen, "fullscreen"),
-                (w.minimized, "minimized"), (w.top, "top"), (w.bare.is_some(), "bare"), (seen.contains(&w.id), "visible"),
+                (w.minimized, "minimized"), (w.top, "top"), (w.bare.is_some(), "bare"), (w.calls.is_some(), "urgent"), (w.hangs, "stuck"), (seen.contains(&w.id), "visible"),
             ].iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect();
             let _ = writeln!(
                 out, "window {} ws={} rect={},{},{},{} area={} content={} drawn={},{} flags={} title={title}",

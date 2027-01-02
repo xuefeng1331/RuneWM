@@ -395,7 +395,7 @@ impl Pen<'_> {
 
         let lit = win.lit.map_or(1.0, |run| run.at(now));
         let info = frame::Info {
-            size: (area.size.w, area.size.h), title: &win.headline(look), tabs: (&win.tabs, win.tabs.iter().position(|(id, _)| *id == win.id).unwrap_or(0)), focused: win.had_focus, maximized: win.maximized, lit, hot,
+            size: (area.size.w, area.size.h), title: &win.headline(look), tabs: (&win.tabs, win.tabs.iter().position(|(id, _)| *id == win.id).unwrap_or(0)), focused: win.had_focus, maximized: win.maximized, wants: win.hangs || win.calls.is_some(), lit, hot,
         };
         win.places = frame::draw(&mut win.frame, &info, look, self.fonts);
         // a shader does its part afterwards

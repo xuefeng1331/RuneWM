@@ -239,6 +239,8 @@ impl XwmHandler for Rune {
         use WmWindowProperty as P;
         match property {
             P::Title | P::Opacity => self.queue_redraw(),
+            // an app that only ever had this off says nothing by it
+            P::Hints => if let Some(id) = self.x11_id(&window) { self.call(id, window.hints().is_some_and(|h| h.urgent)) },
             P::MotifHints => if let Some(id) = self.x11_id(&window) { self.sort_bare(id) },
             P::NormalHints | P::TransientFor | P::WindowType => {
                 if let Some(id) = self.x11_id(&window) {
@@ -286,8 +288,18 @@ impl XwmHandler for Rune {
         };
         // a web page in a game can be a program of its own
         let same = same || self.x11_id(&window).is_some_and(|id| self.is_bare(id) && self.wm.front() == Some(self.wm.holder(id)));
-        if same && let Some(id) = self.x11_id(&window).filter(|id| self.wm.focused() != Some(*id)) {
-            self.show(id);
+        if let Some(id) = self.x11_id(&window).filter(|id| self.wm.focused() != Some(*id)) {
+            if same { self.show(id) } else { self.call(id, true) }
+        }
+    }
+
+    fn pong(&mut self, _: XwmId, window: X11Surface) {
+        self.answered(|w| w.x11_surface() == Some(&window));
+    }
+
+    fn attention_request(&mut self, _: XwmId, window: X11Surface, wants: bool) {
+        if let Some(id) = self.x11_id(&window) {
+            self.call(id, wants);
         }
     }
 

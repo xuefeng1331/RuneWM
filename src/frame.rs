@@ -251,6 +251,8 @@ pub struct Info<'a> {
     pub tabs: (&'a [(u64, String)], usize),
     pub focused: bool,
     pub maximized: bool,
+    /// it wants the user, or doesn't answer; the title says so, too
+    pub wants: bool,
     /// how far the light has come since the focus changed
     pub lit: f32,
     pub hot: Option<Part>,
@@ -532,7 +534,7 @@ fn chips(c: &mut Canvas, info: &Info, look: &Look, fonts: &mut Fonts) {
         Title::Center => ((w - wide) / 2).clamp(from, to - wide),
         _ => from,
     };
-    let (back, front) = title_colours(look, lit);
+    let (back, front) = if info.wants { (Some(t.alert), Some(ink(t.alert))) } else { title_colours(look, lit) };
     c.round(px(x, y, wide, CH), 6, back.unwrap_or(mix(t.surface, t.accent, lit)));
     c.text(fonts, x + CW, y, &title, front.unwrap_or(mix(t.dim, ink(t.accent), lit)), bold(look, info.focused));
 }
@@ -588,7 +590,7 @@ fn written_top(c: &mut Canvas, info: &Info, look: &Look, hue: &dyn Fn(i32, i32) 
     if look.title == Title::Center {
         x = x.max((w / CW - text_cols(&title) - 4) / 2 * CW);
     }
-    let (back, front) = title_colours(look, if info.focused { info.lit } else { 1.0 - info.lit });
+    let (back, front) = if info.wants { (None, Some(t.alert)) } else { title_colours(look, if info.focused { info.lit } else { 1.0 - info.lit }) };
     let x = word(c, x, "[ ", line, t.background, false);
     let x = word(c, x, &title, front.unwrap_or(if info.focused { t.text } else { line }), back.unwrap_or(t.background), bold(look, info.focused));
     word(c, x, " ]", line, t.background, false);
@@ -682,7 +684,7 @@ mod tests {
             for size in [(120, 80), (953, 517)] {
                 let mut pieces = Default::default();
                 for (focused, lit) in [(true, 0.0), (true, 0.4), (false, 1.0)] {
-                    let info = Info { size, title: "雪風 — a rather long title of a window", tabs: (&some[..i % 3 * 4], i % 3), focused, maximized: i % 2 == 0, lit, hot: Some(Part::Close) };
+                    let info = Info { size, title: "雪風 — a rather long title of a window", tabs: (&some[..i % 3 * 4], i % 3), focused, maximized: i % 2 == 0, wants: i % 4 == 0, lit, hot: Some(Part::Close) };
                     draw(&mut pieces, &info, &l, &mut fonts);
                 }
                 let framed = framed(sheet(&l, 200, 100), "a title", None, &l, &mut fonts);

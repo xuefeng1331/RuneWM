@@ -7,8 +7,8 @@ use tracing::warn;
 use crate::state::Rune;
 
 /// What `on` can wait for.
-pub const EVENTS: [&str; 16] = [
-    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "notification", "timer", "quit",
+pub const EVENTS: [&str; 17] = [
+    "open", "close", "focus", "title", "state", "move", "workspace", "mode", "lock", "unlock", "screen", "settings", "share", "notification", "timer", "quit", "urgent",
 ];
 
 /// More programs than this in a second are a mistake, such as two of them answering each other.
@@ -21,8 +21,8 @@ pub struct One {
     pub title: String,
     /// counted from 1
     pub ws: usize,
-    /// floating, maximized, fullscreen, minimized, top
-    pub is: [bool; 5],
+    /// floating, maximized, fullscreen, minimized, top, urgent, stuck
+    pub is: [bool; 7],
 }
 
 /// How things were when we last looked.
@@ -65,9 +65,9 @@ pub fn quote(text: &str) -> String {
 impl One {
     /// The inside of a JSON object.
     pub fn json(&self) -> String {
-        let [floating, maximized, fullscreen, minimized, top] = self.is;
+        let [floating, maximized, fullscreen, minimized, top, urgent, stuck] = self.is;
         format!(
-            "\"id\":{},\"app\":{},\"title\":{},\"workspace\":{},\"floating\":{floating},\"maximized\":{maximized},\"fullscreen\":{fullscreen},\"minimized\":{minimized},\"top\":{top}",
+            "\"id\":{},\"app\":{},\"title\":{},\"workspace\":{},\"floating\":{floating},\"maximized\":{maximized},\"fullscreen\":{fullscreen},\"minimized\":{minimized},\"top\":{top},\"urgent\":{urgent},\"stuck\":{stuck}",
             self.id, quote(&self.app), quote(&self.title), self.ws,
         )
     }
@@ -83,7 +83,7 @@ fn changes(old: &Seen, new: &Seen) -> Vec<(&'static str, Option<One>)> {
             out.push(("open", Some(w.clone())));
             continue;
         };
-        let what = [("title", (&was.title, &was.app) != (&w.title, &w.app)), ("move", was.ws != w.ws), ("state", was.is != w.is)];
+        let what = [("title", (&was.title, &was.app) != (&w.title, &w.app)), ("move", was.ws != w.ws), ("state", was.is != w.is), ("urgent", !was.is[5] && w.is[5])];
         out.extend(what.into_iter().filter(|(_, yes)| *yes).map(|(name, _)| (name, Some(w.clone()))));
     }
     let now = find(new, new.focus);
@@ -98,7 +98,7 @@ fn changes(old: &Seen, new: &Seen) -> Vec<(&'static str, Option<One>)> {
 
 impl Rune {
     pub fn about(&self, w: &crate::shell::Win) -> One {
-        One { id: w.id, app: w.app_id(), title: w.title(), ws: w.ws + 1, is: [w.floating, w.maximized, w.fullscreen, w.minimized, w.top] }
+        One { id: w.id, app: w.app_id(), title: w.title(), ws: w.ws + 1, is: [w.floating, w.maximized, w.fullscreen, w.minimized, w.top, w.calls.is_some(), w.hangs] }
     }
 
     /// From now on this one hears everything.

@@ -206,6 +206,7 @@ mod atoms {
             _NET_WM_STATE_HIDDEN,
             _NET_WM_STATE_FULLSCREEN,
             _NET_WM_STATE_FOCUSED,
+            _NET_WM_STATE_DEMANDS_ATTENTION,
             _NET_SUPPORTING_WM_CHECK,
             _XSETTINGS_SETTINGS,
 
@@ -352,6 +353,14 @@ pub trait XwmHandler {
     /// Window requests to be minimized.
     fn minimize_request(&mut self, xwm: XwmId, window: X11Surface) {
         let _ = (xwm, window);
+    }
+    /// runewm: the app of this window answered a ping.
+    fn pong(&mut self, xwm: XwmId, window: X11Surface) {
+        let _ = (xwm, window);
+    }
+    /// runewm: window wants the user to look at it, or doesn't any more.
+    fn attention_request(&mut self, xwm: XwmId, window: X11Surface, wants: bool) {
+        let _ = (xwm, window, wants);
     }
     /// runewm: window asks to be the active one.
     fn active_window_request(&mut self, xwm: XwmId, window: X11Surface) {
@@ -821,6 +830,8 @@ impl X11Wm {
                 atoms._NET_WM_STATE_FULLSCREEN,
                 atoms._NET_WM_STATE_MODAL,
                 atoms._NET_WM_STATE_FOCUSED,
+                atoms._NET_WM_STATE_DEMANDS_ATTENTION,
+                atoms._NET_WM_PING,
                 atoms._NET_ACTIVE_WINDOW,
                 atoms._NET_WM_MOVERESIZE,
                 atoms._NET_CLIENT_LIST,
@@ -2355,6 +2366,14 @@ where
                         state.active_window_request(xwm_id, surface);
                     }
                 }
+                // runewm: a ping comes back to the root window
+                x if x == xwm.atoms.WM_PROTOCOLS && msg.data.as_data32()[0] == xwm.atoms._NET_WM_PING => {
+                    let window = msg.data.as_data32()[2];
+                    if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == window).cloned() {
+                        drop(_guard);
+                        state.pong(xwm_id, surface);
+                    }
+                }
                 x if x == xwm.atoms.WM_CHANGE_STATE => {
                     let data = msg.data.as_data32();
                     if let Some(surface) = xwm.windows.iter().find(|x| x.window_id() == msg.window).cloned() {
@@ -2412,6 +2431,10 @@ where
                                     }
                                     _ => {}
                                 }
+                            }
+                            // runewm: a third way to ask for the user
+                            actions if actions.contains(&xwm.atoms._NET_WM_STATE_DEMANDS_ATTENTION) => {
+                                state.attention_request(xwm_id, surface, data[0] != 0)
                             }
                             actions if actions.contains(&xwm.atoms._NET_WM_STATE_FULLSCREEN) => {
                                 match data[0] {

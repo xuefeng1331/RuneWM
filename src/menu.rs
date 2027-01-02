@@ -44,6 +44,8 @@ pub enum Kind {
     Clips,
     /// what an app may see of the screen
     Share,
+    /// this window should go, and doesn't answer
+    Hangs(u64),
     /// looks for a picture or a folder
     Choose,
     /// belongs to something in the bar
@@ -667,8 +669,8 @@ impl Menu {
         matches!(self.kind, Kind::Apps | Kind::Clips)
     }
 
-    pub fn share(title: String, items: Vec<Item>, look: &Look, screen: Px, open: Run) -> Self {
-        Self::new(Kind::Share, &title, items, 640, look, screen, open)
+    pub fn question(kind: Kind, title: &str, items: Vec<Item>, look: &Look, screen: Px, open: Run) -> Self {
+        Self::new(kind, title, items, 640, look, screen, open)
     }
 
     pub fn power(look: &Look, screen: Px, open: Run) -> Self {

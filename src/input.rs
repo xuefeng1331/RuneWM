@@ -131,6 +131,8 @@ pub enum Action {
     Go(usize),
     Step(i32),
     Back,
+    /// to the window that called last
+    Urgent,
     Send { ws: usize, follow: bool },
     Vt(i32),
     Apps,
@@ -335,6 +337,7 @@ impl Rune {
             (Action::FocusStep(by), _) => self.focus_step(by),
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
+            (Action::Urgent, _) => self.answer_call(),
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),
@@ -542,7 +545,11 @@ impl Rune {
                 Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
                     let (title, items) = self.share_items();
-                    Menu::share(title, items, look, screen, run)
+                    Menu::question(kind, &title, items, look, screen, run)
+                }
+                Kind::Hangs(id) => {
+                    let (title, items) = self.stuck_items(id);
+                    Menu::question(kind, &title, items, look, screen, run)
                 }
                 Kind::Drop(part) => {
                     self.before_drop(part);
@@ -1069,6 +1076,7 @@ impl Rune {
                 None => {
                     if let Some(id) = this.wm.focused().filter(|_| sym.is_some_and(|s| !s.is_modifier_key())) {
                         this.wm.touch(id);
+                        this.knock(id, false);
                     }
                     FilterResult::Forward
                 }
@@ -1572,6 +1580,7 @@ impl Rune {
             if let Some(id) = self.window_at(&hit) {
                 self.focus(id);
                 self.wm.touch(id);
+                self.knock(id, false);
             } else if let Hit::App(surface, _) = &hit
                 && let Some(layer) = self.layer_of(&crate::handlers::root_of(surface))
                 && layer.can_receive_keyboard_focus()
