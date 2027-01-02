@@ -3,6 +3,15 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.5.1 (2027-01-02)
+
+Stop means stop.
+
+- An app you stopped has to ask again before it sees your screen. Until now it could simply start again.
+- If a shared window is gone, the app has to ask. It used to get another window of the same app.
+- **Remember this** is a switch in the question now, and it's off until you turn it on. Everybody has to ask once more after this update.
+- **Don't share** is the first line of the question. If you were typing when it came, Enter means no. It used to mean your whole screen.
+
 ## 1.5.0 (2027-01-02)
 
 Games with many small windows, such as Wuthering Waves, look the way their makers meant it.
