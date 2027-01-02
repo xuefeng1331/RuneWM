@@ -69,6 +69,7 @@ It isn't a fork. The tiling, the bar, the menus, the settings and the notificati
 | [Modes and Pockets](Modes-and-Pockets.md) | layers of shortcuts, and windows that come when called |
 | [Scripting](Scripting.md) | `runewm msg`, JSON, events |
 | [Hardware](Hardware.md) | NVIDIA, AMD, Intel, more than one card |
+| [Safety](Safety.md) | what RuneWM protects you from, and what it can't |
 | [Next to Hyprland](Next-to-Hyprland.md) | running it beside another desktop |
 | [Performance](Performance.md) | memory, CPU, and what costs how much |
 | [Development](Development.md) | where things are, tests, how to help |
