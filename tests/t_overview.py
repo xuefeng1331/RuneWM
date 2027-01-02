@@ -169,5 +169,8 @@ def test_locking_ends_it(n):
     lock.kill(), lock.wait()
 
 
+test_locking_ends_it.needs = ["hyprlock"]
+
+
 for test in [test_pictures_and_clicks, test_dragging, test_keys, test_meanwhile, test_locking_ends_it]:
     test.nest = dict(config=NEW)

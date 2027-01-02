@@ -216,3 +216,5 @@ def test_other_apps_keep_their_frames(n):
 
 
 test_other_apps_keep_their_frames.nest = dict(config=PLAIN)
+for test in test_on_a_fullscreen_game, test_on_a_game_in_a_window, test_in_free_mode:
+    test.needs = ["winegcc"]

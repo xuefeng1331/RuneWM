@@ -246,6 +246,9 @@ def test_gpu_programs(n):
     assert all(a != b for a, b in zip(one, two)), [a != b for a, b in zip(one, two)]
 
 
+test_gpu_programs.needs = ["mpv", "vkcube", "glxgears", "/dev/dri"]
+
+
 def test_idle(n):
     said = lambda: [l for l in n.log.read_text().splitlines() if l.startswith("idler")]
     n.spawn(["/usr/bin/python3", os.path.join(os.path.dirname(__file__), "copier.py"), "idle"])
@@ -284,6 +287,9 @@ def test_wine(n):
     time.sleep(.5)
     n.keys("tab"), n.keys("enter")
     n.until(lambda: not n.state(), "notepad to close")
+
+
+test_wine.needs = ["winegcc"]
 
 
 HIDE_AND_SEEK = """

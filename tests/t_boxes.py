@@ -130,8 +130,6 @@ def test_boxes_that_are_broken(n):
 
 def test_flatpak_says_so(n):
     """The real thing, if it is there: what OBS would get inside."""
-    if not Path("/var/lib/flatpak/app/com.obsproject.Studio").exists():
-        return print("OBS isn't installed")
     code = r"""
 import os, socket, struct
 s = socket.socket(socket.AF_UNIX)
@@ -149,4 +147,4 @@ for name in data.split(b"\0"):
     assert not HIDDEN & set(out.stdout.split()), HIDDEN & set(out.stdout.split())
 
 
-test_flatpak_says_so.nest = {"beside": True}
+test_flatpak_says_so.nest, test_flatpak_says_so.needs = {"beside": True}, ["/var/lib/flatpak/app/com.obsproject.Studio"]

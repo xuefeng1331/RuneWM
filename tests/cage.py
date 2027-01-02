@@ -22,5 +22,8 @@ def peak():
     """the most memory the whole cage ever had, in MB"""
     with open("/proc/self/cgroup") as own:
         path = own.read().strip().split(":")[-1]
-    with open(f"/sys/fs/cgroup{path}/memory.peak") as most:
-        return int(most.read()) >> 20
+    try:
+        with open(f"/sys/fs/cgroup{path}/memory.peak") as most:
+            return int(most.read()) >> 20
+    except OSError:
+        return 0  # no cage, as on GitHub

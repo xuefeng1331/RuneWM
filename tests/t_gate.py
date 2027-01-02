@@ -284,6 +284,9 @@ def test_other_locks(n):
     assert not gate(n)
 
 
+test_other_locks.needs = ["hyprlock"]
+
+
 def test_by_itself(n):
     """it locks when nobody is there, and for a moment nobody has to type anything"""
     n.until(lambda: gate(n), "the lock", 12)

@@ -87,4 +87,5 @@ def test_browser_stays_logged_in(n):
     assert visit({}, "Hyprland") == "login=yes", "logged out on the way back"
 
 
+test_browser_stays_logged_in.needs = ["chromium"]
 test_browser_stays_logged_in.nest = {"beside": True, "before": before_the_wm}

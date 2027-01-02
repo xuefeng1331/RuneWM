@@ -278,8 +278,6 @@ test_portal_screenshot.nest = {"beside": True}
 
 def test_obs_records(n):
     """The real thing, if it is installed: OBS from Flatpak makes a film of the screen."""
-    if not Path("/var/lib/flatpak/app/com.obsproject.Studio").exists():
-        return print("OBS isn't installed")
     media(n)
     n.kitty("blue")
     n.settle()
@@ -321,4 +319,5 @@ def test_obs_records(n):
     assert abs(r - 0x20) < 12 and abs(g - 0x30) < 12 and abs(b - 0x40) < 12, out
 
 
+test_obs_records.needs = ["/var/lib/flatpak/app/com.obsproject.Studio"]
 test_obs_records.nest = {"beside": True}

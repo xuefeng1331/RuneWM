@@ -192,3 +192,8 @@ def test_trouble(n):
     p = Person(n, "--yes", tty=False)
     assert p.ends() == 1 and "damaged" in p.seen and not p.did(), p.seen
     assert Person(n, "--what").ends() == 2
+
+
+# it refuses to go on without systemd
+for test in test_the_usual_way, test_stop_and_small, test_restart:
+    test.needs = ["/run/systemd/system"]

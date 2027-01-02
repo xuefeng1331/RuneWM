@@ -1,4 +1,5 @@
-# The small tests, and clippy. The big ones need a graphics card and a virtual PC, so they run on mine before every version.
+# The small tests, clippy, and the hidden sessions. Those are drawn by the processor here, as there is no graphics card.
+# What needs a card, a virtual PC or a big program such as Chromium runs on mine before every version.
 name: tests
 on:
   push:
@@ -29,3 +30,29 @@ jobs:
           runuser -u builder -- env HOME=/home/builder cargo test --locked
       - name: clippy
         run: runuser -u builder -- env HOME=/home/builder cargo clippy --locked --all-targets -- -D warnings
+
+  hidden:
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:base-devel
+      # apps share their pictures through it, and there is next to nothing of it otherwise
+      options: --shm-size=2g
+    timeout-minutes: 90
+    steps:
+      - name: what it needs
+        run: >
+          pacman -Syu --noconfirm git clang rust pipewire libinput libxkbcommon mesa pam seatd ttf-dejavu ttf-jetbrains-mono-nerd noto-fonts-cjk imagemagick librsvg
+          dbus ffmpeg gnome-keyring gst-plugin-pipewire gst-plugins-base gtk3 gtk4 kitty libnotify mpv python-gobject python-xlib wireplumber wl-clipboard
+          xorg-xprop xorg-xwayland
+      - uses: actions/checkout@v7
+      - name: build
+        run: |
+          useradd -m builder && chown -R builder: .
+          # systemd makes this one everywhere else, and there are no X11 apps without it
+          mkdir -pm 1777 /tmp/.X11-unix
+          runuser -u builder -- env HOME=/home/builder cargo build --release --locked
+      - name: tests
+        # a slow PC makes impatient tests fail, so those get a second try
+        run: >
+          runuser -u builder -- env HOME=/home/builder RUNEWM=$PWD/target/release/runewm RUNEWM_SOFTWARE=1 RUNEWM_CAGED=1 TESTS_AT_ONCE=3 TESTS_AGAIN=1
+          python3 tests/run.py

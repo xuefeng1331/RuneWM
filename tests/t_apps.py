@@ -254,6 +254,9 @@ def test_lock(n):
     n.hears("a", "down z")
 
 
+test_lock.needs = ["hyprlock"]
+
+
 def test_screenshots(n):
     shutil.copy("/usr/bin/notify-send", n.dir / "bin/notify-send")
     bus_ready(n)
@@ -365,3 +368,6 @@ def test_chromium(n):
     n.until(lambda: not popups(n), "the list to close")
     n.keys("ctrl", "n")
     n.until(lambda: len(n.settle()) == 2, "a second window")
+
+
+test_chromium.needs = ["chromium"]
