@@ -1132,6 +1132,12 @@ A script can use the lines of the window: `runewm msg do set part_media right`. 
 | `start` | **Own programs.** They start together with RuneWM. As many as you like. | can be there many times | Fcitx and a password prompt, if they are installed |
 | `start_apps` | **Apps that ask for it.** Such as a chat with "start at login" turned on. | `on` or `off` | `on` |
 
+### Sandbox
+
+| Key | What it does | Values | Usual |
+|---|---|---|---|
+| `trusted_apps` 🔨 | **Trusted Flatpaks.** They may take pictures of the screen and type; names with commas. | text | `org.fcitx.Fcitx5` |
+
 ### Variables
 
 | Key | What it does | Values | Usual |

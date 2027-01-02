@@ -47,11 +47,11 @@ def text(s):
 
 
 class Client:
-    def __init__(self, rng):
+    def __init__(self, rng, door=None):
         self.rng, self.next, self.objects, self.globals, self.data, self.error = rng, 2, {1: ("wl_display", 1)}, {}, b"", None
         self.serial = 0
         self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
+        self.sock.connect(door or os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"]))
         self.sock.settimeout(1)
         self.registry = self.new("wl_registry", 1)
         self.send(1, 1, struct.pack("I", self.registry))

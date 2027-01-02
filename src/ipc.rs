@@ -127,6 +127,9 @@ impl Rune {
             word.parse::<f64>().ok().filter(|n| n.is_finite()).ok_or(format!("{word:?} is not a number"))
         };
         let time = self.time().as_millis() as u32;
+        if ["key", "motion", "move", "button", "axis", "swipe"].contains(&command) && !matches!(self.backend, Backend::Headless(_)) {
+            return Err(format!("{command} is for tests, and this is a real session"));
+        }
         match command {
             "state" => return Ok(self.describe()),
             "json" => return Ok(self.json()),

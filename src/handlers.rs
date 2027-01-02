@@ -1,13 +1,13 @@
 //! Answers to what apps ask for over Wayland. Window decisions live in `shell.rs`.
 
-use std::{borrow::Cow, os::unix::io::OwnedFd};
+use std::{borrow::Cow, os::unix::io::OwnedFd, sync::Arc};
 
 use smithay::{
     backend::{allocator::dmabuf::Dmabuf, input::KeyState, input::TabletToolDescriptor, renderer::ImportDma},
     delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device, delegate_dmabuf,
     delegate_drm_syncobj, delegate_fractional_scale, delegate_input_method_manager, delegate_kde_decoration,
     delegate_layer_shell, delegate_output, delegate_pointer_constraints, delegate_pointer_gestures,
-    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_shm,
+    delegate_presentation, delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_security_context, delegate_shm,
     delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
     delegate_idle_inhibit, delegate_idle_notify, delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_dialog, delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
@@ -50,6 +50,7 @@ use smithay::{
         idle_notify::{IdleNotifierHandler, IdleNotifierState},
         input_method::{InputMethodHandler, PopupSurface as ImePopup},
         output::OutputHandler,
+        security_context::{SecurityContext, SecurityContextHandler, SecurityContextListenerSource},
         pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint},
         seat::WaylandFocus,
         selection::{
@@ -487,6 +488,25 @@ impl DataControlHandler for Rune {
     }
 }
 delegate_data_control!(Rune);
+
+impl SecurityContextHandler for Rune {
+    /// Flatpak asks for a door of its own for every app, so we know who comes through it.
+    fn context_created(&mut self, door: SecurityContextListenerSource, context: SecurityContext) {
+        let app = context.app_id.unwrap_or_default();
+        let name = app.clone();
+        let added = self.handle.insert_source(door, move |stream, _, state| {
+            let trusted = state.config.trusted_apps.split(',').any(|a| !app.is_empty() && a.trim() == app);
+            let client = ClientState { boxed: true, trusted, ..ClientState::default() };
+            if let Err(err) = state.dh.insert_client(stream, Arc::new(client)) {
+                warn!("could not add {app}: {err}");
+            }
+        });
+        if let Err(err) = added {
+            warn!("no door for the sandbox of {name:?}: {err}");
+        }
+    }
+}
+delegate_security_context!(Rune);
 
 // ---- typing Chinese and Vietnamese (fcitx)
 

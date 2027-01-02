@@ -1,6 +1,6 @@
 //! Everything the WM knows, and how it is set up.
 
-use std::{collections::{HashMap, HashSet, VecDeque}, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
+use std::{collections::{HashMap, HashSet, VecDeque}, fs::File, os::unix::process::CommandExt, path::PathBuf, process::Command, sync::{Arc, OnceLock}, thread::JoinHandle, time::Duration};
 
 use smithay::{
     backend::input::Keycode,
@@ -15,7 +15,7 @@ use smithay::{
         calloop::{Interest, LoopHandle, Mode, RegistrationToken, PostAction, generic::Generic},
         wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode as KdeMode,
         wayland_server::{
-            Display, DisplayHandle,
+            Client, Display, DisplayHandle, ListeningSocket,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::{wl_data_source::WlDataSource, wl_surface::WlSurface},
         },
@@ -33,6 +33,7 @@ use smithay::{
         pointer_gestures::PointerGesturesState,
         presentation::PresentationState,
         relative_pointer::RelativePointerManagerState,
+        security_context::SecurityContextState,
         selection::{
             data_device::DataDeviceState, primary_selection::PrimarySelectionState, wlr_data_control::DataControlState,
         },
@@ -46,7 +47,6 @@ use smithay::{
         session_lock::SessionLockManagerState,
         shm::ShmState,
         single_pixel_buffer::SinglePixelBufferState,
-        socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
         virtual_keyboard::VirtualKeyboardManagerState,
@@ -69,7 +69,18 @@ use crate::{
 #[derive(Debug, Default)]
 pub struct ClientState {
     pub compositor: CompositorClientState,
+    /// it runs in a sandbox, such as Flatpak's
+    pub boxed: bool,
+    /// and the user trusts it anyway
+    pub trusted: bool,
 }
+
+/// Whether it may have what reaches beyond its own windows: pictures of the screen, the clipboard at any time,
+/// typing for the user, the lock, and lying on top of everything.
+fn free(client: &Client) -> bool {
+    client.get_data::<ClientState>().is_none_or(|c| !c.boxed || c.trusted)
+}
+
 impl ClientData for ClientState {
     fn initialized(&self, _: ClientId) {}
     fn disconnected(&self, _: ClientId, _: DisconnectReason) {
@@ -296,12 +307,28 @@ impl Rune {
         let mut fonts = Fonts::load(&config.look.font)?;
         fonts.wear(&config.look);
 
-        let listener = ListeningSocketSource::new_auto()?;
-        let socket = listener.socket_name().to_string_lossy().into_owned();
-        let door = handle.insert_source(listener, |stream, _, state: &mut Rune| {
-            if let Err(err) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
-                warn!("could not add a client: {err}");
+        let listener = ListeningSocket::bind_auto("wayland", 1..33)?;
+        let socket = listener.socket_name().ok_or("the socket has no name")?.to_string_lossy().into_owned();
+        let mut spare = File::open("/dev/null").ok();
+        let door = handle.insert_source(Generic::new(listener, Interest::READ, Mode::Level), move |_, listener, state: &mut Rune| {
+            loop {
+                match listener.accept() {
+                    Ok(Some(stream)) => if let Err(err) = state.dh.insert_client(stream, Arc::new(ClientState::default())) {
+                        warn!("could not add a client: {err}");
+                    },
+                    Ok(None) => break,
+                    Err(err) => {
+                        // too many files are open: with the spare one, whoever waits is let in and sent away, or it would wait forever
+                        if spare.take().is_some() {
+                            warn!("could not let an app in: {err}");
+                            drop(listener.accept());
+                        }
+                        spare = File::open("/dev/null").ok();
+                        break;
+                    }
+                }
             }
+            Ok(PostAction::Continue)
         })?;
         handle.insert_source(Generic::new(display, Interest::READ, Mode::Level), |_, display, state| {
             // SAFETY: the display is never dropped while the loop runs
@@ -325,15 +352,17 @@ impl Rune {
         };
 
         let primary_selection = PrimarySelectionState::new::<Self>(&dh);
-        let data_control = DataControlState::new::<Self, _>(&dh, Some(&primary_selection), |_| true);
+        let data_control = DataControlState::new::<Self, _>(&dh, Some(&primary_selection), free);
         // globals without any state to keep
         TextInputManagerState::new::<Self>(&dh);
-        InputMethodManagerState::new::<Self, _>(&dh, |_| true);
-        VirtualKeyboardManagerState::new::<Self, _>(&dh, |_| true);
+        InputMethodManagerState::new::<Self, _>(&dh, free);
+        VirtualKeyboardManagerState::new::<Self, _>(&dh, free);
+        // whoever came out of a sandbox can't say that others did
+        SecurityContextState::new::<Self, _>(&dh, |client| client.get_data::<ClientState>().is_none_or(|c| !c.boxed));
         RelativePointerManagerState::new::<Self>(&dh);
         PointerConstraintsState::new::<Self>(&dh);
         PointerGesturesState::new::<Self>(&dh);
-        crate::screencopy::offer(&dh);
+        crate::screencopy::offer(&dh, free);
         IdleInhibitManagerState::new::<Self>(&dh);
         XWaylandKeyboardGrabState::new::<Self>(&dh);
 
@@ -342,7 +371,7 @@ impl Rune {
             shm: ShmState::new::<Self>(&dh, vec![]),
             xdg_shell: XdgShellState::new::<Self>(&dh),
             _dialog: XdgDialogState::new::<Self>(&dh),
-            layer_shell: WlrLayerShellState::new::<Self>(&dh),
+            layer_shell: WlrLayerShellState::new_with_filter::<Self, _>(&dh, free),
             data_device: DataDeviceState::new::<Self>(&dh),
             primary_selection,
             data_control,
@@ -352,7 +381,7 @@ impl Rune {
             dmabuf: DmabufState::new(),
             dmabuf_global: None,
             syncobj: None,
-            lock: SessionLockManagerState::new::<Self, _>(&dh, |_| true),
+            lock: SessionLockManagerState::new::<Self, _>(&dh, free),
             xwayland_shell: XWaylandShellState::new::<Self>(&dh),
             idle: IdleNotifierState::new(&dh, handle.clone()),
             _rest: (

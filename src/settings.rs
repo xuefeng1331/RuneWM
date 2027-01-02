@@ -1089,6 +1089,9 @@ pub const PAGES: &[Page] = &[
             s("start", "Own programs", Lines, "They start together with RuneWM").note("as many as you like"),
             s("start_apps", "Apps that ask for it", ON, "Such as a chat with \"start at login\" turned on"),
         ]),
+        g("Sandbox", &[
+            s("trusted_apps", "Trusted Flatpaks", Text, "They may take pictures of the screen and type; names with commas").expert(),
+        ]),
         g("Variables", &[
             s("env", "Variables", Lines, "NAME=value, for everything that is started from here").expert().note("such as EDITOR=nano"),
         ]),

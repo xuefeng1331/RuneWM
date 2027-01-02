@@ -250,6 +250,9 @@ def test_screen_settings(v):
 
     first = size()
     assert first == (1280, 800), first
+    # whoever is logged in for real doesn't get typed for
+    for word in ("key 30 1", "motion 5 5", "button 272 1", "axis 1", "swipe begin 3"):
+        assert "is for tests" in v.msg(f"{word} 2>&1"), word
     plain = "wallpaper = plain\\nanimations = off\\nbackground = #c0c0c0\\n"
     settings(plain)
     until("the plain desktop", lambda: dot(640, 700) == (0xc0,) * 3)

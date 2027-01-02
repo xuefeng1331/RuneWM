@@ -45,7 +45,8 @@ impl EventSource for SecurityContextListenerSource {
         token: Token,
         mut callback: F,
     ) -> io::Result<PostAction> {
-        self.listen_fd.process_events(readiness, token, |_, socket| {
+        // runewm: a door that doesn't work is closed, an error given on from here would end the program
+        let listened = self.listen_fd.process_events(readiness, token, |_, socket| {
             loop {
                 match socket.accept() {
                     Ok((stream, _)) => callback(stream, &mut ()),
@@ -58,7 +59,11 @@ impl EventSource for SecurityContextListenerSource {
                 }
             }
             Ok(PostAction::Continue)
-        })?;
+        });
+        if let Err(err) = listened {
+            tracing::warn!("the door of a sandbox doesn't work: {err}");
+            return Ok(PostAction::Remove);
+        }
 
         self.close_fd
             .process_events(readiness, token, |_, _fd| Ok(PostAction::Remove))

@@ -51,7 +51,26 @@ env = _JAVA_AWT_WM_NONREPARENTING=1
 
 ## Flatpak
 
-Works. When RuneWM runs next to another desktop, file dialogs of Flatpak apps stay with the other one. If you logged in to RuneWM, there is nothing to think about.
+Works, and Flatpak apps stay in their box. RuneWM knows which windows come out of a sandbox, and such an app can't
+
+- take pictures of the screen behind your back. It has to ask, like OBS does.
+- read what you copy while you're in another window
+- type for you, or press your shortcuts
+- lock the screen, or lie on top of everything
+
+Everything else is as before: windows, copy and paste, file dialogs, games. An app that isn't from Flatpak isn't in a box, and may do all of this.
+
+Apps that use the old X11 share one box. They can see each other's windows and what you type in them. That's how X11 was made, and RuneWM can't change it.
+
+Sometimes that's the job. An input method has to type, so Fcitx from Flatpak is allowed to. For others there is a list, in the settings with Runesmith turned on under **Programs**, or in the file:
+
+```
+trusted_apps = org.fcitx.Fcitx5, org.example.Screenshots
+```
+
+It counts for apps that start after that. `flatpak list` shows the names.
+
+When RuneWM runs next to another desktop, file dialogs of Flatpak apps stay with the other one. If you logged in to RuneWM, there is nothing to think about.
 
 ## Passwords
 

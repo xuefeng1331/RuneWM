@@ -32,16 +32,23 @@ pub struct Waiting {
     buffer: WlBuffer,
 }
 
-pub fn offer(dh: &DisplayHandle) {
-    dh.create_global::<Rune, ZwlrScreencopyManagerV1, _>(3, ());
+/// Who gets to know that we have it.
+type Who = fn(&Client) -> bool;
+
+pub fn offer(dh: &DisplayHandle, who: Who) {
+    dh.create_global::<Rune, ZwlrScreencopyManagerV1, _>(3, who);
 }
 
-impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Rune {
+impl GlobalDispatch<ZwlrScreencopyManagerV1, Who> for Rune {
     fn bind(
-        _: &mut Self, _: &DisplayHandle, _: &Client, manager: New<ZwlrScreencopyManagerV1>, _: &(),
+        _: &mut Self, _: &DisplayHandle, _: &Client, manager: New<ZwlrScreencopyManagerV1>, _: &Who,
         init: &mut DataInit<'_, Self>,
     ) {
         init.init(manager, ());
+    }
+
+    fn can_view(client: Client, who: &Who) -> bool {
+        who(&client)
     }
 }
 
