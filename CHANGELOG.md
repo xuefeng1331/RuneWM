@@ -3,6 +3,15 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.6.2 (2027-01-02)
+
+The graphics card can have a bad day.
+
+- If the card is reset, RuneWM builds everything again and goes on, windows included. I could only test that by asking for it, as no card here wanted to crash.
+- After sleep, everything is drawn from scratch. With a card that forgets its pictures, the screen stayed black.
+- If a frame never gets to the monitor, RuneWM tries again after two seconds instead of waiting forever.
+- `Super+Ctrl+Shift+B` starts the graphics again by hand, for garbage on the screen.
+
 ## 1.6.1 (2027-01-02)
 
 Windows that need you.
