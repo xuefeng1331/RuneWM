@@ -3,6 +3,15 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.7.0 (2027-01-02)
+
+The end of a round about things that go wrong, and about speed. Nothing new to click here, but two old bugs are gone.
+
+- When a GTK 4 app crashed or got killed, RuneWM could keep the last picture of its windows until you logged out. That only hit apps that draw without the graphics card, and windows you close yourself were always fine. Now nothing stays behind, and a test ends every kind of window the hard way to make sure.
+- If you pulled something out of a slow app and let go too early, the app never heard that the drag was over and could wait forever. Now it gets its answer.
+- New tests measure how long a frame takes with 1, 50 and 100 windows, what happens while nobody does anything, and the memory. If something gets clearly slower, I'll know before you do.
+- The hidden sessions are tested on GitHub now, too, on every change.
+
 ## 1.6.4 (2027-01-02)
 
 I put a stopwatch on everything you can open.
