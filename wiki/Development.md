@@ -62,11 +62,15 @@ tests/run.py settings       # everything with that word in its name
 tests/vm/run.py             # a virtual PC with a monitor of its own, needs QEMU
 ```
 
-GitHub runs the small tests and clippy on every push and pull request. The big ones need a graphics card, so they run on my PC before every version.
+GitHub runs the small tests, clippy and the hidden sessions on every push and pull request. It has no graphics card, so Mesa draws everything with the processor there. What needs
+a real card, a virtual PC or a big program such as Chromium runs on my PC before every version.
+
+`tests/run.py t_speed` measures how long frames take with 1, 50 and 100 windows, what RuneWM does while nobody touches anything, and its memory. It fails if a number gets
+about twice as bad as it was. Do that one with `RUNEWM=target/release/runewm`, and with nothing else running.
 
 A hidden session is a whole RuneWM without a screen. The tests move its mouse, press its keys, open windows and look at the pictures. It has its own home, its own message bus and a few harmless apps, so it can't reach your desktop.
 
-Most of them need `gtk4` with `python-gobject`, and the X11 ones `python-xlib`.
+Most of them need `gtk4` with `python-gobject`, and the X11 ones `python-xlib`. A test that needs a program you don't have is skipped, and it says so.
 
 **About memory:** all hidden tests together need about 3 GB, and `systemd-run` stops them at 5. The last line of a run says how much it was. Tests that misbehave on purpose, like windows
 as big as a football field, only run in the virtual PC. Whatever a test started ends together with it. If you write a nasty one, put it in there, too.
