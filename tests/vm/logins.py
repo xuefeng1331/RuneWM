@@ -1,13 +1,7 @@
 """The login manager, on a virtual PC with a real systemd. Tess and Ann have accounts there, and the password is "runes"."""
 import time
 
-
-def until(what, check, seconds=10):
-    end = time.time() + seconds
-    while not (got := check()):
-        assert time.time() < end, f"waited {seconds} s for {what}"
-        time.sleep(.05)
-    return got
+from vm import until
 
 
 def front(v):
@@ -37,7 +31,7 @@ def login_screen(v, seconds=15):
 def inside(v, who, seconds=15):
     until(f"the desktop of {who}", lambda: "screen" in talk(v, who, "state") and front(v) != "tty1", seconds)
     # the login screen has done its job
-    until("the login screen to end", lambda: not v.run("pgrep -u runewm-login -x runewm"), 20)
+    until("the login screen to end", lambda: not v.run("pgrep -u runewm-login -x runewm"))
 
 
 def bright(v):
@@ -123,7 +117,7 @@ def test_broken_desktop(v):
     until("the broken one", lambda: comes(v)[1] == "broken")
     v.type("runes\n")
     assert film(v, 2.5) > 5, "it was black for a moment"
-    until("the reason", lambda: gate(v) and len(gate(v)) > 2 and "closed right away" in gate(v)[2], 15)
+    until("the reason", lambda: gate(v) and len(gate(v)) > 2 and "closed right away" in gate(v)[2])
     login_screen(v)
     # the other one still works
     v.key("tab"), v.key("ret"), time.sleep(.3), v.key("down"), v.key("ret")
@@ -255,7 +249,7 @@ def test_crashes(v):
     # the service itself: whoever is working doesn't notice
     pid, vt = v.run("pgrep -u tess -x runewm"), front(v)
     v.run("systemctl kill -s KILL runewm-login")
-    until("the service", lambda: "is on console" in said(v), 15)
+    until("the service", lambda: "is on console" in said(v))
     time.sleep(1)
     assert front(v) == vt and v.run("pgrep -u tess -x runewm") == pid
     # the new one doesn't know her, and still brings her back
@@ -290,7 +284,7 @@ def test_hanging_desktop(v):
     until("its console", lambda: front(v) == "tty2")
     time.sleep(1)
     v.key("ctrl", "alt", "f1")
-    until("the way back", lambda: front(v) == "tty1", 15)
+    until("the way back", lambda: front(v) == "tty1")
     login_screen(v, 25)
 
 
@@ -298,7 +292,7 @@ def test_gives_up(v):
     """nothing works at all: then the text console is there"""
     login_screen(v)
     v.run("systemctl stop runewm-login; rm /usr/bin/runewm; ln -s /usr/bin/false /usr/bin/runewm; systemctl start runewm-login")
-    until("the text console", lambda: v.run("systemctl is-active getty@tty1") == "active", 30)
+    until("the text console", lambda: v.run("systemctl is-active getty@tty1") == "active")
     assert "again and again" in said(v)
     until("a login on it", lambda: "login:" in v.run("cat /dev/vcs1"))
 
@@ -357,10 +351,10 @@ def test_a_program_asks(v):
     want("/run/first")
     assert "/usr/bin/touch /run/first" in state() and "asking-by asked by pkexec" in state(), state()
     v.type("wrong\n")
-    until("no", lambda: says()[0] == "wrong", 15)
+    until("no", lambda: says()[0] == "wrong")
     assert not v.run("ls /run/first 2>/dev/null")
     v.type("runes\n")
-    until("it to happen", lambda: v.run("ls /run/first 2>/dev/null"), 15)
+    until("it to happen", lambda: v.run("ls /run/first 2>/dev/null"))
     until("the desktop", lambda: "asking" not in state())
     # one that is left is not a wrong password: five of them would lock the account
     tries = lambda: v.run("faillock --user tess | grep -c V").strip()
@@ -372,7 +366,7 @@ def test_a_program_asks(v):
     time.sleep(3)
     assert not v.run("ls /run/no* 2>/dev/null") and tries() == before, (before, tries(), v.run("faillock --user tess"))
     want("/run/last"), v.type("runes\n")
-    until("it to happen", lambda: v.run("ls /run/last 2>/dev/null"), 15)
+    until("it to happen", lambda: v.run("ls /run/last 2>/dev/null"))
     fine(v)
 
 
@@ -389,7 +383,7 @@ def nap(v, how=None):
     v.run("echo devices > /sys/power/pm_test; echo 1 > /sys/module/suspend/parameters/pm_test_delay; echo s2idle > /sys/power/mem_sleep")
     before = v.run("cat /sys/power/suspend_stats/success")
     how() if how else v.run("systemctl suspend")
-    until("waking up", lambda: v.run("cat /sys/power/suspend_stats/success") != before, 25)
+    until("waking up", lambda: v.run("cat /sys/power/suspend_stats/success") != before)
 
 
 def test_sleep(v):
@@ -417,7 +411,7 @@ def test_sleep(v):
     assert locked(), "the desktop can be seen after waking up"
     until("the lock screen", lambda: bright(v) > 10)
     v.type("runes\n")
-    until("the desktop", lambda: not locked(), 15)
+    until("the desktop", lambda: not locked())
     works("sleep")
     talk(v, "tess", "do set lock_sleep off")
     for _ in range(2):
@@ -445,7 +439,7 @@ def test_lid_sleeps(v):
     does("lid", 0)
     until("the lock screen", lambda: bright(v) > 10)
     v.type("runes\n")
-    until("the desktop", lambda: not locked() and lit(v), 15)
+    until("the desktop", lambda: not locked() and lit(v))
 
 
 test_lid_sleeps.pc = dict(sleeps=True)
@@ -458,7 +452,7 @@ def test_power_off(v):
     time.sleep(.3)
     assert gate(v)[0] == "waiting"
     v.button(True), v.button(False)
-    until("it to be off", lambda: v.p.poll() is not None, 25)
+    until("it to be off", lambda: v.p.poll() is not None)
     v.off = True
 
 

@@ -81,3 +81,12 @@ class VM:
     def __exit__(self, *_):
         if self.p.poll() is None: os.killpg(self.p.pid, signal.SIGKILL); self.p.wait()
         shutil.rmtree(self.d, ignore_errors=True)
+
+
+def until(what, check, seconds=30):
+    """a long time, as the PC may have other things to do; nothing waits longer than it has to"""
+    end = time.time() + seconds
+    while not (got := check()):
+        assert time.time() < end, f"waited {seconds} s for {what}"
+        time.sleep(.05)
+    return got

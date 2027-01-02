@@ -10,14 +10,6 @@ def plug(v, on):
     v.run(f"echo {'detect' if on else 'off'} > {PORT}; udevadm trigger --action=change /sys/class/drm/card0")
 
 
-def until(what, check, seconds=10):
-    end = time.time() + seconds
-    while not (got := check()):
-        assert time.time() < end, f"waited {seconds} s for {what}"
-        time.sleep(.1)
-    return got
-
-
 def ppm(v):
     v.qmp("screendump", filename=str(v.d / "s.ppm"))
     raw = (v.d / "s.ppm").read_bytes().split(b"\n", 3)
@@ -211,7 +203,7 @@ def test_battery(v):
 
 def still_ours(v, what):
     """it draws, hears the keyboard, and has its window"""
-    until(f"the picture after {what}", lambda: ours(v), 15)
+    until(f"the picture after {what}", lambda: ours(v))
     count = len(typed(v))
     v.type("on\n")
     until(f"typing after {what}", lambda: len(typed(v)) == count + 1)
@@ -304,7 +296,7 @@ def test_crash_while_locked(v):
             assert v.run("pgrep -x lock-sentry"), "nobody looks after the console"
             if not lock:
                 v.type("runes\n")
-                until("the desktop again", lambda: "gate " not in v.msg("state"), 15)
+                until("the desktop again", lambda: "gate " not in v.msg("state"))
             else:
                 v.key("ctrl", "alt", "backspace"), time.sleep(.3)
                 assert v.run("pgrep -x runewm"), "the shortcut for leaving works while it is locked"
@@ -407,7 +399,7 @@ def test_fuzz_x11(v):
         print(said, "| it uses", v.run("ps -o rss= -p $(pgrep -x runewm)").strip(), "kB | Xwayland gone", v.log().count("Xwayland is gone"), "times |", v.run("dmesg | grep -c 'Out of memory'"), "times out of memory")
         assert "X11 apps did" in said or v.run("dmesg | grep 'Killed process.*python'"), said
         assert v.run("pgrep -x runewm") and "screen" in v.msg("state"), "RuneWM died"
-    until("the others to go", lambda: "\nwindow " not in v.msg("state"), 10)
+    until("the others to go", lambda: "\nwindow " not in v.msg("state"))
     assert ours(v), "nothing on the screen"
 
 
@@ -567,13 +559,13 @@ def test_lock_for_real(v):
     v.key("meta_l", "l")
     until("the lock", gate)
     v.type("wrong\n")
-    until("no", lambda: gate()[0] == "wrong", 15)
+    until("no", lambda: gate()[0] == "wrong")
     assert not v.run("cat /run/user/0/runewm-*.sock 2>/dev/null; pgrep -af ask-pam | grep -c wrong").strip("0 \n"), "the password can be seen from outside"
     # another console and back: still locked
     v.run("chvt 2"), time.sleep(.5), v.run("chvt 3"), time.sleep(.5)
     assert gate(), "it isn't locked anymore"
     v.type("runes\n")
-    until("the desktop", lambda: not gate(), 15)
+    until("the desktop", lambda: not gate())
     until("a picture", lambda: ours(v))
     # and somebody who isn't root, with the helper alone
     ask = lambda words: v.run(f"printf '{words}\\n' | setpriv --reuid 1000 --regid 1000 --clear-groups env -i PATH=/usr/bin {BIN} --ask-pam")

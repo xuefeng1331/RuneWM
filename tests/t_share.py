@@ -26,7 +26,7 @@ def ask(n, name, kinds=3, cursor=1, token=None):
 
 
 def choose(n, text):
-    row = n.until(lambda: next((r for r in n.menu() if text in r[2]), None), f"{text!r} on offer", 15)
+    row = n.until(lambda: next((r for r in n.menu() if text in r[2]), None), f"{text!r} on offer", 40)
     n.click(row[0], row[1])
 
 

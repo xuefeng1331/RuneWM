@@ -204,6 +204,8 @@ def test_weather(n):
     n.until(lambda: len(asked(n)) == 4 and "temperature_unit=fahrenheit&wind_speed_unit=mph" in asked(n)[3], "miles")
     # an old answer is shown while there is no internet
     cache = next(home(n).rglob("runewm/weather"))
+    # the answer comes a moment after the question, and would make it new again
+    n.until(lambda: cache.read_text().startswith("hanoi\tfahrenheit"), "the answer")
     os.utime(cache, (time.time() - 3 * 3600,) * 2)
     (home(n) / "offline").write_text("")
     do(n, "set", "widget_weather", "off"), do(n, "set", "widget_weather", "topright")
