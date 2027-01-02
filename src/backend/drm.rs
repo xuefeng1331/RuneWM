@@ -177,6 +177,13 @@ fn take_card(session: &mut LibSeatSession, card: &Path, flags: OFlags) -> Result
     }
 }
 
+fn new_renderer(display: &EGLDisplay) -> Result<GlesRenderer, Box<dyn Error>> {
+    // not every driver lets anybody go first
+    let context = EGLContext::new_with_priority(display, ContextPriority::High).or_else(|_| EGLContext::new(display))?;
+    // SAFETY: the context was made just now, and is only used on this thread
+    Ok(unsafe { GlesRenderer::new(context)? })
+}
+
 impl Drm {
     pub fn new(handle: &LoopHandle<'static, Rune>) -> Result<Self, Box<dyn Error>> {
         let mut tries = 0;
@@ -225,11 +232,8 @@ impl Drm {
             .ok()
             .flatten()
             .unwrap_or(DrmNode::from_file(&fd)?);
-        // not every driver lets anybody go first
-        let context = EGLContext::new_with_priority(&display, ContextPriority::High).or_else(|_| EGLContext::new(&display))?;
-        let formats = context.dmabuf_render_formats().clone();
-        // SAFETY: as above
-        let renderer = unsafe { GlesRenderer::new(context)? };
+        let renderer = new_renderer(&display)?;
+        let formats = renderer.egl_context().dmabuf_render_formats().clone();
 
         let manager = DrmOutputManager::new(
             device,
@@ -300,19 +304,12 @@ impl Drm {
                 if libinput.resume().is_err() {
                     error!("can't open the keyboard and mouse again");
                 }
-                if let Backend::Drm(drm) = &mut state.backend {
-                    if let Err(err) = drm.manager.activate(false) {
-                        error!("can't take the screen back: {err}");
-                    }
-                    // what was on its way to the screen when we left may never have arrived
-                    if let Some(screen) = &mut drm.screen {
-                        let _ = screen.output.frame_submitted();
-                        screen.since = state.clock.now().into();
-                    }
-                    drm.forget_frames();
+                if let Backend::Drm(drm) = &mut state.backend
+                    && let Err(err) = drm.manager.activate(false)
+                {
+                    error!("can't take the screen back: {err}");
                 }
-                state.find_monitor();
-                state.touched();
+                state.back_on_screen();
             }
         }).map_err(|err| err.error)?;
 
@@ -476,9 +473,12 @@ impl Drm {
                 true
             }
             Err(err) => {
+                let why = if let FrameError::DrmError(DrmError::Access(err)) = &err { Some(err.source.kind()) } else { None };
                 // the kernel gives the screen to another console a moment before we hear of it
-                let taken = matches!(&err, FrameError::DrmError(DrmError::Access(err)) if err.source.kind() == ErrorKind::PermissionDenied);
-                if !taken {
+                let taken = why == Some(ErrorKind::PermissionDenied);
+                // the frame from before the sleep is still on its way after all
+                let busy = why == Some(ErrorKind::ResourceBusy) && Duration::from(Clock::<Monotonic>::new().now()) < screen.since + Duration::from_secs(1);
+                if !taken && !busy {
                     self.complain("the screen didn't take the frame", err);
                     // what the one before left doesn't go together with ours, so everything off once, and again
                     if std::mem::take(&mut self.fresh)
@@ -504,6 +504,27 @@ impl Drm {
                 }
             });
         }
+    }
+
+    /// What was on its way to the screen may never arrive, and nobody knows what is on it. False if it isn't ours now.
+    pub fn start_over(&mut self) -> bool {
+        if !self.manager.device().is_active() {
+            return false;
+        }
+        if let Some(screen) = &mut self.screen {
+            let _ = screen.output.frame_submitted();
+            screen.since = Clock::<Monotonic>::new().now().into();
+        }
+        self.forget_frames();
+        true
+    }
+
+    /// The card was reset, and everything on it is gone.
+    pub fn renew(&mut self) -> Result<(), Box<dyn Error>> {
+        let display = self.renderer.egl_context().display().clone();
+        self.renderer = new_renderer(&display)?;
+        self.forget_frames();
+        Ok(())
     }
 
     /// The next frame turns it on again.

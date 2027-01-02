@@ -118,6 +118,7 @@ pause = player play-pause
 next = player next
 previous = player previous
 stop = player stop
+super+ctrl+shift+b = graphics
 ctrl+alt+backspace = quit
 super+click = drag
 super+rightclick = stretch
@@ -201,6 +202,7 @@ const WORDS: &[(&str, &str)] = &[
     ("notes click", "Do what the newest notification is about"),
     ("notes list", "Show the notifications you missed"),
     ("quiet", "Do not disturb, on or off"),
+    ("graphics", "Start the graphics again"),
     ("quit", "Quit RuneWM"),
     ("user", "Let somebody else log in"),
 ];
@@ -606,6 +608,7 @@ pub fn action(text: &str) -> Result<Action, String> {
         "settings" => return crate::settings::PAGES.iter().find(|p| p.name.eq_ignore_ascii_case(rest)).map(|p| A::Page(p.name))
             .ok_or_else(|| format!("settings has the pages {}, got {rest:?}", crate::settings::PAGES.iter().map(|p| p.name.to_lowercase()).collect::<Vec<_>>().join(", "))),
         "lock" => A::Lock,
+        "graphics" => A::Graphics,
         "mute" => A::Mute,
         "mic" => A::MuteMic,
         "look" if rest.is_empty() => return Err("look needs the name of one, or next, back or save and a name".into()),

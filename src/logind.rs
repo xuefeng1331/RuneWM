@@ -130,7 +130,7 @@ impl Rune {
             News::Unlock => self.unlock_own(),
             News::Hold(hold) => if let Some(logind) = self.logind.as_mut().filter(|_| self.config.look.gate.sleep) { logind.hold = Some(hold) },
             News::Sleep(false) => {
-                self.touched();
+                self.back_on_screen();
                 self.hold_sleep();
                 // it may be another day
                 self.start_weather();

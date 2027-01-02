@@ -376,6 +376,64 @@ def test_a_program_asks(v):
     fine(v)
 
 
+def lit(v):
+    """the current workspace in our bar"""
+    v.qmp("screendump", filename=str(v.d / "s.ppm"))
+    _, size, _, body = (v.d / "s.ppm").read_bytes().split(b"\n", 3)
+    return sum(body[(20 * int(size.split()[0]) + 57) * 3:][:3]) > 500
+
+
+def nap(v):
+    """Real sleep up to the point where the PC itself would go off: programs stand still, and the devices are put to sleep and forget
+    everything. Then the kernel wakes it up by itself."""
+    v.run("echo devices > /sys/power/pm_test; echo 1 > /sys/module/suspend/parameters/pm_test_delay; echo s2idle > /sys/power/mem_sleep")
+    before = v.run("cat /sys/power/suspend_stats/success")
+    v.run("systemctl suspend")
+    until("waking up", lambda: v.run("cat /sys/power/suspend_stats/success") != before, 25)
+
+
+def test_sleep(v):
+    login_screen(v), v.type("runes\n"), inside(v, "tess")
+    state = lambda: talk(v, "tess", "state")
+    locked = lambda: any(l.startswith("gate ") for l in state().splitlines())
+    v.run("D=/run/user/1000; runuser -u tess -- env HOME=/home/tess XDG_RUNTIME_DIR=$D WAYLAND_DISPLAY=$(ls $D | grep -m1 -x 'wayland-[0-9]') LIBGL_ALWAYS_SOFTWARE=1 "
+          "setsid kitty --config NONE -T one sh -c 'while read -r l; do echo \"$l\" >> /tmp/typed; done' >/dev/null 2>&1 &")
+    until("kitty", lambda: "win" in state())
+    count = lambda: int(v.run("grep -c . /tmp/typed 2>/dev/null") or 0)
+
+    def works(what):
+        until(f"the picture after {what}", lambda: lit(v))
+        n = count()
+        v.type("hi\n")
+        until(f"typing after {what}", lambda: count() == n + 1)
+        # and things move: a frame that got lost would be the last one
+        here = corner(v)
+        v.key("meta_l", "3"), time.sleep(.5), v.key("meta_l", "1")
+        until(f"the workspace after {what}", lambda: "workspace 1\n" in state() and corner(v) == here)
+
+    works("login")
+    talk(v, "tess", "do set lock_sleep on")
+    nap(v)
+    assert locked(), "the desktop can be seen after waking up"
+    until("the lock screen", lambda: bright(v) > 10)
+    v.type("runes\n")
+    until("the desktop", lambda: not locked(), 15)
+    works("sleep")
+    talk(v, "tess", "do set lock_sleep off")
+    for _ in range(2):
+        nap(v)
+        works("more sleep")
+    # the monitor isn't there when it wakes up
+    port = "/sys/class/drm/card0-Virtual-1/status"
+    v.run(f"echo off > {port}; udevadm trigger --action=change /sys/class/drm/card0")
+    nap(v)
+    v.run(f"echo detect > {port}; udevadm trigger --action=change /sys/class/drm/card0")
+    works("sleep without a monitor")
+
+
+test_sleep.pc = dict(sleeps=True)
+
+
 def test_power_off(v):
     """the button works without anybody being logged in"""
     login_screen(v)

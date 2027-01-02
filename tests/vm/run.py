@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """tests/vm/run.py [part of a name...]: runs the tests below, each in its own virtual PC, two at a time."""
-import concurrent.futures as cf, re, traceback
+import concurrent.futures as cf, random, re, traceback
 from vm import *
 
 PORT = "/sys/class/drm/card0-Virtual-1/status"
@@ -102,6 +102,55 @@ def test_unplug(v):
     until("noticing", lambda: v.log().count("no monitor") == 4)
     plug(v, True)
     until("the picture", lambda: ours(v))
+
+
+def still_ours(v, what):
+    """it draws, hears the keyboard, and has its window"""
+    until(f"the picture after {what}", lambda: ours(v), 15)
+    count = len(typed(v))
+    v.type("on\n")
+    until(f"typing after {what}", lambda: len(typed(v)) == count + 1)
+
+
+def test_graphics_start_again(v):
+    """as after a reset of the card, on the real screen"""
+    up(v)
+    term(v)
+    for i in range(3):
+        v.key("meta_l", "ctrl", "shift", "b")
+        until("starting again", lambda: v.log().count("graphics again") == i + 1)
+        still_ours(v, "a reset")
+    # away on another console
+    v.key("ctrl", "alt", "f1")
+    until("console 1", lambda: v.run("fgconsole") == "1")
+    v.msg("do", "graphics")
+    v.run("chvt 3")
+    still_ours(v, "a reset nobody saw")
+
+
+def test_cable_in_the_middle(v):
+    """it comes out while everything else happens"""
+    up(v)
+    term(v)
+    v.msg("do", "set", "animations", "on")
+    rng = random.Random(7)
+    doings = [lambda: v.key("meta_l", "o"), lambda: v.key("meta_l", "spc"), lambda: v.key("esc"), lambda: v.key("meta_l", "2"), lambda: v.key("meta_l", "1"),
+              lambda: v.msg("do", "fullscreen"), lambda: v.msg("do", "float"), lambda: v.msg("do", "graphics"), lambda: v.button(True), lambda: v.button(False),
+              lambda: v.move(rng.randint(-300, 300), rng.randint(-200, 200)), lambda: v.msg("do", "set", "scale", rng.choice([1, 1.25, 2])),
+              lambda: v.msg("do", "set", "resolution", rng.choice(["1024x768", "1280x800", "best"])), lambda: v.run("chvt 2; chvt 3")]
+    plugged = True
+    for _ in range(70):
+        rng.choice(doings)()
+        if rng.random() < .4:
+            plugged = not plugged
+            plug(v, plugged)
+    plug(v, True)
+    for name, value in (("scale", 1), ("resolution", "best")):
+        v.msg("do", "set", name, value)
+    v.button(False), v.key("esc"), v.key("esc"), v.key("meta_l", "1")
+    if "fullscreen" in v.msg("state").split("win", 1)[1].split("\n")[0]:
+        v.msg("do", "fullscreen")
+    still_ours(v, "all that")
 
 
 def test_start_without_monitor(v):
@@ -415,11 +464,11 @@ from logins import *  # noqa: E402, F403
 def one(test):
     t, text = time.time(), ""
     real = getattr(test, "systemd", False)
-    with VM(systemd=real) as v:
+    with VM(systemd=real, **getattr(test, "pc", {})) as v:
         log = lambda: v.run("cat /home/*/.local/state/runewm/log; journalctl -b -o cat -u runewm-login --no-pager") if real else v.log()
         try:
             test(v)
-            bad = [l for l in ("" if getattr(v, "off", False) else log()).splitlines() if ("ERROR" in l or "panicked" in l) and "drop drm master" not in l
+            bad = [l for l in ("" if getattr(v, "off", False) else log()).splitlines() if ("ERROR" in l or "panicked" in l or "never got to the screen" in l) and "drop drm master" not in l
                    and not any(e in l for e in getattr(test, "expected", []))]
             assert not bad, "\n".join(bad)
         except Exception:

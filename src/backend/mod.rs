@@ -101,6 +101,15 @@ impl Backend {
         }
     }
 
+    /// A new renderer, as nothing of the old one works anymore.
+    pub fn renew(&mut self, size: Size<i32, Physical>) -> Result<(), Box<dyn std::error::Error>> {
+        match self {
+            Self::Headless(b) => b.renew(size),
+            Self::Drm(b) => b.renew(),
+            Self::Busy | Self::Winit(_) => Err("not in a window".into()),
+        }
+    }
+
     pub fn wake(&mut self) {
         if let Self::Drm(b) = self {
             b.forget_frames();
@@ -172,6 +181,16 @@ impl Rune {
             self.set_screen(&m.name, m.size, m.refresh, m.millimetres);
             self.queue_redraw();
         }
+    }
+
+    /// After another console or sleep.
+    pub fn back_on_screen(&mut self) {
+        if let Backend::Drm(drm) = &mut self.backend
+            && drm.start_over()
+        {
+            self.find_monitor();
+        }
+        self.touched();
     }
 
     /// Tells apps which picture formats the GPU takes.

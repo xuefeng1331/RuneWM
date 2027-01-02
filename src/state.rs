@@ -217,6 +217,11 @@ pub struct Rune {
     pub seamless: bool,
     /// How long the picture of whoever was here before may stay on the monitor while our wallpaper is being made.
     pub patience: Duration,
+    /// when the frame left that the monitor hasn't shown yet, and whether somebody looks after it
+    pub sent: Option<Duration>,
+    pub expects: bool,
+    /// when the graphics were started again
+    pub renewed: Duration,
     /// Everything in front of the wallpaper is on its way in, or out for good.
     pub curtain: Option<(crate::motion::Run, bool)>,
     pub profiles: crate::profiles::Profiles,
@@ -481,6 +486,9 @@ impl Rune {
             login: None,
             seamless: crate::login::handed_over(),
             patience,
+            sent: None,
+            expects: false,
+            renewed: Duration::ZERO,
             curtain: None,
             profiles: Default::default(),
             x11: X11::default(),

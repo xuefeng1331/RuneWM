@@ -287,20 +287,33 @@ impl EGLContext {
             }
         }
 
-        context_attributes.push(ffi::egl::NONE as i32);
-
         trace!("Creating EGL context...");
-        let context = wrap_egl_call_ptr(|| unsafe {
-            ffi::egl::CreateContext(
-                **display.get_display_handle(),
-                config_id,
-                shared
-                    .map(|context| context.context)
-                    .unwrap_or(ffi::egl::NO_CONTEXT),
-                context_attributes.as_ptr(),
-            )
-        })
-        .map_err(Error::CreationFailed)?;
+        let create = |more: &[i32]| {
+            let attributes: Vec<i32> = [&context_attributes, more, &[ffi::egl::NONE as i32]].concat();
+            wrap_egl_call_ptr(|| unsafe {
+                ffi::egl::CreateContext(
+                    **display.get_display_handle(),
+                    config_id,
+                    shared
+                        .map(|context| context.context)
+                        .unwrap_or(ffi::egl::NO_CONTEXT),
+                    attributes.as_ptr(),
+                )
+            })
+        };
+        // runewm: a context that tells when the card was reset. Without it, AMD's driver ends the whole program then.
+        // NVIDIA's also tells when its memory was cleared, as in sleep.
+        const LOSE_ON_RESET: [i32; 2] = [0x3138, 0x31BF]; // EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT
+        const TELL_PURGE: [i32; 4] = [0x30BF, 1, 0x334C, 1]; // ROBUST_ACCESS_EXT, GENERATE_RESET_ON_VIDEO_MEMORY_PURGE_NV
+        let knows = |name: &str| display.extensions().iter().any(|x| x == name);
+        let robust = knows("EGL_EXT_create_context_robustness");
+        let purge = (robust && knows("EGL_NV_robustness_video_memory_purge"))
+            .then(|| create(&[&LOSE_ON_RESET[..], &TELL_PURGE].concat()).ok())
+            .flatten();
+        let context = match purge.or_else(|| robust.then(|| create(&LOSE_ON_RESET).ok()).flatten()) {
+            Some(context) => context,
+            None => create(&[]).map_err(Error::CreationFailed)?,
+        };
         span.record("ptr", context as usize);
 
         let context_priority = if has_context_priority {

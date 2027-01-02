@@ -66,6 +66,8 @@ fn gl_generate() {
                 "GL_EXT_texture_format_BGRA8888",
                 "GL_EXT_unpack_subimage",
                 "GL_OES_EGL_sync",
+                // runewm: to hear that the card was reset
+                "GL_EXT_robustness",
             ],
         )
         .write_bindings(gl_generator::StructGenerator, &mut file)

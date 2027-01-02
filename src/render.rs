@@ -37,7 +37,7 @@ use smithay::{
     utils::{IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::{compositor::with_states, seat::WaylandFocus, shell::wlr_layer::Layer},
 };
-use tracing::warn;
+use tracing::{error, info, warn};
 
 use crate::{
     art,
@@ -53,7 +53,7 @@ use crate::{
     ways::{Course, Place, Way},
     snap::{self, Preview},
     state::Rune,
-    text::{CH, CW, Fonts, Grid, Rgb, Style, color},
+    text::{Panel, CH, CW, Fonts, Grid, Rgb, Style, color},
     theme,
     ui::{Intro, bar_strip, beside_bar},
 };
@@ -125,6 +125,9 @@ pub fn zoomed(elements: Vec<Elem>, zoom: f64) -> Vec<Final> {
 }
 
 /// Only to be seen when there is nothing at all, such as a lock that shows nothing.
+/// A frame that takes longer than this to get to the monitor is lost.
+const LATE: Duration = Duration::from_secs(2);
+
 pub const BACKGROUND: u32 = theme::THEMES[0].1.background;
 
 /// Frames are only drawn when something changed, and never faster than the screen shows them.
@@ -595,7 +598,7 @@ impl Rune {
         // changes made while drawing ask for another frame
         self.redraw = Redraw::Waiting { again: false };
         match self.render() {
-            Outcome::Shown => {}
+            Outcome::Shown => self.expect_frame(),
             Outcome::Unchanged => {
                 let frame = self.frame_time();
                 let timer = Timer::from_duration(frame);
@@ -610,6 +613,7 @@ impl Rune {
 
     /// The last frame has been shown (or would have been).
     pub fn frame_done(&mut self) {
+        self.sent = None;
         let again = self.redraw == Redraw::Waiting { again: true };
         if matches!(self.redraw, Redraw::Waiting { .. }) {
             self.redraw = Redraw::Idle;
@@ -617,6 +621,58 @@ impl Rune {
         if again {
             self.queue_redraw();
         }
+    }
+
+    /// The monitor says when it shows a frame, and the next one waits for that. After sleep or trouble with the card it may
+    /// never say so, and nothing would move anymore.
+    fn expect_frame(&mut self) {
+        self.sent = Some(self.time());
+        if std::mem::replace(&mut self.expects, true) {
+            return;
+        }
+        let _ = self.handle.insert_source(Timer::from_duration(LATE), |_, _, state| {
+            let since = state.sent.map(|at| state.time().saturating_sub(at));
+            if let Some(since) = since.filter(|since| *since < LATE) {
+                return TimeoutAction::ToDuration(LATE - since);
+            }
+            state.expects = false;
+            if since.is_some()
+                && let Backend::Drm(drm) = &mut state.backend
+                && drm.start_over()
+            {
+                warn!("a frame never got to the screen");
+                state.frame_done();
+                state.queue_redraw();
+            }
+            TimeoutAction::Drop
+        });
+    }
+
+    /// Everything on the graphics card is gone, or the user thinks it looks like that: makes all of it again.
+    pub fn renew(&mut self) {
+        self.renewed = self.time();
+        match self.backend.renew(self.pixels()) {
+            Ok(()) => info!("started the graphics again"),
+            Err(err) => return error!("can't start the graphics again: {err}"),
+        }
+        self.fx = None;
+        self.ghosts.clear();
+        (self.ui.intro, self.ui.shed) = (None, None);
+        self.ui.shots.clear();
+        // this one is only kept on the card
+        (self.ui.wallpaper, self.ui.paper_key) = (Panel::new(), None);
+        if matches!(self.ui.paper, Some(art::Made::Photo(_))) {
+            self.ui.paper_of = None;
+            self.load_paper();
+        }
+        if let Some(map) = &mut self.ui.map {
+            map.forget();
+        }
+        for win in &mut self.wm.wins {
+            win.small.clear();
+            (win.old, win.live, win.whole, win.last) = (None, None, None, None);
+        }
+        self.queue_redraw();
     }
 
     pub fn frame_time(&self) -> Duration {
@@ -669,6 +725,16 @@ impl Rune {
         drop(elements);
         if self.moving || turning {
             self.queue_redraw();
+        }
+        if backend.renderer().is_some_and(|r| r.lost()) {
+            self.backend = backend;
+            self.queue_redraw();
+            // not over and over, if it stays like that
+            if now >= self.renewed + Duration::from_secs(1) {
+                warn!("the graphics card was reset");
+                self.renew();
+            }
+            return Outcome::Unchanged;
         }
         let drew = matches!(result, Some((true, _)));
         let outcome = match result {

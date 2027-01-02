@@ -71,6 +71,11 @@ def test_share_screen(n):
     sees(n, "obs", lambda *c: not BLUE(*c))
     n.keys("super", "1")
     sees(n, "obs", BLUE)
+    # the card was reset meanwhile
+    n.msg("do", "graphics"), n.keys("super", "2")
+    sees(n, "obs", lambda *c: not BLUE(*c))
+    n.keys("super", "1")
+    sees(n, "obs", BLUE)
     # and next to nothing is sent while only the cursor blinks
     n.still()
     time.sleep(.3)

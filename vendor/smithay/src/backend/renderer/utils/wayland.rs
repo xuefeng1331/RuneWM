@@ -507,6 +507,8 @@ where
             let whole = Rectangle::from_size(size);
             buffer_damage = buffer_damage.iter().filter_map(|d| d.intersection(whole)).collect();
         }
+        // runewm: there is one renderer, and after a reset of the card a new one
+        data.textures.retain(|id, _| *id == context_id);
         if let Entry::Vacant(e) = data.textures.entry(context_id.clone()) {
             if let Some(buffer) = data.buffer.as_ref() {
                 // There is no point in importing a single pixel buffer

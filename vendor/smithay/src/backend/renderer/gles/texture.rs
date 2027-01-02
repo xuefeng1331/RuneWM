@@ -129,7 +129,8 @@ pub(super) struct GlesTextureInternal {
     pub(super) is_external: bool,
     pub(super) y_inverted: bool,
     pub(super) size: Size<i32, BufferCoord>,
-    pub(super) egl_images: Option<Vec<EGLImage>>,
+    // runewm: with their display, as they can outlive the renderer
+    pub(super) egl_images: Option<(Arc<crate::backend::egl::display::EGLDisplayHandle>, Vec<EGLImage>)>,
     pub(super) destruction_callback_sender: Sender<CleanupResource>,
 }
 unsafe impl Send for GlesTextureInternal {}
@@ -151,11 +152,14 @@ impl Drop for GlesTextureInternal {
                 .destruction_callback_sender
                 .send(CleanupResource::Sync(sync as *const _));
         }
-        if let Some(images) = self.egl_images.take() {
+        if let Some((display, images)) = self.egl_images.take() {
             for image in images {
-                let _ = self
+                let sent = self
                     .destruction_callback_sender
                     .send(CleanupResource::EGLImage(image));
+                if sent.is_err() {
+                    unsafe { ffi_egl::DestroyImageKHR(**display, image) };
+                }
             }
         }
     }

@@ -1155,7 +1155,7 @@ impl ImportEgl for GlesRenderer {
             is_external: egl.format == EGLFormat::External,
             y_inverted: egl.y_inverted,
             size: egl.size,
-            egl_images: Some(egl.into_images()),
+            egl_images: Some((self.egl.display().get_display_handle(), egl.into_images())),
             destruction_callback_sender: self.destruction_callback_sender.clone(),
         }));
 
@@ -1197,7 +1197,7 @@ impl ImportDma for GlesRenderer {
                 is_external,
                 y_inverted: buffer.y_inverted(),
                 size: buffer.size(),
-                egl_images: Some(vec![image]),
+                egl_images: Some((self.egl.display().get_display_handle(), vec![image])),
                 destruction_callback_sender: self.destruction_callback_sender.clone(),
             }));
             self.dmabuf_cache.insert(buffer.weak(), texture.clone());
@@ -1225,7 +1225,7 @@ impl GlesRenderer {
         };
 
         trace!("Re-using texture {:?} for {:?}", texture.0.texture, buffer);
-        if let Some(egl_images) = texture.0.egl_images.as_ref() {
+        if let Some((_, egl_images)) = texture.0.egl_images.as_ref() {
             if egl_images[0] == ffi_egl::NO_IMAGE_KHR {
                 return Ok(None);
             }
@@ -1782,10 +1782,25 @@ impl Drop for GlesRenderer {
                 let _ = Box::from_raw(gl_debug_ptr);
             }
         }
+        // runewm: these belong to the display, which may go on without this renderer
+        self.dmabuf_cache.clear();
+        let waiting = self.destruction_callback.try_iter().filter_map(|resource| match resource {
+            CleanupResource::EGLImage(image) => Some(image),
+            _ => None,
+        });
+        for image in self.buffers.drain(..).map(|buffer| buffer.image).chain(waiting) {
+            unsafe { ffi_egl::DestroyImageKHR(**self.egl.display().get_display_handle(), image) };
+        }
     }
 }
 
 impl GlesRenderer {
+    /// runewm: whether the card was reset or has lost its memory. Nothing of this renderer works any more then.
+    pub fn lost(&mut self) -> bool {
+        self.extensions.iter().any(|ext| ext == "GL_EXT_robustness")
+            && unsafe { self.egl.make_current().is_err() || self.gl.GetGraphicsResetStatusEXT() != ffi::NO_ERROR }
+    }
+
     /// Get access to the underlying [`EGLContext`].
     ///
     /// *Note*: Modifying the context state, might result in rendering issues.

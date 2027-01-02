@@ -131,6 +131,8 @@ pub enum Action {
     Go(usize),
     Step(i32),
     Back,
+    /// everything on the graphics card once more
+    Graphics,
     /// to the window that called last
     Urgent,
     Send { ws: usize, follow: bool },
@@ -338,6 +340,7 @@ impl Rune {
             (Action::Go(ws), _) => self.go_to(ws),
             (Action::Back, _) => self.go_back(),
             (Action::Urgent, _) => self.answer_call(),
+            (Action::Graphics, _) => self.renew(),
             (Action::RestoreAll, _) => self.restore_all(),
             (Action::ScreenOff, _) => self.sleep_screen(),
             (Action::Overview, _) => self.toggle_map(),

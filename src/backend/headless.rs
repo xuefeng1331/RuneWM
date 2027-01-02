@@ -51,6 +51,14 @@ impl Headless {
         finish(unsafe { GlesRenderer::new(EGLContext::new(&EGLDisplay::new(gbm)?)?)? }, Some(fd))
     }
 
+    /// As if the card had been reset.
+    pub fn renew(&mut self, size: Size<i32, Physical>) -> Result<(), Box<dyn Error>> {
+        let display = self.renderer.egl_context().display().clone();
+        // SAFETY: the context is made here and only used on this thread
+        self.renderer = unsafe { GlesRenderer::new(EGLContext::new(&display)?)? };
+        self.resize(size)
+    }
+
     /// Made up, so there is something to choose from.
     pub fn modes(&self) -> Vec<Mode> {
         [(1920, 1080, 100_000), (1920, 1080, 60_000), (1280, 720, 60_000)].into_iter()

@@ -11,15 +11,19 @@ Q = Path(os.environ.get("RUNEWM_QEMU", "/")) / "usr"
 BIN = os.environ.get("RUNEWM", str(HERE.parents[1] / "target/debug/runewm"))
 
 class VM:
-    def __init__(self, gpu="virtio-vga,xres=1280,yres=800", systemd=False):
+    def __init__(self, gpu="virtio-vga,xres=1280,yres=800", systemd=False, sleeps=False):
+        # a device forgets everything in sleep, and the disk or the keyboard would be gone, unless it has a port of its own and is told not to
+        ports = lambda n: ["-device", f"pcie-root-port,id=port{n},chassis={n}"] if sleeps else []
+        keeps = lambda n: f",bus=port{n},x-pcie-pm-no-soft-reset=on" if sleeps else ""
         self.d = Path(tempfile.mkdtemp(prefix="runewm-vm-"))
         subprocess.run(["bash", HERE / "mkinit.sh", self.d / "init", self.d / "init.img"], check=True)
         env = dict(os.environ, LD_LIBRARY_PATH=str(Q / "lib"), QEMU_MODULE_DIR=str(Q / "lib/qemu"))
         self.p = subprocess.Popen([*LEASH, Q / "bin/qemu-system-x86_64", "-L", Q / "share/qemu", "-L", Q / "share/seabios", "-L", Q / "share/qemu-firmware",
             "-machine", "q35,accel=kvm", "-cpu", "host", "-smp", "4", "-m", "2048", "-nodefaults", "-no-user-config", "-nic", "none", "-display", "none",
-            "-device", gpu, "-device", "virtio-keyboard-pci", "-device", "virtio-mouse-pci", "-device", "virtio-tablet-pci",
+            *ports(1), *ports(2), *ports(3), *ports(4),
+            "-device", gpu, "-device", "virtio-keyboard-pci" + keeps(1), "-device", "virtio-mouse-pci" + keeps(2), "-device", "virtio-tablet-pci" + keeps(3),
             "-kernel", next(Path("/boot").glob("vmlinuz-*")), "-initrd", self.d / "init.img", "-append", "console=ttyS0 quiet loglevel=4 panic=-1 vt.global_cursor_default=0" + (f" runewm.systemd runewm.bin={Path(BIN).resolve().parent} systemd.show_status=0 systemd.gpt_auto=0" if systemd else ""),
-            "-virtfs", "local,path=/,mount_tag=root,security_model=none,readonly=on,multidevs=remap",
+            "-fsdev", "local,id=root,path=/,security_model=none,readonly=on,multidevs=remap", "-device", "virtio-9p-pci,fsdev=root,mount_tag=root" + keeps(4),
             "-serial", f"file:{self.d}/console", "-serial", f"unix:{self.d}/shell,server=on,wait=off", "-qmp", f"unix:{self.d}/qmp,server=on,wait=off"],
             env=env, stdout=open(self.d / "qemu", "w"), stderr=subprocess.STDOUT, start_new_session=True)
         self.q = self.connect("qmp"); self.qf = self.q.makefile("rw"); self.qf.readline(); self.qmp("qmp_capabilities")

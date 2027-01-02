@@ -90,6 +90,11 @@ fn places(count: usize, screen: Size<i32, Logical>, room: Px, gap: i32, columns:
 }
 
 impl Map {
+    /// The small pictures are gone.
+    pub fn forget(&mut self) {
+        self.all.iter_mut().for_each(|s| (s.shot, s.stale) = (None, true));
+    }
+
     fn new(wm: &Wm, set: &Overview, usual: usize, screen: Size<i32, Logical>, room: Px, look: &Look, run: Run) -> Self {
         let last = (0..WORKSPACES).rev().find(|ws| wm.occupied(*ws)).unwrap_or(0);
         // with an empty one at the end, to put something there
