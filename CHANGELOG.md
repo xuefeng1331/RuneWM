@@ -3,6 +3,16 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.6.0 (2027-01-02)
+
+What RuneWM keeps to itself.
+
+- The log only names the programs that were started. What they were started with stays out of it, as that can be a password or an address.
+- Only you can open `~/.local/state/runewm`, where the log is. Before, other accounts on the same PC could read it.
+- If RuneWM crashes, the reason is in `log.old` now.
+- A new wiki page, [Safety](wiki/Safety.md): what RuneWM protects you from, and what it can't.
+- GitHub runs the small tests on every change now, so a broken one is seen right away.
+
 ## 1.5.3 (2027-01-02)
 
 A crash is no way in.
