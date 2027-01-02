@@ -6,7 +6,7 @@ use smithay::{
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent, GestureEndEvent,
         GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent, KeyState,
-        KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+        KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent,
     },
     desktop::{WindowSurfaceType, layer_map_for_output, utils::under_from_surface_tree},
     input::{
@@ -877,7 +877,8 @@ impl Rune {
                         frame = frame.stop(axis);
                     }
                     if axis == Axis::Vertical {
-                        notches = steps.unwrap_or(0.0) / 120.0;
+                        // fingers have no clicks. This far is one, as a click takes lists two lines on: they go as far as the fingers
+                        notches = steps.map_or(amount / (2 * CH) as f64, |steps| steps / 120.0);
                     }
                 }
                 self.on_axis(frame, notches);
@@ -920,6 +921,7 @@ impl Rune {
                 let (time, cancelled) = (event.time_msec(), event.cancelled());
                 pointer.gesture_hold_end(self, &GestureHoldEndEvent { serial, time, cancelled })
             }
+            InputEvent::SwitchToggle { event } if event.switch() == Some(Switch::Lid) => self.lid(event.state() == SwitchState::On),
             // shortcut: no touchscreen or drawing tablet; add when there is one to test with
             _ => {}
         }
