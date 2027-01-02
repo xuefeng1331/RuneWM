@@ -726,7 +726,8 @@ impl Rune {
         if self.moving || turning {
             self.queue_redraw();
         }
-        if backend.renderer().is_some_and(|r| r.lost()) {
+        // asking would take the window away from the renderer before the frame is in it
+        if !matches!(backend, Backend::Winit(_)) && backend.renderer().is_some_and(|r| r.lost()) {
             self.backend = backend;
             self.queue_redraw();
             // not over and over, if it stays like that
