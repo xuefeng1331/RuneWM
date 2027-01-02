@@ -230,6 +230,8 @@ pub struct Fonts {
     preferred: Vec<fontdb::ID>,
     masks: HashMap<(char, bool, i32, i32), Rc<Mask>>,
     icons: HashMap<(char, i32), Rc<Mask>>,
+    /// bytes in the two above
+    kept: usize,
     /// symbols that are written in letters
     signs: HashMap<char, String>,
 }
@@ -261,7 +263,7 @@ impl Fonts {
         let regular = pick(&mut db, fontdb::Weight::NORMAL).ok_or("no monospace font found (tried JetBrains Mono, Noto Sans Mono, DejaVu Sans Mono)")?;
         let bold = pick(&mut db, fontdb::Weight::BOLD).unwrap_or_else(|| regular.clone());
         let preferred = FALLBACK.iter().filter_map(|name| find(&db, name, fontdb::Weight::NORMAL)).collect();
-        Ok(Self { db, regular, bold, fallback: FontRef::try_from_slice(RUNES).into_iter().collect(), preferred, masks: HashMap::new(), icons: HashMap::new(), signs: HashMap::new() })
+        Ok(Self { db, regular, bold, fallback: FontRef::try_from_slice(RUNES).into_iter().collect(), preferred, masks: HashMap::new(), icons: HashMap::new(), kept: 0, signs: HashMap::new() })
     }
 
     /// The fonts that can be used here: all their letters are equally wide.
@@ -325,9 +327,20 @@ impl Fonts {
                 }
             }
         }
-        let mask = Rc::new(Mask { w: size, alpha });
+        let mask = self.keep(size, alpha);
         self.icons.insert((ch, size), mask.clone());
         mask
+    }
+
+    /// What was drawn once is used again, until it gets too much. Then it starts over: what can be seen is back with the next frame.
+    fn keep(&mut self, w: i32, alpha: Vec<u8>) -> Rc<Mask> {
+        // normal letters take 200 bytes, so that's 20000 of them, or 50 digits of a huge clock
+        const MOST: usize = 4 << 20;
+        self.kept += alpha.len();
+        if self.kept > MOST {
+            (self.masks, self.icons, self.kept) = (HashMap::new(), HashMap::new(), alpha.len());
+        }
+        Rc::new(Mask { w, alpha })
     }
 
     /// Takes the signs that this look has for symbols.
@@ -389,8 +402,7 @@ impl Fonts {
                 None => hollow(w, h, &mut alpha),
             }
         }
-        // shortcut: the cache is never trimmed; about 200 bytes per distinct character ever shown
-        let mask = Rc::new(Mask { w, alpha });
+        let mask = self.keep(w, alpha);
         self.masks.insert(key, mask.clone());
         mask
     }
@@ -681,6 +693,20 @@ mod tests {
         let mut a = vec![0; (CW * CH) as usize];
         assert!(draw_box(ch, CW, CH, &mut a), "{ch} isn't drawn by hand");
         a
+    }
+
+    #[test]
+    fn letters_are_forgotten() {
+        let mut fonts = Fonts::load("").unwrap();
+        let before = fonts.sized('A', false, 300, 600).alpha.clone();
+        for w in 100..300 {
+            fonts.sized('A', false, w, 2 * w);
+            fonts.icon('A', w);
+        }
+        let all: usize = fonts.masks.values().chain(fonts.icons.values()).map(|m| m.alpha.len()).sum();
+        assert!(all == fonts.kept && all <= 4 << 20, "{all} bytes, said to be {}", fonts.kept);
+        assert!(!fonts.masks.contains_key(&('A', false, 300, 600)));
+        assert_eq!(fonts.sized('A', false, 300, 600).alpha, before);
     }
 
     #[test]
