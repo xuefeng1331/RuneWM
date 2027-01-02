@@ -2,6 +2,7 @@
 
 import argparse
 import sys
+import time
 
 import gi
 
@@ -25,6 +26,7 @@ a.add_argument("--blink", type=float, help="hides after this many seconds and co
 a.add_argument("--grow", help="WxH taken after a second")
 a.add_argument("--drag", help="text that can be dragged out of the window")
 a.add_argument("--give", help="a list of files that can be dragged out of the window, as addresses")
+a.add_argument("--give-slowly", action="store_true", help="and it thinks for half a second before it begins")
 a.add_argument("--give-moves", action="store_true", help="those may only be moved")
 a.add_argument("--take", action="store_true", help="files can be dropped into the window")
 a.add_argument("--drop", action="store_true", help="prints text dropped on it")
@@ -122,7 +124,7 @@ def on_activate(app):
         win.add_controller(source)
     if args.give:
         source = Gtk.DragSource()
-        source.connect("prepare", lambda *_: Gdk.ContentProvider.new_for_bytes("text/uri-list", GLib.Bytes.new(args.give.encode())))
+        source.connect("prepare", lambda *_: time.sleep(.5 if args.give_slowly else 0) or Gdk.ContentProvider.new_for_bytes("text/uri-list", GLib.Bytes.new(args.give.encode())))
         source.set_actions(Gdk.DragAction.MOVE if args.give_moves else Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
         source.connect("drag-begin", lambda *_: say("drag begins"))
         source.connect("drag-end", lambda _, drag, gone: say("drag ends", drag.get_selected_action().value_nicks, gone))

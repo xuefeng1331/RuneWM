@@ -1,5 +1,5 @@
 """Files between the desktop and apps, in both directions."""
-import os, signal, time
+import itertools, os, signal, time
 
 from nest import LEFT
 from t_icons import NEW, at, before, desk, icons
@@ -18,6 +18,17 @@ def hold(n, start, *way):
 
 def let_go(n):
     n.msg("button", LEFT, 0), n.still()
+
+
+def pull(n, title, to):
+    """takes what an app gives away, and waits for the app before letting go: without a graphics card it needs a moment.
+    GTK only begins while the mouse moves, and not in the first 100 ms."""
+    begun = lambda: sum(l.startswith("drag begins") for l in n.heard(title))
+    was = begun()
+    hold(n, middle(n, title), to)
+    wiggle = itertools.cycle([1, 0])
+    n.until(lambda: n.go(to[0] + next(wiggle), to[1]) or begun() > was, f"{title} to begin")
+    time.sleep(.4), let_go(n)
 
 
 def middle(n, title):
@@ -94,7 +105,7 @@ def test_out_of_an_app(n):
     uri = lambda name: f"file://{n.dir}/{name}\r\n"
     n.app("files", "--give", uri("%C3%A4%20b.txt") + uri("a.txt") + uri("Deep")), n.still()
     spot = beside(n, "files")
-    n.drag(middle(n, "files"), spot, pause=.03)
+    pull(n, "files", spot)
     n.until(lambda: len(names(n)) == 9, f"three more, there is {names(n)}")
     assert (desk(n) / "ä b.txt").read_text() == "from afar" and (desk(n) / "Deep/in").exists()
     # nothing is written over, and nothing is taken away
@@ -104,9 +115,9 @@ def test_out_of_an_app(n):
     x, y = at(n, "ä b.txt")
     assert abs(x - spot[0]) < 120 and abs(y - spot[1]) < 120, (x, y, spot)
     # into a folder; the trash takes nothing
-    n.drag(middle(n, "files"), at(n, "Box"), pause=.03)
+    pull(n, "files", at(n, "Box"))
     n.until(lambda: sorted(p.name for p in (desk(n) / "Box").iterdir()) == ["Deep", "a.txt", "ä b.txt"], "them in the folder")
-    n.drag(middle(n, "files"), at(n, "Trash"), pause=.03), hear(n, "files", "drag cancelled")
+    pull(n, "files", at(n, "Trash")), hear(n, "files", "drag cancelled")
     assert len(names(n)) == 9
 
 
@@ -124,25 +135,36 @@ def test_quick_hand(n):
     assert len(names(n)) > 8, "not one drag began"
 
 
+def test_too_quick(n):
+    """The button is up again before the app asks for its drag. It has to hear a no, or it waits for the end of it forever."""
+    (n.dir / "late.txt").write_text("late")
+    n.app("files", "--give", f"file://{n.dir}/late.txt\r\n", "--give-slowly"), n.still()
+    n.drag(middle(n, "files"), beside(n, "files"), pause=.04)
+    hear(n, "files", "drag begins"), hear(n, "files", "drag cancelled")
+    # and the next one works
+    pull(n, "files", beside(n, "files"))
+    n.until(lambda: "late.txt" in names(n), "the file")
+
+
 def test_what_does_not_fit(n):
     here = f"file://{desk(n)}/a.txt\r\n"
     n.app("same", "--give", here), n.still()
     all = names(n)
     # a file that is there already
-    n.drag(middle(n, "same"), beside(n, "same"), pause=.03), hear(n, "same", "drag ends ['none', 'copy']")
+    pull(n, "same", beside(n, "same")), hear(n, "same", "drag ends ['none', 'copy']")
     n.msg("do", "close"), n.until(lambda: not n.state(), "it to close")
     # only an address, and a file that doesn't exist
     for title, text, why in [("web", "https://example.org/\r\n", "only an address"), ("gone", "file:///no/such/file\r\n", "No such file")]:
         n.app(title, "--give", text), n.still()
-        n.drag(middle(n, title), beside(n, title), pause=.03)
+        pull(n, title, beside(n, title))
         n.until(lambda: any("That didn't work" in line and why.lower() in line.lower() for line in notes(n)), f"a word about {title}, there is {notes(n)}")
         n.msg("do", "close"), n.until(lambda: not n.state(), "it to close")
     # one that can only be moved: we don't do that, so it hears no at once
     n.app("mover", "--give", here, "--give-moves"), n.still()
-    n.drag(middle(n, "mover"), beside(n, "mover"), pause=.03), hear(n, "mover", "drag cancelled")
+    pull(n, "mover", beside(n, "mover")), hear(n, "mover", "drag cancelled")
     # plain text is no file
     n.app("text", "--drag", "words"), n.still()
-    n.drag(middle(n, "text"), beside(n, "text"), pause=.03), hear(n, "text", "drag cancelled")
+    pull(n, "text", beside(n, "text")), hear(n, "text", "drag cancelled")
     assert names(n) == all
 
 
@@ -165,7 +187,7 @@ def test_silent_app(n):
     # the folder is looked after again, and the next drop counts
     (desk(n) / "later.txt").write_text("")
     at(n, "later.txt")
-    n.drag(middle(n, "files"), beside(n, "files"), pause=.03)
+    pull(n, "files", beside(n, "files"))
     n.until(lambda: "log" in names(n), "the file")
 
 
@@ -189,7 +211,7 @@ def test_odd_drops(n):
         (n.dir / name).write_text(name)
     (n.dir / "two.txt").chmod(0)
     n.app("files", "--give", "".join(uri(n.dir / name) for name in ("one.txt", "two.txt", "three.txt"))), n.still()
-    n.drag(middle(n, "files"), beside(n, "files"), pause=.03)
+    pull(n, "files", beside(n, "files"))
     n.until(lambda: {"one.txt", "three.txt"} <= set(names(n)), "those that can be read")
     n.until(lambda: any("That didn't work" in line for line in notes(n)), "a word about the other")
     hear(n, "files", "drag ends ['none', 'copy']")
@@ -203,13 +225,13 @@ def test_odd_drops(n):
     # a folder on itself, and the whole disk
     for title, path, to in [("itself", desk(n) / "Box", "Box"), ("disk", "/", None)]:
         n.app(title, "--give", uri(path)), n.still()
-        n.drag(middle(n, title), at(n, to) if to else beside(n, title), pause=.03), hear(n, title, "drag cancelled")
+        pull(n, title, at(n, to) if to else beside(n, title)), hear(n, title, "drag cancelled")
         n.msg("do", "close"), n.until(lambda: not n.state(), "it to close")
     assert len(names(n)) == count and not list((desk(n) / "Box").iterdir())
     # a new account has no folder for the desktop yet
     desk(n).rename(n.dir / "gone"), time.sleep(1.5)
     n.app("first", "--give", uri(n.dir / "one.txt")), n.still()
-    n.drag(middle(n, "first"), beside(n, "first"), pause=.03)
+    pull(n, "first", beside(n, "first"))
     n.until(lambda: desk(n).is_dir() and names(n) == ["one.txt"], "a folder with the file")
 
 
@@ -226,5 +248,5 @@ def test_over_the_bar(n):
     assert (n.state(), n.ws)[1] == 2
 
 
-for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_quick_hand, test_what_does_not_fit, test_silent_app, test_late_app, test_odd_drops, test_over_the_bar]:
+for test in [test_into_an_app, test_changed_my_mind, test_out_of_an_app, test_quick_hand, test_too_quick, test_what_does_not_fit, test_silent_app, test_late_app, test_odd_drops, test_over_the_bar]:
     test.nest = dict(config=FREE, before=before)

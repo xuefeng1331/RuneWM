@@ -114,6 +114,10 @@ where
                     }
                 }
                 debug!(serial = ?serial, client = ?client, "denying drag from client without implicit grab");
+                // runewm: the button is up already; without an answer the app waits for the end of this drag forever
+                if let Some(source) = source {
+                    source.cancelled();
+                }
             }
             wl_data_device::Request::SetSelection { source, .. } => {
                 let seat_data = match seat.get_keyboard() {
