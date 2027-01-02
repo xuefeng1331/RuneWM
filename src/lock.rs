@@ -1,6 +1,12 @@
 //! Locking the screen: our own gate, or a program such as hyprlock. While locked, nothing but that is drawn or reached.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    io::{ErrorKind, Read, Write},
+    process::{ChildStdin, Command, Stdio},
+    rc::Rc,
+    time::Duration,
+};
 
 use smithay::{
     delegate_session_lock,
@@ -10,9 +16,9 @@ use smithay::{
     },
     wayland::session_lock::{LockSurface, SessionLockHandler, SessionLockManagerState, SessionLocker},
 };
-use tracing::info;
+use tracing::{info, warn};
 
-use crate::{canvas::Canvas, gate::Gate, motion::Run, state::Rune};
+use crate::{backend::Backend, canvas::Canvas, gate::Gate, motion::Run, state::Rune};
 
 #[derive(Default)]
 pub struct Lock {
@@ -34,6 +40,52 @@ impl Lock {
     pub fn open(&mut self) {
         *self = Self { faces: std::mem::take(&mut self.faces), ..Self::default() };
     }
+}
+
+/// `--sentry PID`: a small program that outlives us. It hears `L` for locked and `U` for unlocked. If nothing more comes and it was
+/// locked, we are gone, and the shell we were started from would be open to everybody: that one is logged out.
+// shortcut: a shell in tmux on the console stays, look for whoever has the console if somebody does that
+pub fn sentry(shell: i32) -> i32 {
+    // SAFETY: only about this process, which has one thread
+    unsafe {
+        libc::setsid();
+        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+            libc::signal(signal, libc::SIG_IGN);
+        }
+        libc::prctl(libc::PR_SET_NAME, c"lock-sentry".as_ptr());
+    }
+    let (mut locked, mut word) = (false, [0]);
+    loop {
+        match std::io::stdin().read(&mut word) {
+            Ok(1) => locked = word == *b"L",
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            _ => break,
+        }
+    }
+    // SAFETY: kill only takes numbers
+    let tell = |signal| unsafe { libc::kill(shell, signal) } == 0;
+    if locked && shell > 1 && tell(libc::SIGHUP) {
+        // it may write its history first, but nobody has to wait for a shell that doesn't listen
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(10));
+            if !tell(0) {
+                return 0;
+            }
+        }
+        tell(libc::SIGKILL);
+    }
+    0
+}
+
+/// Starts it, if there is a shell below us.
+fn post_sentry() -> Option<ChildStdin> {
+    // SAFETY: both only look
+    let (typed, shell) = unsafe { (libc::isatty(0) == 1, libc::getsid(0)) };
+    if !typed || shell <= 1 || shell == std::process::id() as i32 {
+        return None;
+    }
+    let child = Command::new("/proc/self/exe").args(["--sentry", &shell.to_string()]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    child.inspect_err(|err| warn!("the console isn't safe if RuneWM crashes while it is locked: {err}")).ok()?.stdin
 }
 
 impl SessionLockHandler for Rune {
@@ -60,7 +112,7 @@ impl SessionLockHandler for Rune {
 
     fn unlock(&mut self) {
         info!("unlocked");
-        self.tell_locked(false);
+        self.tell_lock(false);
         self.lock.open();
         self.refocus();
         self.pointer_moved();
@@ -77,10 +129,24 @@ impl SessionLockHandler for Rune {
 delegate_session_lock!(Rune);
 
 impl Rune {
+    /// Whoever has to know hears that it is locked, or isn't any more.
+    pub fn tell_lock(&mut self, locked: bool) {
+        self.tell_locked(locked);
+        if matches!(self.backend, Backend::Drm(_)) && self.sentry.is_none() && locked {
+            self.sentry = post_sentry();
+        }
+        if let Some(sentry) = &mut self.sentry
+            && let Err(err) = sentry.write_all(if locked { b"L" } else { b"U" })
+        {
+            warn!("nobody looks after the console any more: {err}");
+            self.sentry = None;
+        }
+    }
+
     /// From now on nothing of the desktop can be reached.
     pub fn shut(&mut self) {
         self.lock.on = true;
-        self.tell_locked(true);
+        self.tell_lock(true);
         self.clear_way();
     }
 

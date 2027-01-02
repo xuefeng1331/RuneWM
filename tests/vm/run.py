@@ -124,6 +124,43 @@ def test_leaving(v):
         assert "Unicode" in mode or "ASCII" in mode, mode
 
 
+def test_crash_while_locked(v):
+    """Started by hand from a console: nobody gets to the shell below."""
+    people(v)
+    v.run(f"printf '#!/bin/sh\\nexec {BIN} 2>/dev/null\\n' > /run/bin/go; chmod +x /run/bin/go")
+    for shell in ("bash --norc -i", "zsh -f -i", "fish -N -i"):
+        name = shell.split()[0]
+        if not v.run(f"command -v {name}"):
+            continue
+        for lock, end in ((False, "pkill -KILL -x runewm"), (True, "pkill -KILL -x runewm"), (True, f"{BIN} msg quit")):
+            v.run("rm -f /run/state/runewm/log")
+            v.run(f"openvt -f -c 3 -s -- {shell}")
+            pid = until(f"{name} to start", lambda: v.run(f"pgrep -x {name} -t tty3"))
+            time.sleep(.7)  # until it has its prompt
+            v.type("go\n")
+            until("the desktop", lambda: "listening" in v.log() and "screen" in v.msg("state"))
+            until("a picture", lambda: ours(v))
+            v.msg("do", "lock")
+            until("the lock", lambda: "gate " in v.msg("state"))
+            assert v.run("pgrep -x lock-sentry"), "nobody looks after the console"
+            if not lock:
+                v.type("runes\n")
+                until("the desktop again", lambda: "gate " not in v.msg("state"), 15)
+            else:
+                v.key("ctrl", "alt", "backspace"), time.sleep(.3)
+                assert v.run("pgrep -x runewm"), "the shortcut for leaving works while it is locked"
+            v.run(f"export WAYLAND_DISPLAY=wayland-1; {end}; unset WAYLAND_DISPLAY")
+            until("RuneWM to end", lambda: not v.run("pgrep -x runewm"))
+            until("the sentry to go", lambda: not v.run("pgrep -x lock-sentry"))
+            there = pid in v.run(f"pgrep -x {name} -t tty3").split()
+            assert there != lock, f"{name}, {'locked' if lock else 'not locked'}, {end}: the shell is {'still there' if there else 'gone'}"
+            v.run(f"kill -KILL {pid}; chvt 2; chvt 3")
+            print(name, "locked" if lock else "not locked", end.split()[-1], "fine")
+
+
+test_crash_while_locked.expected = ["The X11 server closed the connection"]
+
+
 def test_card_is_taken(v):
     """Somebody else holds the card for the first second, such as a login screen that is still closing."""
     v.run("chvt 3")

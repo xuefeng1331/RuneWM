@@ -57,6 +57,8 @@ The frame is the same as around menus. Every setting is in the [reference](Setti
 PAM does, the part of Linux that also checks it when you log in. So your fingerprint reader, your security key or a second question work here if they work there.
 The check happens in a little program of its own. If that one crashes, the screen stays locked.
 
+If RuneWM itself crashes while it's locked, you're back at the login screen. If you started it by hand from a text console, that console is logged out, so nobody finds your shell open.
+
 `make install` puts the rules into `/etc/pam.d/runewm`. If they're missing, RuneWM uses the ones of `hyprlock`, `swaylock` or `login`. If there are none at all, it says so and doesn't lock,
 because a lock that nobody can open is no fun.
 

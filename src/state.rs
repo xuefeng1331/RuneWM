@@ -204,6 +204,8 @@ pub struct Rune {
     pub opened: Opened,
 
     pub lock: Lock,
+    /// looks after the console we were started from, since it was locked for the first time
+    pub sentry: Option<std::process::ChildStdin>,
     /// programs that need a password
     pub asks: crate::asks::Asks,
     pub logind: Option<crate::logind::Logind>,
@@ -461,6 +463,7 @@ impl Rune {
             past: VecDeque::new(),
             opened: Opened::default(),
             lock: Lock::default(),
+            sentry: None,
             asks: Default::default(),
             logind: None,
             login: None,

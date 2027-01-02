@@ -130,6 +130,8 @@ fn main() -> ExitCode {
         [] => run(Place::Screen, Session::Alone),
         // the lock screen asks this one about the password
         ["--ask-pam"] => std::process::exit(pam::helper()),
+        // looks after the console while the screen is locked
+        ["--sentry", shell] => std::process::exit(lock::sentry(shell.parse().unwrap_or(0))),
         ["--weather", place, units] => std::process::exit(weather::helper(place, units)),
         // started by runewm-login
         ["--login"] => {

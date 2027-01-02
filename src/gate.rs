@@ -800,7 +800,7 @@ impl Rune {
         // it turns back where it is
         let there = gate.came.at(self.time());
         let gone = (gate, Run::new(self.time(), look.gate.time as u32, look).after(there));
-        self.tell_locked(false);
+        self.tell_lock(false);
         self.lock.open();
         self.lock.gone = Some(gone);
         self.last_touch = self.time();
