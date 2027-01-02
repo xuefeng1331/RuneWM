@@ -32,7 +32,7 @@ If nothing changes, nothing is drawn. Really nothing: a desktop that stands stil
 
 Snow stops when you can't see it, for example behind a full screen window or while the screen is off.
 
-A frame of an animation takes 1 to 4 ms. At 100 Hz there are 10 ms for each.
+A frame of an animation takes about 1 ms, and 4 ms while the settings move. At 100 Hz there are 10 ms for each. With 100 windows open at once it's 8 ms, but please don't.
 
 ## Memory
 
