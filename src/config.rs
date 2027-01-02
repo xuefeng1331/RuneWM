@@ -2511,7 +2511,8 @@ mod tests {
         assert!(read("start =").start.is_empty());
         let env = read("env = QT_IM_MODULE = x=y\nenv = A=\nenv = =").env;
         assert!(env.contains(&("QT_IM_MODULE".into(), "x=y".into())) && env.contains(&("A".into(), "".into())));
-        assert_eq!(env.len(), Config::default().env.len() + 1);
+        // the usual ones depend on what is installed
+        assert_eq!(env.len(), Config::default().env.iter().filter(|(k, _)| k != "QT_IM_MODULE").count() + 2);
     }
 
     #[test]
