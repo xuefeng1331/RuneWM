@@ -305,9 +305,11 @@ class Nest:
 
     # ---- doing
     def kitty(self, title, *command):
+        # there can be one with that title already
+        had = {w.id for w in self.state()}
         self.spawn(["/usr/bin/kitty", "--config", "NONE", "-o", "background=#203040", "-o", "remember_window_size=no", "-T", title,
                     *(command or ("sh",))])
-        return self.wait_win(title)
+        return self.until(lambda: next((w for w in self.state() if w.id not in had and re.search(title, w.title)), None), f"window {title!r}")
 
     def app(self, title, *flags, wait=True, **env):
         """tests/client.py; what it prints ends up in `heard`"""

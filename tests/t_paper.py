@@ -103,7 +103,7 @@ def test_picture_folders(n):
     n.until(lambda: seen("in one.png") and not seen("in two.png"), "the first one again")
     assert "Something in the settings" not in n.msg("state")
     # but whoever types it hears of it
-    use(), n.still()
+    use(), n.until(lambda: not seen("in one.png"), "no folder at all")
     choose(n, "Add picture_folder")
     write(n, "~/nowhere"), n.keys("enter"), n.still()
     assert not lines() and any("no folder ~/nowhere" in t for _, _, t in n.menu()), n.menu()
