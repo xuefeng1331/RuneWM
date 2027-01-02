@@ -74,8 +74,10 @@ def test_secrets(n):
 def test_the_app_is_gone(n):
     n.app("a", "--entry"), n.keys("x"), n.keys("y"), n.keys("ctrl", "a"), n.keys("ctrl", "c")
     n.until(lambda: paste(n) == "xy", "the copy"), time.sleep(.2)
-    do(n, "close"), n.until(lambda: not n.state(), "the window to go"), time.sleep(.3)
-    assert paste(n) == "xy", paste(n)
+    do(n, "close"), n.until(lambda: not n.state(), "the window to go")
+    # its window is gone before the app is
+    n.until(lambda: n.kids[-1].poll() is not None, "the app to end"), time.sleep(.3)
+    n.until(lambda: paste(n) == "xy", "the text that is left")
     n.app("b", "--entry"), n.keys("ctrl", "v"), n.hears("b", "text xy")
 
 

@@ -54,5 +54,5 @@ jobs:
       - name: tests
         # a slow PC makes impatient tests fail, so those get a second try
         run: >
-          runuser -u builder -- env HOME=/home/builder RUNEWM=$PWD/target/release/runewm RUNEWM_SOFTWARE=1 RUNEWM_CAGED=1 TESTS_AT_ONCE=3 TESTS_AGAIN=1
+          runuser -u builder -- env HOME=/home/builder RUNEWM=$PWD/target/release/runewm RUNEWM_SOFTWARE=1 RUNEWM_CAGED=1 TESTS_AT_ONCE=2 TESTS_AGAIN=1
           python3 tests/run.py
