@@ -23,6 +23,7 @@ Every shortcut can be changed, on the page **Shortcuts** of the settings or in t
 | `Super+V` | everything you copied before, see [Menus](Menus.md) |
 | `Super+O` | all workspaces at once, see [Overview and Gestures](Overview-and-Gestures.md) |
 | `Ctrl+Alt+Delete` | power menu |
+| `Super+Ctrl+Shift+B` | start the graphics again, if there is garbage on the screen |
 | `Ctrl+Alt+Backspace` | leave RuneWM at once |
 | `Super+Ctrl+1` to `9` | what is in the [Dock](Dock.md), from the left |
 
@@ -238,6 +239,7 @@ The first line makes the Super key open the app menu, like on other desktops.
 | `notes click` | Do what the newest notification is about |
 | `notes list` | Show the notifications you missed |
 | `quiet` | Do not disturb, on or off |
+| `graphics` | Start the graphics again |
 | `quit` | Quit RuneWM |
 | `user` | Let somebody else log in |
 

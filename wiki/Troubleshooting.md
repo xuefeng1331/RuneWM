@@ -93,6 +93,11 @@ Is there a word in the bar that you don't know? You're in a [mode](Modes-and-Poc
 
 `fcitx5` has to be running. If you have `start` lines of your own, they replace the usual ones, so add `start = fcitx5 -d`.
 
+### Garbage on the screen after sleep
+
+`Super+Ctrl+Shift+B` starts the graphics again. Your windows stay, and it takes a blink. RuneWM does the same by itself when the driver says that the card was reset or has lost its
+memory. Some drivers keep that to themselves, so you have a key for it. If you know it from Windows: yes, it's the same one.
+
 ## Apps
 
 ### An app opens on the wrong desktop

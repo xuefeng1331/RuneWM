@@ -58,6 +58,8 @@ Screenshots and recordings don't get the warm colors. Only your eyes do.
 
 `0` means never, and never is the usual. While a video plays, nothing of this happens, as long as the player tells the desktop about it. All common ones do.
 
+After sleep, RuneWM draws everything from scratch, as some graphics cards forget all of it. It also looks for your monitor again, in case you took it away meanwhile.
+
 > **Going to sleep doesn't lock by itself**, unless you turn on `lock_sleep`. It's on the page **Lock screen**, and then the PC waits with sleeping until the lock is really there.
 
 ## Save power
