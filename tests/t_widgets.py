@@ -117,6 +117,7 @@ def test_list_files(n):
     real.write_text("- [ ] linked\n")
     todo(n).unlink(), todo(n).symlink_to(real)
     # the file is looked at every other second; a click on what is gone by then changes nothing
+    n.until(lambda: len(buttons(n)) == 2, "the new line, or the click goes to add")
     press(n, 0), time.sleep(.3)
     assert real.read_text() == "- [ ] linked\n"
     # the last look may have been at the old file, and may arrive only now
