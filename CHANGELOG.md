@@ -10,6 +10,7 @@ I put a stopwatch on everything you can open.
 - The overview opens without a stumble. Its first frame took 13 to 20 ms, now it's 5.
 - The settings need 4 ms for a frame instead of 7. Menus, titles and the bar are painted faster, too.
 - Letters that were drawn once are kept for the next time, but no longer forever. Big clocks in many sizes could pile up.
+- In a virtual PC, the screen could stay dark if Xwayland started while another console was in front. Now it waits until you're back. It's only about cards without a render node, so hardly any real ones.
 
 ## 1.6.3 (2027-01-02)
 

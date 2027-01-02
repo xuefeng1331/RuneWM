@@ -33,6 +33,7 @@ use smithay::{
 use tracing::{info, warn};
 
 use crate::{
+    backend::Backend,
     handlers::KeyFocus,
     input::Edges,
     shell::Waiting,
@@ -46,12 +47,18 @@ pub struct X11 {
     /// the ones before it: drawings and pastes that were under way can still ask for theirs
     gone: Vec<X11Wm>,
     client: Option<Client>,
+    /// it starts when we are back on the screen
+    pub waits: bool,
     /// menus, tooltips and the like, which place themselves; bottom to top
     pub loose: Vec<X11Surface>,
 }
 
 impl Rune {
     pub fn start_xwayland(&mut self) {
+        self.x11.waits = matches!(&self.backend, Backend::Drm(drm) if !drm.xwayland_may_start());
+        if self.x11.waits {
+            return info!("X11 apps have to wait, another console is in front");
+        }
         let env = std::iter::empty::<(String, String)>();
         let (server, client) = match XWayland::spawn(&self.dh, None, env, true, Stdio::null(), Stdio::null(), |_| {}) {
             Ok(started) => started,

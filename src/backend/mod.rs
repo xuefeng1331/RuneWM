@@ -195,6 +195,9 @@ impl Rune {
         {
             self.find_monitor();
         }
+        if self.x11.waits {
+            self.start_xwayland();
+        }
         self.touched();
     }
 

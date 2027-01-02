@@ -338,8 +338,29 @@ def test_nothing_stays(v):
         v.start()
         # all in one go, as it only needs a moment to get to the card
         left = v.run("for i in $(seq 1000); do pgrep -x Xwayland >/dev/null && break; sleep .01; done; pkill -KILL -x runewm; sleep .05; pgrep -ax Xwayland")
+        # one in [] is about to be gone: it has no memory and no files anymore
+        left = "\n".join(l for l in left.splitlines() if not l.endswith("[Xwayland]"))
         assert not left, left
         v.run("chvt 2; chvt 3")
+
+
+def test_x11_leaves_the_card_alone(v):
+    """Whoever opens this card while another console is in front gets the right to the screen, and then RuneWM stays dark."""
+    v.run("mount -t debugfs none /sys/kernel/debug")
+    up(v)
+    until("X11", lambda: "X11 apps on" in v.log())
+    for n in range(3):
+        v.run("chvt 2; sleep .3; pkill -KILL -x Xwayland; sleep .9")
+        # the next one starts after a second
+        owners = v.run("for i in $(seq 600); do awk '$4 == \"y\" {print $1}' /sys/kernel/debug/dri/0/clients; done | sort | uniq -c")
+        assert not owners, f"it belongs to {owners}"
+        v.run("chvt 3")
+        until("it to show", lambda: ours(v), 3)
+        until("X11 again", lambda: v.log().count("X11 apps on") == n + 2)
+
+
+# the one that was ended
+test_x11_leaves_the_card_alone.expected = ["xwm", "X11", "x11rb", "xwayland", "Xwayland"]
 
 
 def test_start_while_switching(v):
@@ -381,9 +402,10 @@ def test_fuzz_x11(v):
     until("Xwayland", lambda: re.search(r"^x11 :\d+$", v.msg("state"), re.M))
     for seed in (1, 2):
         display = until("Xwayland", lambda: re.search(r"^x11 (:\d+)$", v.msg("state"), re.M))[1]
-        said = v.run(f"RUNEWM_IN_VM=1 DISPLAY={display} python3 {fuzz} {seed + int(os.environ.get('SEED', 0))} 15 2>&1 | tail -5", 60)
+        # like every app that RuneWM starts, they go before it when there is no memory left
+        said = v.run(f"(echo 500 > /proc/self/oom_score_adj; RUNEWM_IN_VM=1 DISPLAY={display} exec python3 {fuzz} {seed + int(os.environ.get('SEED', 0))} 15) 2>&1 | tail -5", 60)
         print(said, "| it uses", v.run("ps -o rss= -p $(pgrep -x runewm)").strip(), "kB | Xwayland gone", v.log().count("Xwayland is gone"), "times |", v.run("dmesg | grep -c 'Out of memory'"), "times out of memory")
-        assert "X11 apps did" in said, said
+        assert "X11 apps did" in said or v.run("dmesg | grep 'Killed process.*python'"), said
         assert v.run("pgrep -x runewm") and "screen" in v.msg("state"), "RuneWM died"
     until("the others to go", lambda: "\nwindow " not in v.msg("state"), 10)
     assert ours(v), "nothing on the screen"

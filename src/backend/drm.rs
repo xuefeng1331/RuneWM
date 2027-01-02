@@ -10,7 +10,7 @@ use smithay::{
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
-            DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmError, DrmEvent, DrmEventTime, DrmNode,
+            DrmDevice, DrmDeviceFd, DrmDeviceNotifier, DrmError, DrmEvent, DrmEventTime, DrmNode, NodeType,
             compositor::{FrameError, FrameFlags, PrimaryPlaneElement},
             exporter::gbm::GbmFramebufferExporter,
             output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
@@ -633,6 +633,16 @@ impl Drm {
             }
             let _ = device.config_left_handed_set(mouse.left_handed);
         }
+    }
+
+    /// Whoever opens a card while nobody has the right to the screen gets it, and then we can't have it back. Inside Xwayland, Mesa does that
+    /// if there is no render node. So there it has to wait until the right is ours.
+    pub fn xwayland_may_start(&self) -> bool {
+        // the same question as drmIsMaster in libdrm: 0 is never a good number, but without the right the kernel doesn't even look at it
+        const AUTH_MAGIC: u64 = 0x4004_6411;
+        // SAFETY: the kernel only reads this number
+        let asked = || unsafe { libc::ioctl(self.fd.as_fd().as_raw_fd(), AUTH_MAGIC, &0u32) };
+        self.node.ty() == NodeType::Render || asked() == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EACCES)
     }
 
     /// Goes to another console, and the monitor keeps our last picture until somebody else has one.
