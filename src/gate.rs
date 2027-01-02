@@ -408,6 +408,8 @@ impl Gate {
     fn draw_clock(&mut self, config: &Config, fonts: &mut Fonts, screen: Size<i32, Logical>, panel: Px) {
         let (look, set) = (&config.look, &config.look.gate);
         if set.clock_place == Place::Off {
+            // it may have been there a moment ago
+            self.clock.1 = (-20_000, 0).into();
             return;
         }
         let said = |text: &str| crate::stats::filled(text);
