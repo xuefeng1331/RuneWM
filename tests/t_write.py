@@ -33,7 +33,8 @@ def test_vietnamese(n):
     mark(n, "Nickname"), n.keys("enter"), n.still()
     # as it is: no input method is on
     write(n, "tees "), n.still()
-    assert written(n) == "tees ", rows(n)
+    # every key goes to Fcitx and back first
+    n.until(lambda: written(n) == "tees ", "the letters")
     n.keys("ctrl", "space"), n.still()
     write(n, "tieengs"), n.still()
     n.until(lambda: written(n) == "tees tiếng", "the word it is at", 3)
