@@ -166,6 +166,8 @@ def test_no_leaks(n):
             kid.kill()
             kid.wait()
             n.until(lambda: not n.state(), "them to go")
+        # the last ones are still fading out, and without a graphics card their pictures are in our memory
+        n.still()
     rounds(8)
     was, had = memory(n), files(n)
     rounds(24)

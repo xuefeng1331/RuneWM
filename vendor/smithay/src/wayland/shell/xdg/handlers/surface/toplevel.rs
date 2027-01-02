@@ -161,6 +161,8 @@ where
     ) {
         data.alive_tracker.destroy_notify();
         data.decoration.lock().unwrap().take();
+        // runewm: these two hold each other, so a window with its picture stayed forever if its app just ended
+        data.dialog.lock().unwrap().take();
 
         if let Some(index) = state
             .xdg_shell_state()
