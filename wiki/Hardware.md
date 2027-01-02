@@ -73,9 +73,10 @@ See [Performance](Performance.md). It's not much.
 
 - Brightness keys change the lamp of the screen. If the screen has none that Linux knows, RuneWM makes the picture darker instead.
 - Put `battery` into the bar if it isn't there. You get a warning before it's empty.
+- Closing the lid: see [Screen and Power](Screen-and-Power.md#laptops).
 - Touchpads: tap to click, natural scrolling and so on are in [Keyboard and Mouse](Keyboard-and-Mouse.md).
 
-These were tested with made-up batteries and lamps, not on a real laptop.
+These were tested with a made-up battery, lid, lamp and touchpad in a virtual PC, not on a real laptop.
 
 ## Mice, keyboards and the rest
 

@@ -42,4 +42,4 @@ swipe4_left = tiling next
 
 Something that can't follow a finger, such as starting a program, happens once your fingers went far enough: `swipe_length` 🔨.
 
-An honest word: this was tested with made-up fingers only, because the PC that RuneWM is made on has no touchpad. If real ones behave strangely, please open an issue.
+An honest word: this was tested on a made-up touchpad with made-up fingers only, because the PC that RuneWM is made on has no touchpad. If real ones behave strangely, please open an issue.

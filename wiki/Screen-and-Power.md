@@ -73,11 +73,12 @@ After sleep, RuneWM draws everything from scratch, as some graphics cards forget
 
 ## Laptops
 
-- The bar shows the battery if there is one, and RuneWM warns you before it's empty.
+- The bar shows the battery if there is one. RuneWM warns you at 15, 7 and 3 percent, and the warning leaves when you plug it in.
 - Touchpad settings are on the page **Mouse**.
-- What happens when you close the lid is up to systemd. It sleeps, usually. `/etc/systemd/logind.conf` has `HandleLidSwitch`.
+- What happens when you close the lid is up to systemd. It sleeps, usually. `/etc/systemd/logind.conf` has `HandleLidSwitch`. Turn on `lock_sleep` if whoever opens it should need your password.
+- If it stays awake with the lid closed, its screen goes off. With another monitor plugged in, RuneWM moves over there.
 
-To be honest: the laptop parts were tested with made-up batteries and lamps, not on a real laptop. [Tell me](https://github.com/xuefeng1331/RuneWM/issues) how it goes.
+To be honest: all of this was tested with a made-up battery, lid, lamp and touchpad in a virtual PC, not on a real laptop. [Tell me](https://github.com/xuefeng1331/RuneWM/issues) how it goes.
 
 ## More than one monitor
 
