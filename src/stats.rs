@@ -215,6 +215,9 @@ impl Rune {
 
     /// Says so before the light goes out.
     fn warn_of_battery(&mut self, before: Option<(u8, bool)>, now: Option<(u8, bool)>) {
+        if now.is_none_or(|(_, charging)| charging) {
+            self.unwarn();
+        }
         let (Some((now, false)), before) = (now, before.map_or(100, |(b, charging)| if charging { 100 } else { b })) else { return };
         if [15, 7, 3].iter().any(|mark| now <= *mark && before > *mark) {
             self.warn(&format!("The battery is at {now}%"), "Time to plug it in.");

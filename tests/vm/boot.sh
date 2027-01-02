@@ -29,6 +29,8 @@ printf '[Unit]\nDefaultDependencies=no\nAfter=basic.target\n[Service]\nExecStart
 ln -s ../shell.service /etc/systemd/system/multi-user.target.wants/
 # nothing in here needs these
 for s in serial-getty@ttyS0 systemd-networkd systemd-resolved ldconfig systemd-update-done systemd-journal-catalog-update systemd-hwdb-update; do ln -s /dev/null /etc/systemd/system/$s.service; done
+# a lid counts from the start, and with any monitor
+mkdir -p /etc/systemd/logind.conf.d; printf '[Login]\nHoldoffTimeoutSec=0\nHandleLidSwitchDocked=suspend\n' > /etc/systemd/logind.conf.d/lid.conf
 # last, as everything above came from there
 mount -t tmpfs tmpfs /home
 for n in tess ann; do mkdir -m 700 /home/$n; chown $n: /home/$n; done

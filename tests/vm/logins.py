@@ -383,12 +383,12 @@ def lit(v):
     return sum(body[(20 * int(size.split()[0]) + 57) * 3:][:3]) > 500
 
 
-def nap(v):
+def nap(v, how=None):
     """Real sleep up to the point where the PC itself would go off: programs stand still, and the devices are put to sleep and forget
     everything. Then the kernel wakes it up by itself."""
     v.run("echo devices > /sys/power/pm_test; echo 1 > /sys/module/suspend/parameters/pm_test_delay; echo s2idle > /sys/power/mem_sleep")
     before = v.run("cat /sys/power/suspend_stats/success")
-    v.run("systemctl suspend")
+    how() if how else v.run("systemctl suspend")
     until("waking up", lambda: v.run("cat /sys/power/suspend_stats/success") != before, 25)
 
 
@@ -432,6 +432,23 @@ def test_sleep(v):
 
 
 test_sleep.pc = dict(sleeps=True)
+
+
+def test_lid_sleeps(v):
+    """closing a laptop puts it to sleep, and whoever opens it has to know the password"""
+    does = v.laptop()
+    login_screen(v), v.type("runes\n"), inside(v, "tess")
+    talk(v, "tess", "do set lock_sleep on")
+    locked = lambda: any(l.startswith("gate ") for l in talk(v, "tess", "state").splitlines())
+    nap(v, lambda: does("lid", 1))
+    assert locked(), "the desktop can be seen after opening it"
+    does("lid", 0)
+    until("the lock screen", lambda: bright(v) > 10)
+    v.type("runes\n")
+    until("the desktop", lambda: not locked() and lit(v), 15)
+
+
+test_lid_sleeps.pc = dict(sleeps=True)
 
 
 def test_power_off(v):

@@ -228,6 +228,7 @@ pub fn wrap(text: &str, cols: i32) -> Vec<String> {
 
 /// The card that asks about a new screen setting.
 const TRIAL: u32 = u32::MAX - 1;
+const WARNING: u32 = u32::MAX - 2;
 /// From here on they are RuneWM's own, which quiet hours don't stop.
 const OURS: u32 = u32::MAX - 3;
 
@@ -709,7 +710,12 @@ impl Rune {
 
     /// Something that can't wait; it stays until it is clicked.
     pub fn warn(&mut self, summary: &str, body: &str) {
-        self.add_note(Message { id: u32::MAX - 2, app: "RuneWM".into(), summary: summary.into(), body: body.into(), critical: true, timeout: -1, ..Default::default() });
+        self.add_note(Message { id: WARNING, app: "RuneWM".into(), summary: summary.into(), body: body.into(), critical: true, timeout: -1, ..Default::default() });
+    }
+
+    /// It's all right again.
+    pub fn unwarn(&mut self) {
+        self.drop_note(WARNING, Gone::ByApp);
     }
 
     /// The timer is over; it stays until somebody has seen it.

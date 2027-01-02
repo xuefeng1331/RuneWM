@@ -40,7 +40,7 @@ use tracing::{error, info, warn};
 use crate::{
     backend::Backend,
     config::{HoldScroll, Mouse, Pad, PadClick, PadScroll},
-    display::{Mode, Screen, choose, transform, turned},
+    display::{Mode, Screen, choose, inside, transform, turned},
     render::{BACKGROUND, Final},
     state::Rune,
     text::color,
@@ -74,11 +74,23 @@ pub struct Drm {
     owed: Vec<crtc::Handle>,
     /// so a problem that comes back every frame is logged once
     last_error: String,
+    /// the laptop is closed, so nobody sees its own screen
+    pub shut: bool,
+}
+
+/// The smallest is the one to use.
+fn rank(name: &str, current: bool, shut: bool) -> (bool, bool) {
+    (shut && inside(name), !current)
+}
+
+fn name(monitor: &connector::Info) -> String {
+    format!("{}-{}", monitor.interface().as_str(), monitor.interface_id())
 }
 
 /// The monitor that is on.
 struct Lit {
     connector: connector::Handle,
+    name: String,
     mode: DrmMode,
     rotate: i32,
     output: DrmOutput<Allocator, Exporter, Feedback, DrmDeviceFd>,
@@ -338,6 +350,7 @@ impl Drm {
             flying: None,
             owed: Vec::new(),
             last_error: String::new(),
+            shut: false,
         })
     }
 
@@ -349,7 +362,7 @@ impl Drm {
         }
     }
 
-    /// Finds a plugged in monitor and turns it on. The one in use stays while it is there.
+    /// Finds a plugged in monitor and turns it on. The one in use stays while it is there and can be seen.
     pub fn find_monitor(&mut self, wish: &Screen) -> Option<Monitor> {
         if !self.manager.device().is_active() {
             return None;
@@ -368,11 +381,11 @@ impl Drm {
             .filter_map(|c| self.manager.device().get_connector(*c, true).ok())
             .filter(|c| c.state() == connector::State::Connected)
             .collect();
-        plugged.sort_by_key(|c| Some(c.handle()) != current);
+        plugged.sort_by_key(|c| rank(&name(c), Some(c.handle()) == current, self.shut));
 
         for monitor in plugged {
             let Some(mode) = pick_mode(monitor.modes(), wish) else { continue };
-            let name = format!("{}-{}", monitor.interface().as_str(), monitor.interface_id());
+            let name = name(&monitor);
             let known = self.screen.as_ref().is_some_and(|s| s.connector == monitor.handle() && s.mode == mode && s.rotate == wish.rotate);
             if !known && let Err(err) = self.turn_on(&monitor, mode, wish.rotate) {
                 self.complain(&format!("can't use the monitor on {name}"), err);
@@ -425,7 +438,7 @@ impl Drm {
             &mut self.renderer,
             &DrmOutputRenderElements::default(),
         )?;
-        self.screen = Some(Lit { connector: monitor.handle(), mode, rotate, output, since: Clock::<Monotonic>::new().now().into() });
+        self.screen = Some(Lit { connector: monitor.handle(), name: name(monitor), mode, rotate, output, since: Clock::<Monotonic>::new().now().into() });
         self.failed = true;
         Ok(())
     }
@@ -534,6 +547,11 @@ impl Drm {
         {
             warn!("the monitor stays on: {err}");
         }
+    }
+
+    /// The monitor in use.
+    pub fn name(&self) -> &str {
+        self.screen.as_ref().map_or("", |s| &s.name)
     }
 
     pub fn take_failed(&mut self) -> bool {
@@ -667,5 +685,13 @@ mod tests {
         let on = |card: &str| has_monitor(&dir, Path::new(card));
         assert_eq!((on("/dev/dri/card0"), on("/dev/dri/card1"), on("/dev/dri/card10"), on("/")), (false, true, false, false));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn which_monitor() {
+        let best = |current: &str, shut| ["DP-1", "eDP-1", "HDMI-A-1"].into_iter().min_by_key(|name| rank(name, *name == current, shut)).unwrap();
+        assert_eq!((best("", false), best("eDP-1", false), best("HDMI-A-1", false)), ("DP-1", "eDP-1", "HDMI-A-1"));
+        // the screen of a closed laptop is the last one to take
+        assert_eq!((best("eDP-1", true), best("HDMI-A-1", true)), ("DP-1", "HDMI-A-1"));
     }
 }

@@ -1,6 +1,6 @@
 """A virtual PC with its own monitor, keyboard and mouse, to test what a hidden session can't: the real screen.
 Needs QEMU: installed (qemu-system-x86, qemu-hw-display-virtio-vga), or its packages unpacked in $RUNEWM_QEMU."""
-import json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
+import base64, json, os, re, shutil, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
@@ -61,10 +61,22 @@ class VM:
         for c in text: self.key({" ": "spc", "\n": "ret", "-": "minus", ".": "dot", "/": "slash"}.get(c, c))
     def move(self, dx, dy): self.qmp("input-send-event", events=[dict(type="rel", data=dict(axis=a, value=v)) for a, v in (("x", dx), ("y", dy))]); time.sleep(.02)
     def button(self, down, b="left"): self.qmp("input-send-event", events=[dict(type="btn", data=dict(down=down, button=b))]); time.sleep(.03)
-    def start(self, env=""):
-        self.run(f"openvt -f -c 3 -s -- env RUST_BACKTRACE=1 {env} {BIN}")
+    def start(self, env="", bin=BIN):
+        self.run(f"openvt -f -c 3 -s -- env RUST_BACKTRACE=1 {env} {bin}")
     def log(self): return self.run("cat /run/state/runewm/log")
     def msg(self, *a): return self.run("env WAYLAND_DISPLAY=$(ls /run/user/0 | grep -m1 -x 'wayland-[0-9]') " + BIN + " msg " + " ".join(map(str, a)))
+    def laptop(self):
+        """gives it a lid and a touchpad; the function that comes back moves them"""
+        self.run("modprobe uinput")
+        # it may not see this folder, and a line to the shell has to be short
+        text = base64.b64encode((HERE / "laptop.py").read_bytes()).decode()
+        for i in range(0, len(text), 1000): self.run(f"echo {text[i:i + 1000]} >> /run/laptop.b64")
+        self.run("base64 -d /run/laptop.b64 > /run/laptop.py; setsid python3 /run/laptop.py > /run/laptop-log 2>&1 &")
+        end = time.time() + 10
+        while self.run("test -p /run/laptop-do && echo yes") != "yes":
+            assert time.time() < end, self.run("cat /run/laptop-log")
+            time.sleep(.1)
+        return lambda *words: self.run(f"echo {' '.join(map(str, words))} > /run/laptop-do")
     def __enter__(self): return self
     def __exit__(self, *_):
         if self.p.poll() is None: os.killpg(self.p.pid, signal.SIGKILL); self.p.wait()

@@ -172,6 +172,7 @@ impl Rune {
     /// Looks which monitor is plugged in. Without one everything stays as it was, just unseen.
     pub fn find_monitor(&mut self) {
         let Backend::Drm(drm) = &mut self.backend else { return };
+        let before = drm.name().to_string();
         let found = drm.find_monitor(&self.config.screen);
         if drm.take_failed() {
             // the frame on its way to the old one won't arrive
@@ -180,6 +181,10 @@ impl Rune {
         if let Some(m) = found {
             self.set_screen(&m.name, m.size, m.refresh, m.millimetres);
             self.queue_redraw();
+            if before != m.name {
+                // the one before may have been off
+                self.touched();
+            }
         }
     }
 

@@ -207,6 +207,11 @@ pub fn transform(rotate: i32) -> Transform {
 /// Settings that can leave the user with a screen they can't read.
 pub const RISKY: &[&str] = &["resolution", "refresh", "scale", "rotate"];
 
+/// Whether a monitor is the one that is built into a laptop.
+pub fn inside(name: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|kind| name.starts_with(kind))
+}
+
 impl Rune {
     /// What the monitor shows, in its own pixels.
     pub fn pixels(&self) -> Size<i32, Physical> {
@@ -286,8 +291,7 @@ impl Rune {
 
     /// Whether the picture is on the screen of a laptop, with a lamp of its own.
     fn has_lamp(&self) -> bool {
-        let inside = |name: &str| ["eDP", "LVDS", "DSI"].iter().any(|kind| name.starts_with(kind));
-        matches!(self.backend, Backend::Drm(_)) && self.output.as_ref().is_some_and(|o| inside(&o.name())) && lamp(Path::new(LAMPS)).is_some()
+        matches!(&self.backend, Backend::Drm(drm) if inside(drm.name())) && lamp(Path::new(LAMPS)).is_some()
     }
 
     pub fn light(&self) -> [f32; 3] {
@@ -319,6 +323,20 @@ impl Rune {
     }
 
     // ---- nobody there
+
+    /// The laptop was closed or opened. Whether it sleeps then is up to systemd.
+    pub fn lid(&mut self, shut: bool) {
+        info!("the laptop is {}", if shut { "closed" } else { "open" });
+        let Backend::Drm(drm) = &mut self.backend else { return };
+        drm.shut = shut;
+        self.find_monitor();
+        if !shut {
+            self.touched();
+        } else if matches!(&self.backend, Backend::Drm(drm) if inside(drm.name())) {
+            // any key lights it again: some laptops say they are closed when they aren't
+            self.blank();
+        }
+    }
 
     /// Somebody used the keyboard or the mouse.
     pub fn touched(&mut self) {

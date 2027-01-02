@@ -45,8 +45,8 @@ def typed(v):
     return v.run("cat /run/typed 2>/dev/null").split()
 
 
-def up(v, env=""):
-    v.start(env)
+def up(v, env="", **how):
+    v.start(env, **how)
     until("the desktop", lambda: "listening" in v.log() and "screen" in v.msg("state"))
 
 
@@ -102,6 +102,111 @@ def test_unplug(v):
     until("noticing", lambda: v.log().count("no monitor") == 4)
     plug(v, True)
     until("the picture", lambda: ours(v))
+
+
+def test_lid(v):
+    does, dark = v.laptop(), lambda: "\ndark true" in v.msg("state")
+    # no fake card has the screen of a laptop, so this RuneWM takes the one there is for it
+    v.run(f"LC_ALL=C sed 's/LVDS/Virt/g' {BIN} > /run/runewm-laptop; chmod +x /run/runewm-laptop")
+    up(v, bin="/run/runewm-laptop")
+    until("the picture", lambda: ours(v))
+    for _ in range(2):
+        does("lid", 1)
+        until("the dark", dark)
+        until("the monitor going off", lambda: not ours(v))
+        does("lid", 0)
+        until("the picture", lambda: not dark() and ours(v))
+    # some say they are closed when they aren't
+    does("lid", 1)
+    until("the dark", dark)
+    v.key("shift")
+    until("the picture", lambda: not dark() and ours(v))
+    # closed before it starts
+    v.key("ctrl", "alt", "backspace")
+    until("the end", lambda: not v.run("pgrep -x runewm-laptop"))
+    up(v, bin="/run/runewm-laptop")
+    until("the dark", dark)
+    does("lid", 0)
+    until("the picture", lambda: ours(v))
+
+
+def test_lid_with_a_monitor(v):
+    """on a monitor that isn't the laptop's own, nothing happens"""
+    does = v.laptop()
+    up(v)
+    until("the picture", lambda: ours(v))
+    does("lid", 1)
+    until("hearing of it", lambda: "closed" in v.log())
+    assert "\ndark false" in v.msg("state") and ours(v)
+
+
+def test_touchpad(v):
+    does = v.laptop()
+    config = lambda text: v.run(f"mkdir -p /run/config/runewm; printf 'start =\\nmouse_accel = off\\n{text}' > /run/config/runewm/config")
+    config("")
+    up(v)
+    state, here = lambda: v.msg("state"), lambda: v.msg("state").split("workspace ")[1].split("\n")[0]
+    until("the picture", lambda: ours(v))
+    was = pointer(v)
+    does("touch", 1, 20, 10)
+    until("the mouse", lambda: pointer(v) != was)
+    # three fingers: workspaces and the overview
+    does("touch", 3, -45), until("the next workspace", lambda: here() == "2")
+    does("touch", 3, 45), until("the first workspace", lambda: here() == "1")
+    does("touch", 3, 0, -40), until("the overview", lambda: "map true" in state())
+    does("touch", 3, 0, 40), until("the desktop", lambda: "map true" not in state())
+    # a tap is a click, unless it's turned off
+    v.move(-3000, -3000), v.move(20, 20)
+    does("touch", 1), until("the apps", lambda: "menu Apps" in state())
+    v.key("esc"), until("no menu", lambda: "menu " not in state())
+    config("touchpad_tap = off\\n"), time.sleep(.5)
+    does("touch", 1), time.sleep(1)
+    assert "menu " not in state(), state()
+    # two fingers scroll
+    bar = re.search(r"module-workspaces (\d+) (\d+) (\d+) (\d+)", state())
+    x, y, w, h = map(int, bar.groups())
+    v.move(-3000, -3000), v.move(x + w // 2, y + h // 2)
+    does("touch", 2, 0, -12), time.sleep(.5)
+    assert here() in "23", f"from workspace 1 to {here()} with 12 mm"
+    # and not only there
+    v.msg("do", "settings"), until("the settings", lambda: "\nsettings " in state())
+    x, y, w, h = map(int, re.search(r"\nsettings (\d+) (\d+) (\d+) (\d+)", state()).groups())
+    v.move(-3000, -3000), v.move(x + w * 2 // 3, y + h // 2), time.sleep(.5)
+
+    def inside():
+        size, body = ppm(v)
+        wide = int(size.split()[0])
+        return b"".join(body[(line * wide + x + w // 2) * 3:(line * wide + x + w - 40) * 3] for line in range(y + h // 2, y + h - 40))
+
+    before = inside()
+    time.sleep(.5)
+    assert inside() == before, "it moves by itself"
+    does("touch", 2, 0, -30), until("the settings to scroll", lambda: inside() != before)
+
+
+def test_battery(v):
+    up(v)
+    until("the picture", lambda: ours(v))
+    says = lambda text: text in v.msg("state")
+    knob = lambda name, to: v.run(f"echo {to} > /sys/module/test_power/parameters/{name}")
+    assert not says("module-battery") and not says("The battery")
+    v.run("printf 'start =\\nsave_power = battery\\nsnow = on\\n' > /run/config/runewm/config")
+    moving = lambda: len({ppm(v)[1] for _ in range(4) if not time.sleep(.2)}) > 2
+    until("the snow", moving)
+    v.run("modprobe test_power battery_capacity=20 battery_status=discharging ac_online=off")
+    until("the battery", lambda: says("module-battery"))
+    until("the snow to rest", lambda: not moving())
+    assert not says("The battery")
+    for level in [15, 7, 3]:
+        knob("battery_capacity", level)
+        until("the warning", lambda: says(f"The battery is at {level}%"))
+    # plugged in: nothing to warn of, and the snow falls again
+    knob("battery_status", "charging")
+    until("the warning to leave", lambda: not says("The battery"))
+    until("the snow", moving)
+    knob("battery_status", "discharging"), until("the warning", lambda: says("The battery is at 3%"))
+    v.run("rmmod test_power")
+    until("no battery", lambda: not says("module-battery") and not says("The battery"))
 
 
 def still_ours(v, what):
