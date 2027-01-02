@@ -3,6 +3,14 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.6.4 (2027-01-02)
+
+I put a stopwatch on everything you can open.
+
+- The overview opens without a stumble. Its first frame took 13 to 20 ms, now it's 5.
+- The settings need 4 ms for a frame instead of 7. Menus, titles and the bar are painted faster, too.
+- Letters that were drawn once are kept for the next time, but no longer forever. Big clocks in many sizes could pile up.
+
 ## 1.6.3 (2027-01-02)
 
 For laptops. I don't have one, so a virtual PC got a made-up battery, lid and touchpad.
