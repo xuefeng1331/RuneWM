@@ -81,16 +81,20 @@ impl Canvas {
     /// Puts another canvas with the same zoom on this one, over what is there.
     pub fn paste(&mut self, other: &Canvas, x: i32, y: i32) {
         let (x, y) = (self.real(x), self.real(y));
-        for row in 0..other.high.min(self.high - y) {
-            for column in 0..other.wide.min(self.wide - x) {
-                if x + column < 0 || y + row < 0 {
-                    continue;
-                }
-                let from = ((row * other.wide + column) * 4) as usize;
-                let to = (((y + row) * self.wide + x + column) * 4) as usize;
-                let clear = 255 - other.data[from + 3] as u32;
-                for i in 0..4 {
-                    self.data[to + i] = (other.data[from + i] as u32 + (self.data[to + i] as u32 * clear + 127) / 255) as u8;
+        let (left, right) = ((-x).max(0), other.wide.min(self.wide - x));
+        if left >= right {
+            return;
+        }
+        for row in (-y).max(0)..other.high.min(self.high - y) {
+            let (from, to) = ((row * other.wide * 4) as usize, (((y + row) * self.wide + x + left) * 4) as usize);
+            let from = &other.data[from + left as usize * 4..from + right as usize * 4];
+            let (from, to) = (from.as_chunks::<4>().0, self.data[to..to + from.len()].as_chunks_mut::<4>().0);
+            for (from, to) in from.iter().zip(to) {
+                match from[3] {
+                    255 => *to = *from,
+                    solid => for i in 0..4 {
+                        to[i] = (from[i] as u32 + (to[i] as u32 * (255 - solid as u32) + 127) / 255) as u8;
+                    },
                 }
             }
         }
@@ -128,8 +132,16 @@ impl Canvas {
     }
 
     fn block(&mut self, r: Px, c: Rgb) {
+        let (left, right) = (r.loc.x.max(0), (r.loc.x + r.size.w).min(self.wide));
         for y in r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high) {
-            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide) {
+            if self.strength >= 1.0 && left < right {
+                // most of what we paint is this, so it doesn't mix what it covers anyway
+                let at = |x: i32| ((y * self.wide + x) * 4) as usize;
+                let (pixels, _) = self.data[at(left)..at(right)].as_chunks_mut::<4>();
+                pixels.fill([c as u8, (c >> 8) as u8, (c >> 16) as u8, 255]);
+                continue;
+            }
+            for x in left..right {
                 self.dot(x, y, c, 1.0);
             }
         }
@@ -142,11 +154,14 @@ impl Canvas {
     /// A filled rectangle with round corners.
     pub fn round(&mut self, r: Px, radius: i32, c: Rgb) {
         let (r, radius) = (self.real_rect(r), self.real(radius));
-        let flat = px(r.loc.x, r.loc.y + radius, r.size.w, r.size.h - 2 * radius);
-        self.block(flat, c);
-        let solid = flat.loc.y..flat.loc.y + flat.size.h;
-        for y in (r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high)).filter(|y| !solid.contains(y)) {
-            for x in r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide) {
+        // only the corners are round
+        let (flat, middle) = (r.loc.y + radius..r.loc.y + r.size.h - radius, r.loc.x + radius..r.loc.x + r.size.w - radius);
+        self.block(px(r.loc.x, flat.start, r.size.w, r.size.h - 2 * radius), c);
+        for y in (r.loc.y.max(0)..(r.loc.y + r.size.h).min(self.high)).filter(|y| !flat.contains(y)) {
+            // where the corners touch each other, no pixel is for sure
+            let plain = if flat.is_empty() { 0..0 } else { middle.clone() };
+            self.block(px(plain.start, y, plain.len() as i32, 1), c);
+            for x in (r.loc.x.max(0)..(r.loc.x + r.size.w).min(self.wide)).filter(|x| !plain.contains(x)) {
                 self.dot(x, y, c, cover(r, radius as f32, x, y));
             }
         }
@@ -175,11 +190,18 @@ impl Canvas {
             let mut x = r.loc.x.max(0);
             while x < (r.loc.x + r.size.w).min(self.wide) {
                 // nothing to see in the middle
-                if (top..bottom).contains(&y) && (left..right).contains(&x) {
+                let (level, upright) = ((left..right).contains(&x), (top..bottom).contains(&y));
+                if level && upright {
                     x = right;
                     continue;
                 }
-                let a = cover(r, radius as f32, x, y) - if inner.size.w > 0 && inner.size.h > 0 { cover(inner, hole as f32, x, y) } else { 0.0 };
+                let a = if (level || upright) && left < right && top < bottom {
+                    // a straight side has whole pixels only
+                    let on_it = if level { y < inner.loc.y || y >= inner.loc.y + inner.size.h } else { x < inner.loc.x || x >= inner.loc.x + inner.size.w };
+                    on_it as u8 as f32
+                } else {
+                    cover(r, radius as f32, x, y) - if inner.size.w > 0 && inner.size.h > 0 { cover(inner, hole as f32, x, y) } else { 0.0 }
+                };
                 if a > 0.0 {
                     self.dot(x, y, colour((x as f32 / zoom) as i32, (y as f32 / zoom) as i32), a);
                 }
@@ -310,6 +332,50 @@ mod tests {
 
     fn alpha(c: &Canvas, x: i32, y: i32) -> u8 {
         c.data[((y * c.w + x) * 4 + 3) as usize]
+    }
+
+    /// Whole rows at once have to give the very same picture as one pixel after the other.
+    #[test]
+    fn fast_is_right() {
+        let mut under = Canvas::new(60, 40);
+        under.round_of(px(0, 0, 60, 40), 12, |x, y| (x * 4 * 65536 + y * 6 * 256 + 99) as Rgb);
+        let mut over = Canvas::new(30, 20);
+        over.round(px(0, 0, 30, 20), 9, 0x123456);
+        over.stroke((3.0, 3.0), (25.0, 14.0), 3.0, 0xffeedd);
+        for (x, y) in [(5, 5), (-7, -4), (45, 30), (-40, 0), (0, 50), (100, 3)] {
+            let (mut fast, mut slow) = (Canvas::over(under.data.clone(), 60, 40), Canvas::over(under.data.clone(), 60, 40));
+            fast.paste(&over, x, y);
+            for (i, from) in over.data.chunks(4).enumerate() {
+                let (x, y) = (x + i as i32 % 30, y + i as i32 / 30);
+                if (0..60).contains(&x) && (0..40).contains(&y) {
+                    let at = ((y * 60 + x) * 4) as usize;
+                    for i in 0..4 {
+                        slow.data[at + i] = (from[i] as u32 + (slow.data[at + i] as u32 * (255 - from[3] as u32) + 127) / 255) as u8;
+                    }
+                }
+            }
+            assert!(fast.data == slow.data, "pasted at {x}, {y}");
+            let r = px(x, y, 30, 20);
+            fast.rect(r, 0x8090a0);
+            for y in y..y + 20 {
+                (x..x + 30).for_each(|x| slow.dot(x, y, 0x8090a0, 1.0));
+            }
+            assert!(fast.data == slow.data, "a rectangle at {x}, {y}");
+        }
+        for (w, h, radius, width) in [(40, 30, 8, 2), (40, 30, 0, 3), (40, 30, 3, 5), (17, 30, 8, 1), (16, 16, 8, 2), (9, 30, 12, 2), (30, 5, 1, 4), (3, 3, 9, 1), (80, 50, 12, 2)] {
+            let (r, hue) = (px(6, -3, w, h), |x: i32, y: i32| (x * 3 + y * 700) as Rgb);
+            let (mut fast, mut slow) = (Canvas::over(under.data.clone(), 60, 40), Canvas::over(under.data.clone(), 60, 40));
+            fast.round(r, radius, 0x8090a0);
+            fast.ring(r, radius, width, hue);
+            let all = || (-3..40).flat_map(|y| (6..60).map(move |x| (x, y))).filter(|(x, y)| *x < 6 + w && *y < h - 3);
+            all().for_each(|(x, y)| slow.dot(x, y, 0x8090a0, cover(r, radius as f32, x, y)));
+            let inner = px(6 + width, width - 3, w - 2 * width, h - 2 * width);
+            for (x, y) in all() {
+                let hole = if inner.size.w > 0 && inner.size.h > 0 { cover(inner, (radius - width).max(0) as f32, x, y) } else { 0.0 };
+                slow.dot(x, y, hue(x, y), cover(r, radius as f32, x, y) - hole);
+            }
+            assert!(fast.data == slow.data, "{w}x{h}, corners of {radius}, {width} thick");
+        }
     }
 
     #[test]

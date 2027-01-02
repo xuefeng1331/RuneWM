@@ -26,7 +26,7 @@ struct Small {
     ws: usize,
     /// where it is when all of them can be seen
     area: Px,
-    frame: Picture,
+    label: Picture,
     names: Picture,
     shot: Option<Shot>,
     /// the picture is as big as the screen
@@ -57,6 +57,8 @@ pub struct Map {
     pub picked: (usize, Option<u64>),
     grab: Option<Grab>,
     label: Picture,
+    /// around a workspace, and around the picked one
+    frames: [Picture; 2],
     ids: [Id; 7],
 }
 
@@ -102,10 +104,10 @@ impl Map {
         let shown: Vec<usize> = (0..count).filter(|ws| set.empty || *ws == wm.ws || wm.occupied(*ws)).collect();
         let areas = places(shown.len(), screen, room, set.gap, set.columns, rim(look), look.frame.written());
         let all = shown.into_iter().zip(areas).map(|(ws, area)| Small {
-            ws, area, frame: Picture::default(), names: Picture::default(), shot: None, full: false, stale: true,
+            ws, area, label: Picture::default(), names: Picture::default(), shot: None, full: false, stale: true,
         }).collect();
         Self {
-            all, run, from: 0.0, to: 1.0, hand: None, around: wm.ws, picked: (wm.ws, wm.front()), grab: None, label: Picture::default(),
+            all, run, from: 0.0, to: 1.0, hand: None, around: wm.ws, picked: (wm.ws, wm.front()), grab: None, label: Picture::default(), frames: Default::default(),
             ids: std::array::from_fn(|_| Id::new()),
         }
     }
@@ -296,7 +298,9 @@ impl Pen<'_> {
             } else {
                 // the one that grows or shrinks is sharp all the way
                 let full = moving && small.ws == around;
-                if small.stale || small.shot.is_none() || full && !small.full {
+                if !wm.occupied(small.ws) {
+                    (small.shot, small.full, small.stale) = (None, false, false);
+                } else if small.stale || small.shot.is_none() || full && !small.full {
                     let shot = self.workspace(wm, small.ws);
                     small.shot = if full { shot } else { shot.and_then(|shot| shrink(self.fx, self.renderer, shot, small.area.size)) };
                     (small.full, small.stale) = (full, false);
@@ -313,20 +317,27 @@ impl Pen<'_> {
             }
             let letter = look.workspace_name(small.ws);
             let (side, above, below) = rim(look);
-            small.frame.show((look.stamp, small.ws, own, small.area.size.w, small.area.size.h), || {
+            let frame = &mut map.frames[own as usize];
+            frame.show((look.stamp, small.area.size.w, small.area.size.h), || {
                 let extra = frame::rim_as(look);
                 let c = frame::sheet_as(look, small.area.size.w + 2 * (side - extra.0), small.area.size.h + above + below - 2 * extra.1, crate::canvas::zoom());
                 let other = (!own).then_some(if look.frame.written() { t.dim } else { t.line });
-                let mut c = frame::framed_as(c, "", other, look, self.fonts);
+                frame::framed_as(c, "", other, look, self.fonts)
+            });
+            let text = format!(" {letter} ");
+            let wide = text_cols(&text) * CW;
+            small.label.show((look.stamp, own, &text), || {
+                let mut c = Canvas::new(wide, CH);
                 let (front, back) = if own { (crate::theme::ink(t.accent), t.accent) } else { (t.text, t.surface) };
-                let text = format!(" {letter} ");
-                c.rect(px(2 * CW, 0, text_cols(&text) * CW, CH), back);
-                c.text(self.fonts, 2 * CW, 0, &text, front, true);
+                c.rect(px(0, 0, wide, CH), back);
+                c.text(self.fonts, 0, 0, &text, front, true);
                 c
             });
             let around = px(small.area.loc.x - side, small.area.loc.y - above, small.area.size.w + 2 * side, small.area.size.h + above + below);
+            let label = there(px(around.loc.x + 2 * CW, around.loc.y, wide, CH));
+            picture(self.renderer, &small.label.buffer, label.loc, Some(label.size), 1.0, &mut cells);
             let around = there(around);
-            picture(self.renderer, &small.frame.buffer, around.loc, Some(around.size), 1.0, &mut cells);
+            picture(self.renderer, &frame.buffer, around.loc, Some(around.size), 1.0, &mut cells);
         }
         out.extend(top);
         out.extend(cells);
