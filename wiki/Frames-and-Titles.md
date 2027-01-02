@@ -71,7 +71,7 @@ buttons_side = left
 - `title` is `left`, `center` or `off`.
 - Web pages like to put whole sentences in there. RuneWM keeps the page, the site and the browser: `xuefeng1331/RuneWM GitHub - Chromium`. `title_short = off` shows all of it.
 - In `title_text` 🔨, `{title}`, `{app}` and `{ws}` (the workspace) are filled in.
-- `buttons` are `icons`, `dots`, `text` or `off`.
+- `buttons` are `icons`, `dots`, `text` or `off`. Only free windows have them (`window_mode = free`). Tiles have none: `Super+Q` closes, and a right click on the title opens a menu with the rest.
 - `button_text` is for `text`: three words for hide, make big, and close.
 - `buttons_shown = close` leaves out the other two. The order is yours as well: `close minimize maximize`. The keys for them work anyway.
 - `buttons_when` is `always`, `active` (only on the window you're in) or `pointer` (only while the mouse is on the title).

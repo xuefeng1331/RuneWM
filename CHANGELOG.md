@@ -3,6 +3,18 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.5.0 (2027-01-02)
+
+Games with many small windows, such as Wuthering Waves, look the way their makers meant it.
+
+- Pop-ups of Windows games have no title, no frame and no buttons anymore. They lie on top of their game, and you see the game through them.
+- What lies behind a see-through pop-up is out of focus. `popup_blur = off` keeps it sharp.
+- A game stays in full screen when one of its pop-ups opens. The pop-up doesn't become a full screen of its own.
+- Small notices of a game don't take the keyboard away from it.
+- The three title buttons are for free windows only. Tiles have none: close them with `Super+Q`, or with a right click on the title.
+- Fixed: RuneWM told X11 apps the order of the windows upside down. Some clicks went to the window below.
+- Fixed: see-through X11 windows were black where you should see through them.
+
 ## 1.4.0 (2027-01-01)
 
 Mostly the settings. They got shorter words and better manners.

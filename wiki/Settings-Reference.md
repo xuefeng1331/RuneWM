@@ -355,13 +355,13 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `title_bold` 🔨 | **Bold title.** Whose name is in thick letters. Only counts while `title` is not `off`. | `active`, `always`, `never` | `active` |
 | `title_colors` | **Title colors.** What is behind the name, and then the name itself. #ff9ec4 #1b1016. Only counts while `title` is not `off`. | text | *from the theme* |
 | `title_colors_inactive` 🔨 | **Title colors, inactive.** The same for all other windows. Only counts while `title` is not `off`. | text | *from the theme* |
-| `buttons` 🪟 | **Buttons.** For minimize, maximize and close. Text shows what is in button_text. | `icons`, `dots`, `text`, `off` | `icons` |
-| `button_text` 🪟 | **Button letters.** Minimize, maximize and close, with spaces between. Ideas: `_ + x`, `− □ ×`, `ᛚ ᛟ ᚷ`, `▁ ▢ ✕`, `[_] [+] [x]`. Only counts while `buttons` is `text`. | anything you type | `_ + x` |
-| `buttons_side` 🪟 | **Button side.** Left is where Macs have them, right is where Windows has them. Only counts while `buttons` is not `off`. | `right`, `left` | `right` |
-| `buttons_shown` | **Button order.** From left to right. All three work with the keyboard too. Ideas: `close`, `maximize close`, `minimize close`, `minimize maximize close`, `close minimize maximize`. Only counts while `buttons` is not `off`. | anything you type | *all* |
-| `buttons_when` | **Show buttons on.** They stay where they are and can always be clicked. Only counts while `buttons` is not `off`. | `always`, `active`, `pointer` | `always` |
-| `buttons_width` 🔨 | **Button width.** A wide one is easier to hit. Only counts while `buttons` is not `off`. | 16 to 80 pixels | `26` |
-| `buttons_colors` 🔨 | **Button colors.** For minimize, maximize and close. #febc2e #28c840 #ff5f57. Only counts while `buttons` is not `off`. | text | *usual* |
+| `buttons` 🪟 | **Buttons.** For minimize, maximize and close. Text shows what is in button_text. Only counts while `window_mode` is `free`. | `icons`, `dots`, `text`, `off` | `icons` |
+| `button_text` 🪟 | **Button letters.** Minimize, maximize and close, with spaces between. Ideas: `_ + x`, `− □ ×`, `ᛚ ᛟ ᚷ`, `▁ ▢ ✕`, `[_] [+] [x]`. Only counts while `window_mode` is `free` and `buttons` is `text`. | anything you type | `_ + x` |
+| `buttons_side` 🪟 | **Button side.** Left is where Macs have them, right is where Windows has them. Only counts while `window_mode` is `free` and `buttons` is not `off`. | `right`, `left` | `right` |
+| `buttons_shown` | **Button order.** From left to right. All three work with the keyboard too. Ideas: `close`, `maximize close`, `minimize close`, `minimize maximize close`, `close minimize maximize`. Only counts while `window_mode` is `free` and `buttons` is not `off`. | anything you type | *all* |
+| `buttons_when` | **Show buttons on.** They stay where they are and can always be clicked. Only counts while `window_mode` is `free` and `buttons` is not `off`. | `always`, `active`, `pointer` | `always` |
+| `buttons_width` 🔨 | **Button width.** A wide one is easier to hit. Only counts while `window_mode` is `free` and `buttons` is not `off`. | 16 to 80 pixels | `26` |
+| `buttons_colors` 🔨 | **Button colors.** For minimize, maximize and close. #febc2e #28c840 #ff5f57. Only counts while `window_mode` is `free` and `buttons` is not `off`. | text | *usual* |
 
 ### Clicks on the title
 
@@ -421,6 +421,7 @@ so if it's wrong, the source code is wrong, and that would be a bigger problem.
 | `opacity_inactive` | **Opacity, inactive.** The same for windows that are not active. | 20 to 100 percent | `100` |
 | `darken` 🪟 | **Darken, inactive.** Makes it easier to see which window is active. | 0 to 80 percent; 0 means none | `0` |
 | `behind` 🔨 🪟 | **Behind windows.** Clear shows what is there, color only the background color. | `clear`, `color` | `clear` |
+| `popup_blur` | **Blur behind game pop-ups.** What lies behind a see-through one is out of focus. | `on` or `off` | `on` |
 
 ### Behavior
 

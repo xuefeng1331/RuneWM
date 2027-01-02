@@ -19,6 +19,14 @@ With a `scale` other than 1, X11 apps look soft. That's the same everywhere, X11
 
 **Wine and Proton** work through Xwayland.
 
+Many games open small windows of their own: news, a shop page, a question before you quit. RuneWM leaves those alone. They get no title, no frame and no buttons, they stay on top of their game, and you see the game through them if they are see-through. What lies behind is a little out of focus. If you want it sharp:
+
+```
+popup_blur = off
+```
+
+In the settings it's **Blur behind game pop-ups**.
+
 To be honest: small games and Wine programs are tested, the big ones aren't yet. If yours doesn't like RuneWM, [write an issue](https://github.com/xuefeng1331/RuneWM/issues) and add the log.
 
 Things that help with games, all in one shortcut:

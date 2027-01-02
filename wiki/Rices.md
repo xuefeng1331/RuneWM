@@ -13,6 +13,8 @@ include = look.conf
 To try the next one, change the file. Your shortcuts and programs stay as they are. A line in your own config that comes **after** the `include` wins over it, so put
 the `include` at the end, or take your old look out first.
 
+The pictures with loose windows were taken with `window_mode = free`. Tiles have no buttons in the title.
+
 Found one? Now change it. [Ricing Guide](Ricing-Guide.md) explains what each line does.
 
 | | |

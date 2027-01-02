@@ -13,6 +13,8 @@
 
 You can change it at any time. All your windows come along. The part `window_mode` in [The Bar](The-Bar.md) is a button for it.
 
+Only `free` has the three buttons for hide, make big and close in the title.
+
 In both modes, a window in RuneWM is one of two things. A **tile** shares the screen with the others and never covers them. A **floating** window lies on top,
 wherever you put it. `Super+Alt+Space` turns one into the other.
 
