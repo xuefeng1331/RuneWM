@@ -3,6 +3,13 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.5.3 (2027-01-02)
+
+A crash is no way in.
+
+- If you start RuneWM by hand from a text console and it crashes while the screen is locked, that console is logged out now. Before, your shell was there for everybody.
+- The same goes for `runewm msg quit` while it's locked.
+
 ## 1.5.2 (2027-01-02)
 
 Apps in a box stay in their box.
