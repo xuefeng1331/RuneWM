@@ -3,6 +3,16 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.6.3 (2027-01-02)
+
+For laptops. I don't have one, so a virtual PC got a made-up battery, lid and touchpad.
+
+- Two fingers on a touchpad scroll RuneWM's own things, too: the settings, menus, the bar, titles and the zoom. Until now they only scrolled apps.
+- Closing the lid turns the laptop's own screen off if it doesn't sleep. With another monitor plugged in, RuneWM moves over there.
+- The brightness keys change the monitor you're looking at. After plugging in another one, they still changed the first.
+- The warning about an empty battery leaves when you plug it in.
+- A monitor that you plug in while the screen is off lights up right away.
+
 ## 1.6.2 (2027-01-02)
 
 The graphics card can have a bad day.
