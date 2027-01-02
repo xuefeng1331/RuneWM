@@ -30,6 +30,8 @@ pub enum Act {
     Nothing,
     /// one of the apps that see something, or all of them
     StopSharing(Option<u64>),
+    /// whether the app that asks gets the same again next time
+    KeepShare,
     /// of a speaker, a microphone or an app, in percent
     Volume(u32, i32),
     Mute(u32),
@@ -774,6 +776,7 @@ impl Rune {
         match act {
             Act::Nothing => {}
             Act::StopSharing(which) => self.stop_sharing(which),
+            Act::KeepShare => self.keep_share(),
             Act::Volume(id, to) => {
                 self.ui.stats.sound.show(id, |volume, muted| (*volume, *muted) = (to as u32, false));
                 crate::sound::pull(self, id, to);

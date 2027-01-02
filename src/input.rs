@@ -541,8 +541,8 @@ impl Rune {
                 Kind::Choose => match self.browser(screen, run) { Some(menu) => menu, None => return },
                 Kind::Power => Menu::power(look, screen, run),
                 Kind::Share => {
-                    let (title, choices) = self.share_choices();
-                    Menu::share(title, choices, look, screen, run)
+                    let (title, items) = self.share_items();
+                    Menu::share(title, items, look, screen, run)
                 }
                 Kind::Drop(part) => {
                     self.before_drop(part);

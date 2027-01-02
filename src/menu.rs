@@ -667,8 +667,7 @@ impl Menu {
         matches!(self.kind, Kind::Apps | Kind::Clips)
     }
 
-    pub fn share(title: String, choices: Vec<(String, String, Option<What>)>, look: &Look, screen: Px, open: Run) -> Self {
-        let items = choices.into_iter().map(|(label, note, what)| Item::new(label, note, Choice::Share(what))).collect();
+    pub fn share(title: String, items: Vec<Item>, look: &Look, screen: Px, open: Run) -> Self {
         Self::new(Kind::Share, &title, items, 640, look, screen, open)
     }
 

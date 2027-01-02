@@ -126,21 +126,133 @@ def test_share_no_and_again(n):
     n.until(lambda: n.menu(), "the question", 15)
     n.keys("esc")
     n.hears("nosy2", "refused 1")
-    # an app that was allowed once is not asked about again
-    ask(n, "obs")
+    # Enter by accident, because somebody was typing when the question came, is a no too
+    ask(n, "nosy3")
+    n.until(lambda: n.menu(), "the question", 15)
+    n.keys("enter")
+    n.hears("nosy3", "refused 1")
+    # nothing is remembered that the user didn't want to be
+    ask(n, "once")
     choose(n, "blue")
-    n.until(lambda: any(l.startswith("token ") for l in n.heard("obs")), "a token")
-    token = next(l.split()[1] for l in n.heard("obs") if l.startswith("token "))
-    assert token != "none"
-    stop(n)
-    n.hears("obs", "closed")
-    ask(n, "obs2", token=token)
-    n.until(lambda: any(l.startswith("node ") for l in n.heard("obs2")), "the stream", 15)
-    assert not n.menu()
-    sees(n, "obs2", BLUE)
+    n.hears("once", "token none")
+    n.kids[-1].terminate()
+    n.until(lambda: "bar-sharing" not in n.msg("state"), "the mark to go")
 
 
 test_share_no_and_again.nest = {"beside": True}
+
+
+def token(n, name):
+    n.until(lambda: any(l.startswith("token ") for l in n.heard(name)), "a token", 15)
+    word = next(l.split()[1] for l in n.heard(name) if l.startswith("token "))
+    assert word != "none", f"{name} was not remembered"
+    return word
+
+
+def leave(n, name):
+    """the app goes by itself, nobody stops it"""
+    n.kids[-1].terminate()
+    n.until(lambda: "bar-sharing" not in n.msg("state"), f"{name} to be gone")
+
+
+def again(n, name, word):
+    """it gets in without a question"""
+    ask(n, name, token=word)
+    n.until(lambda: any(l.startswith("node ") for l in n.heard(name)), "the stream", 15)
+    assert not n.menu()
+    return token(n, name)
+
+
+def asked(n, name, word):
+    """it has to ask, and gets a no"""
+    ask(n, name, token=word)
+    n.until(lambda: n.menu(), f"a question about {name}, it heard {n.heard(name)}", 15)
+    n.keys("esc")
+    n.hears(name, "refused 1")
+
+
+def greens(n):
+    return [kid for kid in n.kids if kid.poll() is None and "green" in kid.args]
+
+
+def test_share_remembers(n):
+    media(n)
+    n.kitty("blue")
+    blue = n.kids[-1]
+    n.settle()
+    ask(n, "obs")
+    choose(n, "Remember this")
+    assert n.menu(), "the switch must not answer"
+    choose(n, "blue")
+    word = token(n, "obs")
+    leave(n, "obs")
+    word = again(n, "obs2", word)
+    sees(n, "obs2", BLUE)
+    leave(n, "obs2")
+    # that window is gone: no other one of the same app instead
+    blue.terminate()
+    n.until(lambda: not n.win("blue"), "the window to go")
+    n.kitty("green")
+    green = n.kids[-1]
+    n.settle()
+    asked(n, "obs3", word)
+    # the same one is there again, as a game is the next day
+    ask(n, "obs4")
+    choose(n, "Remember this")
+    choose(n, "green")
+    word = token(n, "obs4")
+    leave(n, "obs4")
+    green.terminate()
+    n.until(lambda: not n.win("green"), "the window to go")
+    n.kitty("green")
+    n.settle()
+    word = again(n, "obs5", word)
+    leave(n, "obs5")
+    # two that look the same: the one it had is known, but not after the next login
+    n.kitty("green")
+    n.settle()
+    word = again(n, "obs6", word)
+    leave(n, "obs6")
+    for kid in greens(n):
+        kid.terminate()
+    n.until(lambda: not n.win("green"), "both to go")
+    n.kitty("green"), n.kitty("green")
+    n.settle()
+    asked(n, "obs7", word)
+
+
+test_share_remembers.nest = {"beside": True}
+
+
+def test_share_stop_is_stop(n):
+    media(n)
+    n.kitty("blue")
+    n.settle()
+    ask(n, "obs")
+    choose(n, "Remember this")
+    choose(n, "The whole screen")
+    word = token(n, "obs")
+    leave(n, "obs")
+    word = again(n, "obs2", word)
+    file = n.dir / "home/.local/state/runewm/shares"
+    assert len(file.read_text().splitlines()) == 1, file.read_text()
+    stop(n)
+    n.hears("obs2", "closed")
+    assert file.read_text() == "", file.read_text()
+    asked(n, "obs3", word)
+    # the switch by keyboard: down to it, Enter, and the question stays
+    ask(n, "obs4")
+    n.until(lambda: n.menu(), "the question", 15)
+    n.keys("down", "enter")
+    assert n.menu(), "the switch must not answer"
+    if keep := os.environ.get("KEEP"):
+        n.still()
+        n.shot(keep)
+    n.keys("down", "enter")
+    token(n, "obs4")
+
+
+test_share_stop_is_stop.nest = {"beside": True}
 
 
 def test_portal_screenshot(n):

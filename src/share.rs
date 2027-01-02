@@ -3,11 +3,12 @@
 use std::{
     collections::{HashMap, VecDeque},
     future::poll_fn,
+    hash::{BuildHasher, RandomState},
     path::PathBuf,
     process::{Command, Stdio},
     sync::{Arc, Mutex},
     task::{Poll, Waker},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use smithay::{
@@ -26,7 +27,8 @@ use zbus::{ObjectServer, OwnedObjectPath, OwnedVariant, Variant, object_server::
 
 use crate::{
     cast::{self, Cast, Gpu, PipeWire},
-    menu::Kind,
+    drops::Act,
+    menu::{Choice, Form, Item, Kind},
     render::{Elem, Final, tree, zoomed},
     state::Rune,
 };
@@ -88,7 +90,9 @@ pub enum What {
 struct Wish {
     kinds: u32,
     cursor: bool,
-    /// what it was given last time
+    /// whether it would like to have the same again next time
+    lasts: bool,
+    /// the key it got for that last time
     again: Option<String>,
 }
 
@@ -97,7 +101,54 @@ struct Ask {
     session: String,
     app: String,
     wish: Wish,
+    /// the user wants it to have the same again without asking
+    keep: bool,
     answer: Answer<Given>,
+}
+
+/// What an app may see again without asking, until the user stops it once.
+#[derive(Clone, PartialEq, Debug)]
+struct Grant {
+    key: String,
+    /// who may; nothing for programs that don't say who they are
+    asker: String,
+    /// the app and the title of a window, or the whole screen
+    window: Option<(String, String)>,
+}
+
+fn grants_file() -> PathBuf {
+    crate::log_path().with_file_name("shares")
+}
+
+fn read_grants(text: &str) -> Vec<Grant> {
+    text.lines().filter_map(|line| {
+        let [key, asker, app, title] = line.split('\t').collect::<Vec<_>>().try_into().ok()?;
+        Some(Grant { key: key.into(), asker: asker.into(), window: (!app.is_empty()).then(|| (app.into(), title.into())) })
+    }).collect()
+}
+
+fn write_grants(grants: &[Grant]) -> String {
+    // shortcut: a grant nobody uses any more only goes when there are fifty newer ones, show them in the settings if that is too long
+    grants.iter().rev().take(50).rev().map(|g| {
+        let (app, title) = g.window.as_ref().map_or(("", ""), |(app, title)| (app, title));
+        format!("{}\t{}\t{app}\t{title}\n", g.key, g.asker)
+    }).collect()
+}
+
+fn grants() -> Vec<Grant> {
+    read_grants(&std::fs::read_to_string(grants_file()).unwrap_or_default())
+}
+
+fn save_grants(grants: &[Grant]) {
+    let file = grants_file();
+    if let Err(err) = std::fs::create_dir_all(file.parent().unwrap()).and_then(|()| crate::source::save(&file, &write_grants(grants))) {
+        warn!("could not write who may share the screen: {err}");
+    }
+}
+
+/// On one line, the way it is written down.
+fn flat(text: &str) -> String {
+    text.replace(char::is_control, " ")
 }
 
 /// com.obsproject.Studio is OBS Studio; programs that aren't in a box don't say who they are.
@@ -111,7 +162,7 @@ struct Given {
     kind: u32,
     size: Size<i32, Physical>,
     /// so it can have the same again without asking
-    name: String,
+    key: Option<String>,
 }
 
 enum Event {
@@ -128,11 +179,12 @@ struct Casting {
     session: String,
     /// who sees it
     app: String,
+    asker: String,
     what: What,
     cursor: bool,
     cast: Cast,
     /// who waits for the stream to be there, and what to tell them
-    answer: Option<(Answer<Given>, String)>,
+    answer: Option<(Answer<Given>, Option<Grant>)>,
 }
 
 #[derive(Default)]
@@ -144,6 +196,8 @@ pub struct Share {
     pipewire: Option<PipeWire>,
     out: Option<Sender<cast::Event>>,
     bus: Option<zbus::Connection>,
+    /// the windows that keys stand for, as long as we run
+    known: HashMap<String, u64>,
     last: u64,
     /// a picture that was too early is on its way
     soon: bool,
@@ -210,8 +264,8 @@ fn number(options: &Options, key: &str) -> Option<u32> {
 fn again(options: &Options) -> Option<String> {
     let Variant::Structure(data) = &**options.get("restore_data")? else { return None };
     match data.fields() {
-        [Variant::Str(vendor), Variant::U32(1), Variant::Variant(name)] if vendor == "RuneWM" => match &**name {
-            Variant::Str(name) => Some(name.to_string()),
+        [Variant::Str(vendor), Variant::U32(2), Variant::Variant(key)] if vendor == "RuneWM" => match &**key {
+            Variant::Str(key) => Some(key.to_string()),
             _ => None,
         },
         _ => None,
@@ -234,7 +288,7 @@ impl ScreenCast {
 
     fn select_sources(&self, _handle: OwnedObjectPath, session_handle: OwnedObjectPath, _app_id: String, options: Options) -> (u32, Results) {
         let kinds = number(&options, "types").unwrap_or(SCREEN) & (SCREEN | WINDOW);
-        let wish = Wish { kinds: if kinds == 0 { SCREEN } else { kinds }, cursor: number(&options, "cursor_mode") == Some(2), again: again(&options) };
+        let wish = Wish { kinds: if kinds == 0 { SCREEN } else { kinds }, cursor: number(&options, "cursor_mode") == Some(2), lasts: number(&options, "persist_mode").is_some_and(|p| p > 0), again: again(&options) };
         self.wishes.lock().unwrap().insert(session_handle.to_string(), wish);
         (DONE, Results::new())
     }
@@ -247,7 +301,7 @@ impl ScreenCast {
         let wish = self.wishes.lock().unwrap().remove(&session).unwrap_or(Wish { kinds: SCREEN, ..Wish::default() });
         let _ = server.at(&handle, Request { out: self.out.clone(), path: handle.to_string() }).await;
         let (answer, wait) = Answer::new();
-        let _ = self.out.send(Event::Ask(Ask { handle: handle.to_string(), session, app: app_id, wish, answer }));
+        let _ = self.out.send(Event::Ask(Ask { handle: handle.to_string(), session, app: app_id, wish, keep: false, answer }));
         let given = wait.await;
         let _ = server.remove::<Request, _>(&handle).await;
         let Some(given) = given else { return (NO, Results::new()) };
@@ -255,10 +309,11 @@ impl ScreenCast {
         if given.kind == SCREEN {
             about.insert("position", Variant::new((0i32, 0i32)));
         }
-        let results = HashMap::from([
-            ("streams", Variant::new(vec![(given.node, about)])),
-            ("restore_data", Variant::new(("RuneWM", 1u32, Variant::new(given.name)))),
-        ]);
+        let mut results = HashMap::from([("streams", Variant::new(vec![(given.node, about)]))]);
+        match given.key {
+            Some(key) => results.insert("restore_data", Variant::new(("RuneWM", 2u32, Variant::new(key)))),
+            None => results.insert("persist_mode", Variant::new(0u32)),
+        };
         (DONE, results)
     }
 
@@ -410,8 +465,8 @@ impl Rune {
         if self.lock.on || self.output.is_none() {
             return;
         }
-        match ask.wish.again.as_deref().and_then(|name| self.find_shared(name)) {
-            Some(what) => self.begin_cast(what, ask),
+        match ask.wish.again.clone().and_then(|key| Some((self.find_shared(&key, &ask.app)?, key))) {
+            Some((what, key)) => self.begin_cast(what, ask, Some(key)),
             None => self.share.asks.push_back(ask),
         }
     }
@@ -426,20 +481,32 @@ impl Rune {
         }
     }
 
-    /// Who asks, and what there is to choose from.
-    pub fn share_choices(&self) -> (String, Vec<(String, String, Option<What>)>) {
+    /// Who asks, and what there is to choose from. The no comes first: that is what Enter means for somebody who was just typing.
+    pub fn share_items(&self) -> (String, Vec<Item>) {
         let Some(ask) = &self.share.asking else { return Default::default() };
-        let app = name_of(&ask.app);
-        let mut out = Vec::new();
+        let mut out = vec![Item::new("Don't share", "", Choice::Share(None))];
+        if ask.wish.lasts {
+            out.push(Item::act(Form::Switch(ask.keep), ' ', "Remember this", "", Act::KeepShare));
+        }
         if ask.wish.kinds & SCREEN != 0 {
             let size = self.pixels();
-            out.push(("The whole screen".into(), format!("{}x{}", size.w, size.h), Some(What::Screen)));
+            out.push(Item::new("The whole screen", format!("{}x{}", size.w, size.h), Choice::Share(Some(What::Screen))));
         }
         if ask.wish.kinds & WINDOW != 0 {
-            out.extend(self.wm.by_last_use().map(|w| (w.title(), "window".into(), Some(What::Window(w.id)))));
+            out.extend(self.wm.by_last_use().map(|w| Item::new(w.title(), "window", Choice::Share(Some(What::Window(w.id))))));
         }
-        out.push(("Don't share".into(), String::new(), None));
-        (format!("{app} wants to see"), out)
+        (format!("{} wants to see", name_of(&ask.app)), out)
+    }
+
+    /// The switch in the question.
+    pub fn keep_share(&mut self) {
+        if let Some(ask) = &mut self.share.asking {
+            ask.keep = !ask.keep;
+        }
+        let (items, now) = (self.share_items().1, self.time());
+        if let Some(menu) = self.ui.menu.as_mut().filter(|m| m.kind == Kind::Share) {
+            menu.other(items, &self.config.look, now);
+        }
     }
 
     pub fn take_ask(&mut self) -> Option<AskToken> {
@@ -447,25 +514,28 @@ impl Rune {
     }
 
     pub fn share(&mut self, what: What, ask: AskToken) {
-        self.begin_cast(what, ask.0);
+        self.begin_cast(what, ask.0, None);
     }
 
-    fn name_shared(&self, what: What) -> String {
-        match what {
-            What::Screen => "screen".into(),
-            What::Window(id) => self.wm.get(id).map(|w| format!("{}\n{}", w.app_id(), w.title())).unwrap_or_default(),
-        }
+    /// What the app gets again next time, under this key or a new one. A window without an app can't be found again.
+    fn grant(&self, what: What, asker: &str, key: Option<String>) -> Option<Grant> {
+        let window = match what {
+            What::Screen => None,
+            What::Window(id) => Some(self.wm.get(id).map(|w| (flat(&w.app_id()), flat(&w.title()))).filter(|(app, _)| !app.is_empty())?),
+        };
+        let key = key.unwrap_or_else(|| format!("{:016x}", RandomState::new().hash_one(SystemTime::now())));
+        Some(Grant { key, asker: flat(asker), window })
     }
 
-    /// What was shared under this name before: the same window, or else one of the same app.
-    fn find_shared(&self, name: &str) -> Option<What> {
-        if name == "screen" {
-            return Some(What::Screen);
+    /// What this app may have again: the same window, or the only one that looks like it. Never another one instead.
+    fn find_shared(&self, key: &str, asker: &str) -> Option<What> {
+        let grant = grants().into_iter().find(|g| g.key == key && g.asker == flat(asker))?;
+        let Some((app, title)) = grant.window else { return Some(What::Screen) };
+        if let Some(id) = self.share.known.get(key).filter(|id| self.wm.get(**id).is_some()) {
+            return Some(What::Window(*id));
         }
-        let (app, title) = name.split_once('\n')?;
-        let same = |w: &&crate::shell::Win| w.app_id() == app && !app.is_empty();
-        let windows = || self.wm.by_last_use().filter(same);
-        windows().find(|w| w.title() == title).or_else(|| windows().next()).map(|w| What::Window(w.id))
+        let mut alike = self.wm.wins.iter().filter(|w| flat(&w.app_id()) == app && flat(&w.title()) == title);
+        alike.next().filter(|_| alike.next().is_none()).map(|w| What::Window(w.id))
     }
 
     fn shared_size(&self, what: What) -> Option<Size<i32, Physical>> {
@@ -476,14 +546,15 @@ impl Rune {
         (size.w > 0 && size.h > 0).then_some(size)
     }
 
-    fn begin_cast(&mut self, what: What, ask: Ask) {
+    /// With a key, the app had this before.
+    fn begin_cast(&mut self, what: What, ask: Ask, key: Option<String>) {
         let (Some(out), Some(size)) = (self.share.out.clone(), self.shared_size(what)) else { return };
         let made = self.new_cast(what, size, out);
         match made {
             Ok(cast) => {
                 info!("sharing {what:?} with {:?}", ask.app);
-                let name = self.name_shared(what);
-                self.share.casts.push(Casting { app: name_of(&ask.app), session: ask.session, what, cursor: ask.wish.cursor, cast, answer: Some((ask.answer, name)) });
+                let grant = (ask.keep || key.is_some()).then(|| self.grant(what, &ask.app, key)).flatten();
+                self.share.casts.push(Casting { app: name_of(&ask.app), asker: ask.app, session: ask.session, what, cursor: ask.wish.cursor, cast, answer: Some((ask.answer, grant)) });
             }
             Err(err) => self.say("Screen sharing doesn't work", &format!("PipeWire: {err}")),
         }
@@ -512,12 +583,13 @@ impl Rune {
         match event {
             cast::Event::Ready(id, node) => {
                 if let Some(c) = self.share.casts.iter_mut().find(|c| c.cast.id == id)
-                    && let Some((answer, name)) = c.answer.take()
+                    && let Some((answer, grant)) = c.answer.take()
                 {
                     let kind = if c.what == What::Screen { SCREEN } else { WINDOW };
                     let what = c.what;
                     if let Some(size) = self.shared_size(what) {
-                        answer.send(Given { node, kind, size, name });
+                        let key = grant.map(|grant| self.keep_grant(grant, what));
+                        answer.send(Given { node, kind, size, key });
                     }
                 }
             }
@@ -550,10 +622,27 @@ impl Rune {
         self.share.casts.iter().map(|c| (c.app.clone(), c.what, c.cast.id)).collect()
     }
 
-    /// The user has had enough of it.
+    fn keep_grant(&mut self, grant: Grant, what: What) -> String {
+        let (key, mut all) = (grant.key.clone(), grants());
+        all.retain(|g| g.key != key);
+        all.push(grant);
+        save_grants(&all);
+        if let What::Window(id) = what {
+            self.share.known.insert(key.clone(), id);
+        }
+        key
+    }
+
+    /// The user has had enough of it. The app has to ask again, also for anything else it was allowed to have.
     pub fn stop_sharing(&mut self, which: Option<u64>) {
         info!("the user stops sharing");
-        self.end_casts(|c| which.is_none_or(|id| c.cast.id == id), true);
+        let (mut left, stopped) = (grants(), |c: &Casting| which.is_none_or(|id| c.cast.id == id));
+        let all = left.len();
+        left.retain(|g| !self.share.casts.iter().any(|c| stopped(c) && flat(&c.asker) == g.asker));
+        if left.len() < all {
+            save_grants(&left);
+        }
+        self.end_casts(stopped, true);
     }
 
     /// Ends what is over: windows that are closed. Runs every loop.
@@ -653,6 +742,20 @@ mod tests {
         let (answer, wait) = Answer::<u8>::new();
         std::thread::spawn(move || drop(answer));
         assert_eq!(zbus::block_on(wait), None);
+    }
+
+    #[test]
+    fn grants_are_written_and_read() {
+        let window = |title: &str| Some(("firefox".to_string(), title.to_string()));
+        let all = vec![
+            Grant { key: "a1".into(), asker: String::new(), window: None },
+            Grant { key: "b2".into(), asker: "com.obsproject.Studio".into(), window: window(&flat("two\twords\nand more")) },
+            Grant { key: "c3".into(), asker: String::new(), window: window("") },
+        ];
+        assert_eq!(read_grants(&write_grants(&all)), all);
+        assert_eq!(read_grants("nonsense\n\na\tb\tc\td\te\n"), []);
+        let many: Vec<Grant> = (0..60).map(|n| Grant { key: n.to_string(), ..all[0].clone() }).collect();
+        assert_eq!(read_grants(&write_grants(&many)), many[10..]);
     }
 
     #[test]
