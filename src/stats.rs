@@ -4,7 +4,7 @@ use std::{
     collections::VecDeque,
     path::Path,
     sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use smithay::reexports::calloop::{LoopHandle, channel};
@@ -273,7 +273,7 @@ pub fn until(text: &str) -> Option<i64> {
     }
     // SAFETY: plain libc calls on our own memory
     unsafe {
-        let time = libc::time(std::ptr::null_mut());
+        let time = seconds();
         let mut now: libc::tm = std::mem::zeroed();
         libc::localtime_r(&time, &mut now);
         let to = |year: i32| {
@@ -292,7 +292,7 @@ pub fn until(text: &str) -> Option<i64> {
 pub fn month(from_now: i32, sunday: bool) -> (String, Vec<(String, Option<u8>)>) {
     // SAFETY: plain libc calls on our own memory
     let (now, first, days, name) = unsafe {
-        let time = libc::time(std::ptr::null_mut());
+        let time = seconds();
         let mut now: libc::tm = std::mem::zeroed();
         libc::localtime_r(&time, &mut now);
         // noon, so a change of the clocks doesn't matter; the day before the next month is the last of this one
@@ -329,12 +329,17 @@ pub fn listen_to_apps(on: bool) {
     APPS.store(on, Relaxed);
 }
 
+/// Seconds since 1970. `libc::time` may be a few milliseconds behind, and a new second would be shown one second late.
+fn seconds() -> libc::time_t {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as libc::time_t)
+}
+
 /// Local time, in the way of `date +format`.
 pub fn clock(format: &std::ffi::CStr) -> String {
     let mut buffer = [0u8; 256];
     // SAFETY: plain libc calls on our own memory; strftime writes at most the buffer's length
     let len = unsafe {
-        let now = libc::time(std::ptr::null_mut());
+        let now = seconds();
         let mut parts: libc::tm = std::mem::zeroed();
         libc::localtime_r(&now, &mut parts);
         libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), format.as_ptr(), &parts)
@@ -437,5 +442,16 @@ mod tests {
         assert!(all[6].0.trim().is_empty());
         assert_eq!(month(0, false).1.iter().filter(|w| w.1.is_some()).count(), 1, "today is in this month");
         assert!(month(1, false).1.iter().all(|w| w.1.is_none()));
+    }
+
+    /// The bar looks exactly when a new second begins, and has to see that one.
+    #[test]
+    fn clock_is_never_behind() {
+        let since = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        let begin = Instant::now();
+        while begin.elapsed() < Duration::from_millis(1100) {
+            let (before, text, after) = (since().as_secs(), clock(c"%s"), since().as_secs());
+            assert!((before..=after).contains(&text.parse().unwrap()), "{text} at {before}");
+        }
     }
 }

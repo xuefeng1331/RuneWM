@@ -329,16 +329,17 @@ def test_shown_is_right(n):
         for _ in range(25):
             n.still()
             n.msg("shown", parts), n.msg("screenshot", whole)
-            if parts.read_bytes() == whole.read_bytes():
+            a, b = parts.read_bytes()[-1920 * 1080 * 3:], whole.read_bytes()[-1920 * 1080 * 3:]
+            # the graphics card rounds a corner this way or that way
+            off = [] if a == b else [i // 3 for i in range(0, len(a), 3) if a[i:i + 3] != b[i:i + 3] and max(abs(a[i + k] - b[i + k]) for k in range(3)) > 3]
+            if not off:
                 break
             time.sleep(.1)  # a cursor that blinks, or the clock
         else:
-            a, b = parts.read_bytes()[-1920 * 1080 * 3:], whole.read_bytes()[-1920 * 1080 * 3:]
-            off = [i // 3 for i in range(0, len(a), 3) if a[i:i + 3] != b[i:i + 3] and max(abs(a[i + k] - b[i + k]) for k in range(3)) > 3]
-            if off and (keep := os.environ.get("KEEP")):
+            if (keep := os.environ.get("KEEP")):
                 for one in (parts, whole):
                     Path(keep, one.name).write_bytes(one.read_bytes())
-            assert not off, f"{len(off)} wrong, x {min(i % 1920 for i in off)}-{max(i % 1920 for i in off)}, y {off[0] // 1920}-{off[-1] // 1920}\n{lines}{done}"
+            raise AssertionError(f"{len(off)} wrong, x {min(i % 1920 for i in off)}-{max(i % 1920 for i in off)}, y {off[0] // 1920}-{off[-1] // 1920}\n{lines}{done}")
         n.keys("esc"), n.keys("esc")
     print(f"note: {looks} looks")
 

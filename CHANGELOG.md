@@ -14,6 +14,7 @@ Games with many small windows, such as Wuthering Waves, look the way their maker
 - The three title buttons are for free windows only. Tiles have none: close them with `Super+Q`, or with a right click on the title.
 - Fixed: RuneWM told X11 apps the order of the windows upside down. Some clicks went to the window below.
 - Fixed: see-through X11 windows were black where you should see through them.
+- Fixed: the clock in the bar could be one second late.
 
 ## 1.4.0 (2027-01-01)
 
