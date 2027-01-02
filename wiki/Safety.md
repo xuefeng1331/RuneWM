@@ -62,4 +62,4 @@ The weather widget asks a weather service on the internet for the place you gave
 
 ## You found a hole
 
-Please tell me before you tell everybody: on GitHub, [**Security → Report a vulnerability**](https://github.com/xuefeng1331/RuneWM/security). I'll fix it first and thank you in public after that.
+Please don't write down how it works where everybody can read it. [Open an issue](https://github.com/xuefeng1331/RuneWM/issues) that only says you found one, and we'll find a quiet place for the rest. I'll fix it first and thank you in public after that.
