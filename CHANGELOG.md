@@ -3,6 +3,14 @@
 The newest version is on top. I only started counting when 1.0.0 was ready, so the older numbers were given afterwards.
 The commits and the dates are the real ones. Yes, most of this happened in very few nights.
 
+## 1.6.1 (2027-01-02)
+
+Windows that need you.
+
+- If an app doesn't answer for ten seconds while you use it, its title says so. Close it, and RuneWM asks whether to wait or to force it. `hang_after` is how long it waits.
+- A window that wants you, such as a chat with a new message, gets a mark in its title, in the dock and on its workspace in the bar. `Super+U` goes there. `urgent = off` turns it off.
+- `workspace_colors` takes a fourth color for it, scripts get the event `urgent`, and the JSON says `urgent` and `stuck`.
+
 ## 1.6.0 (2027-01-02)
 
 What RuneWM keeps to itself.
