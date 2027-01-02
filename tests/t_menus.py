@@ -16,8 +16,11 @@ def many(n):
     (n.dir / "share/applications").joinpath("One.desktop").unlink()
     (n.dir / "share/applications").joinpath("Two.desktop").unlink()
     (n.dir / "share/applications").joinpath("Three.desktop").unlink()
+    icons = n.dir / "home/.local/share/icons/hicolor/scalable/apps"
+    icons.mkdir(parents=True, exist_ok=True)
+    (icons / "fox.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="#ff8020"/></svg>')
     for name in "Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima".split():
-        entry(n, name, Icon="firefox" if name in "Alpha Echo Lima" else "no-such-icon", GenericName=f"The {name} app")
+        entry(n, name, Icon="fox" if name in "Alpha Echo Lima" else "no-such-icon", GenericName=f"The {name} app")
     entry(n, "Zulu", "[Desktop Action new]\nName=New Window\nExec=/usr/bin/touch %s/ran-new\n" % n.dir, Actions="new;broken;")
 
 
@@ -278,7 +281,7 @@ def drawings(n):
     """twelve apps with a drawing each, and a drawing program that must not be started for them"""
     many(n)
     icons = n.dir / "home/.local/share/icons/hicolor/scalable/apps"
-    icons.mkdir(parents=True)
+    icons.mkdir(parents=True, exist_ok=True)
     for i, name in enumerate("Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel India Juliett Kilo Lima".split()):
         (icons / f"own{i}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="rgb(255,{i * 9},0)"/></svg>')
         entry(n, name, Icon=f"own{i}")

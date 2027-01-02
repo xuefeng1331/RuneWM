@@ -225,7 +225,7 @@ def main(seed, seconds):
         lives += 1
         client = Client(rng)
         try:
-            client.window()
+            os.close(client.window()[2])
             names = [n for n in client.globals if n in KNOWN and n not in LEFT_OUT]
             for name in rng.sample(names, rng.randrange(len(names) + 1)):
                 client.bind(name)

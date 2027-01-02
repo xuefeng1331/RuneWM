@@ -300,16 +300,17 @@ def test_looks(n):
     config = n.dir / "home/.config/runewm/config"
     lock(n)
     write(n, "abcd")
-    seen = set()
+    seen = {}
     look = LOOK.replace("plain", "stars")
     for line in ["", "lock_wallpaper = aurora", "lock_mask = nothing", "lock_mask = *", "lock_face = rune", "lock_face = off", "lock_power = off", "lock_text = Hello {user}",
-                 "lock_title = RUNE", "lock_clock = runes", "lock_clock = lines", "lock_clock = hands", "lock_clock_place = off", "lock_place = topleft", "lock_dim = 90", "frame = double\nmenu_frame = double"]:
+                 "menu_frame = retro", "menu_frame = retro\nlock_title = RUNE", "lock_clock = runes", "lock_clock = lines", "lock_clock = hands", "lock_clock_place = off", "lock_place = topleft", "lock_dim = 90", "frame = double\nmenu_frame = double"]:
+        was = n.log.read_text().count("new settings")
         config.write_text(look + line + "\n")
-        n.until(lambda: not line or line.split("\n")[0].split(" = ")[1] in n.msg("get", line.split(" = ")[0]), line)
-        n.still()
-        seen.add(screen(n))
-    # nobody here has a picture, so it is the rune either way
-    assert len(seen) == 15, f"some look the same: {len(seen)}"
+        n.until(lambda: n.log.read_text().count("new settings") > was, f"{line!r} to be read"), n.still()
+        seen.setdefault(screen(n), []).append(line)
+    # without a picture of whoever runs this it is the rune either way
+    same = [lines for lines in seen.values() if len(lines) > 1 and lines != ["", "lock_face = rune"]]
+    assert not same, f"these look the same: {same}"
     for lines, (w, h) in [("resolution = 1280x720", (1280, 720)), ("rotate = 90", (1080, 1920)), ("scale = 2.5", (768, 432)), ("resolution = 1280x720\nscale = 2.5", (512, 288))]:
         config.write_text(LOOK + f"{lines}\nlock_clock_size = 4\n")
         n.until(lambda: n.raw_line("screen")[1:] == [str(w), str(h)], lines), n.still()
